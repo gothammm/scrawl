@@ -181,6 +181,8 @@ pub struct Camera {
     /// The window, in its own points.
     pub w: f64 = 1000.0
     pub h: f64 = 700.0
+    /// How much of the window the list of drawings covers, from the left.
+    pub left: f64 = 0.0
 }
 
 /// A line that helps to align things.

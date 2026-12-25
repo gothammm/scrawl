@@ -31,6 +31,10 @@ pub fn app_window(mut world: [World], wide: f64, high: f64, ratio: f64) {
     world[0].redraw()
 }
 
+/// How much of the window the list of drawings covers, from the left.
+@export("app_cover")
+pub fn app_cover(mut world: [World], left: f64) { world[0].cover(left) }
+
 // ── The hand and the keys ──
 
 @export("app_down")

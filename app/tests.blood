@@ -631,6 +631,24 @@ test "zooming in and out ends where it began" {
     assert distance(p, q) < 0.001
 }
 
+test "a drawing begins beside the list, and is kept as if there was none" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    w.zoom_to(2.0, 0.0, 0.0)
+    let alone = w.save(false, "{}")
+    w.cover(276.0)
+    assert close(w.to_drawing(276.0, 0.0).x, 0.0) && w.save(false, "{}") == alone
+    assert w.open(alone) && close(w.to_drawing(276.0, 0.0).x, 0.0)
+    w.act("zoom-fit")
+    assert close(w.to_drawing(738.0, 400.0).x, 150.0)
+    w.pan(2000.0, 0.0)
+    w.show(bounds(w.shapes[0]))
+    assert close(w.to_drawing(336.0, 0.0).x, 100.0)
+    w.cover(0.0)
+    assert close(w.to_drawing(60.0, 0.0).x, 100.0)
+}
+
 // ── Anything at all ──
 
 /// Does something, chosen by dice.

@@ -17,6 +17,12 @@ pub fn World.pan(mut w: World, dx: f64, dy: f64) {
     w.moves()
 }
 
+/// Something covers this much of the window from the left now. The drawing moves along, so that it begins beside it.
+pub fn World.cover(mut w: World, left: f64) {
+    w.pan(w.camera.left - left, 0.0)
+    w.camera.left = left
+}
+
 /// Zooms, and keeps the place under this spot of the window where it is.
 pub fn World.zoom_to(mut w: World, zoom: f64, sx: f64, sy: f64) {
     let p = w.to_drawing(sx, sy)
@@ -32,17 +38,19 @@ pub fn World.zoom_to(mut w: World, zoom: f64, sx: f64, sy: f64) {
 pub fn World.fit_view(mut w: World, a: Area, most: f64) {
     let c = w.camera
     // The tools are on top of the drawing, so there is more space there.
-    let zoom = std.f64.min((c.w - 80.0) / std.f64.max(a.w(), 1.0), (c.h - 200.0) / std.f64.max(a.h(), 1.0))
+    let zoom = std.f64.min((c.w - c.left - 80.0) / std.f64.max(a.w(), 1.0), (c.h - 200.0) / std.f64.max(a.h(), 1.0))
     let z = std.f64.clamp(zoom, 0.1, most)
     w.camera.zoom = z
-    w.camera.x = a.mx() - c.w * 0.5 / z
+    w.camera.x = a.mx() - (c.left + c.w) * 0.5 / z
     w.camera.y = a.my() - c.h * 0.5 / z
     w.redraw()
 }
 
 /// Moves the window just enough to show this area.
 pub fn World.show(mut w: World, a: Area) {
-    let v = w.view().grown(-60.0 / w.camera.zoom)
+    let seen = w.view()
+    seen.x0 += w.camera.left / w.camera.zoom
+    let v = seen.grown(-60.0 / w.camera.zoom)
     if a.x1 > v.x1 { w.camera.x += a.x1 - v.x1 } else if a.x0 < v.x0 { w.camera.x += a.x0 - v.x0 }
     if a.y1 > v.y1 { w.camera.y += a.y1 - v.y1 } else if a.y0 < v.y0 { w.camera.y += a.y0 - v.y0 }
     w.redraw()
