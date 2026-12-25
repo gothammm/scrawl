@@ -17,11 +17,11 @@ COPY . .
 RUN blood pkg fetch && ./build.sh && blood build server.main --release -o /server
 
 FROM debian:trixie-slim
-# A new volume takes over who owns the folder that it covers.
-RUN useradd --system app && mkdir /data && chown app /data
+RUN useradd --system app && mkdir /data
 WORKDIR /app
 COPY --from=build /server ./
 COPY --from=build /src/site ./site
-USER app
 EXPOSE 8080
-CMD ["./server", "0.0.0.0", "8080", "/data"]
+# A new disk belongs to root. The server gets its folder, and then runs without any rights beyond that. Its stack has
+# room for a whole drawing.
+CMD ["sh", "-c", "chown app /data && ulimit -s 65520 && exec setpriv --reuid=app --regid=app --clear-groups --bounding-set=-all --no-new-privs ./server 0.0.0.0 8080 /data"]
