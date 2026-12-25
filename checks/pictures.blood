@@ -66,6 +66,10 @@ pub fn people(mut p: Page) needs { Room } fails { Broken } {
     let _ = p.share()?
     p.press("#share-dialog [data-close]")?
     p.until("it is shared", "document.getElementById('state').textContent==='Shared'")?
+    p.press("#me")?
+    p.write("Sam")?
+    p.key("Enter")?
+    p.until("it has a name", "document.querySelector('#me .called').textContent==='Sam'")?
     let bees = "{id:'s900001',type:'ellipse',x:318,y:228,width:86,height:76,z:900,seed:7,strokeColor:'#e8590c',backgroundColor:'#ffec99',fillStyle:'hachure',strokeWidth:2,roughness:1}"
     p.somebody("{id:9,name:'Maya',x:408,y:306,draws:true,put:[$bees]}")?
     p.somebody("{id:10,name:'Tom',x:190,y:330}")?

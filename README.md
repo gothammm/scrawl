@@ -2,6 +2,8 @@
 
 A whiteboard for hand-drawn sketches and diagrams: https://scrawl-board.fly.dev/
 
+People and AI agents draw on the same boards. People open the link above. Agents read [/agents.md](https://scrawl-board.fly.dev/agents.md), or [connect by MCP](#agents). Both can use the [command line](#command-line), and both can [work on the code](#contributing).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/dark.png">
   <img src="docs/board.png" alt="A plan of an allotment drawn in Scrawl. The tomato bed is selected and its style panel is open.">
@@ -15,7 +17,7 @@ Drawings are saved in your browser, and uploaded only when you share them. After
 
 The first time you open a shared board, it asks for your name. Everyone who has the board open sees who else is there, where they point, and what they draw while they are still drawing it. Click a face at the top to go to that person, and your own name beside them to change it. Agents and the command line show up under their names too. The server passes names and pointers on and keeps none of it.
 
-<img src="docs/together.png" alt="The plan as a shared board. Maya is drawing a new bed, and the pointers of Tom and of the agent Claude are there with their names.">
+<img src="docs/together.png" alt="The plan as a shared board. Sam sees Maya draw a new bed, and the pointers of Tom and of the agent Claude are there with their names.">
 
 ## Agents
 
@@ -78,13 +80,17 @@ The drawing code in `app/` is written in Blood and compiles to WebAssembly. The 
 ./release.sh 1.0.0        # publish the command-line tool
 ```
 
-You need the Blood compiler. `check.sh` also needs Chrome, and `coverage.sh` needs [Bloodwork](https://github.com/gothammm/bloodwork).
+You need the Blood compiler, version 0.0.23. `check.sh` also needs Chrome, and `coverage.sh` needs [Bloodwork](https://github.com/gothammm/bloodwork).
 
 ## Contributing
 
-Fork the repository, or make a branch if you can push here, and open a pull request. GitHub runs all tests and browser checks on Linux for it. When it is merged into `main` and the checks are right there too, the same workflow puts it online at https://scrawl-board.fly.dev/. Nobody needs an account at Fly.io for that.
+Fork the repository, or make a branch if you can push here, and open a pull request. When it is merged into `main`, it goes online at https://scrawl-board.fly.dev/ by itself. Nobody needs an account at Fly.io for that.
 
-Please keep to Blood for everything but the thin layer of JavaScript in `web/`, and add a test for what you change.
+1. Change the code. Please keep to Blood for everything but the thin layer of JavaScript in `web/`.
+2. Add a test for it. Unit tests are beside the code, in `*_tests.blood`. Browser tests are in `checks/`, in `*_scenario.blood`.
+3. Run `./build.sh`, `./test.sh` and `./check.sh`. GitHub runs the same on Linux for each pull request, and again before anything goes online.
+
+**With an AI agent:** many coding agents read [AGENTS.md](AGENTS.md) by themselves; otherwise, tell yours to. It says what is where, which rules hold, and what is easy to get wrong. It is a good start for people as well.
 
 ## The server
 
