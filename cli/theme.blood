@@ -34,6 +34,11 @@ pub fn choose_theme(args: Args, mut w: scrawl.World) needs { std.sys.Fs, std.sys
         say(if now == "" { "\nNone is chosen, so shapes look like sketch." } else { "\nChosen: $now" })
         return
     }
+    if args.words.len() == 1 && args.words[0] == "none" {
+        std.sys.Fs.remove("${own_folder()?}/theme") ?? ()
+        say("No theme is chosen any more, so shapes look like sketch.")
+        return
+    }
     let theme = theme_in(args.words)?
     // It is tried first, so that a wrong word is found now and not at the next drawing.
     if !w.open_named(NOTHING) { return }

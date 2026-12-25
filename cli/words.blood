@@ -1,7 +1,7 @@
 /// What stands on the command line, and what is said back.
 namespace tool
 
-pub const VERSION: str = "1.0.0"
+pub const VERSION: str = "1.0.1"
 
 /// Something that did not work, in words for whoever asked.
 pub struct Oops { pub why: str }
@@ -18,14 +18,18 @@ const COMMANDS: [(str, str, str); 9] = [
     --editable    keep the drawing inside the PNG or SVG, so that Scrawl can open it again"),
     ("open", "[BOARD]", "Open a file, a link or an empty board in the browser. It runs on this computer.\nA file is saved as you draw, and commands that draw on it show up live.\n    --port N      the port to use (4747)\n    --no-browser  only tell the address"),
     ("share", "[FILE]", "Put a file, or an empty board, online for others, and print its links.\n    --name NAME   what the board is called"),
-    ("theme", "[NAME]", "Choose how shapes look in all drawings from now on. Without a name, list the themes.\nFields after it change it: color, background, fill, dash, font, strokeWidth, roughness. For example: scrawl theme neat color=teal"),
+    ("theme", "[NAME]", "Choose how shapes look in all drawings from now on. Without a name, list the themes.\nFields after it change it: color, background, fill, dash, font, strokeWidth, roughness. For example: scrawl theme neat color=teal\nscrawl theme none forgets it."),
     ("mcp", "", "Serve agents on this computer by the Model Context Protocol, over the input and output.\nClaude Code: claude mcp add --scope user scrawl -- scrawl mcp"),
     ("version", "", "Print the version."),
 ]
 
 const ABOUT: str = "Hand-drawn diagrams from the command line, for people and agents.\n\nBOARD is a file, such as plan.scrawl, or the link of a shared board. Files need no internet."
 
-const LINES: str = "Lines that draw:\n  Browser -> Server: asks       an arrow with words on it\n  Server -> (Accounts), Cache   one to each; (…) is an ellipse, {…} a diamond\n  Server --> Mail               dashed; <-> has two heads, -- has none\n  Server @blue                  a colour"
+const NAMES: str = "black, red, green, blue, orange, yellow, purple, violet, pink, teal, gray, white"
+
+const LINES: str = "Lines that draw:\n  Browser -> Server: asks       an arrow with words on it\n  Server -> (Accounts), Cache   one to each; (…) is an ellipse, {…} a diamond\n  Server --> Mail               dashed; <-> has two heads, <- leads back, -- has none\n  Server @blue                  a colour: ${NAMES}, or #a5d8ff\n  \"Red, green\" -> Mail         quotes keep commas and arrows as words"
+
+const JSON: str = "The same as JSON, which can say more:\n  {\"shapes\":[{\"id\":\"a\",\"type\":\"rectangle\",\"text\":\"Browser\",\"background\":\"blue\"},\n             {\"id\":\"b\",\"type\":\"ellipse\",\"text\":\"Server\"},\n             {\"type\":\"arrow\",\"from\":\"a\",\"to\":\"b\",\"text\":\"asks\",\"dash\":\"dashed\"}]}\n  Types: rectangle, ellipse, diamond, text, arrow, line, frame. The id of a shape on the board changes that shape.\n  Also: x, y, width, height, angle, color, background, fill, dash, strokeWidth, roughness, opacity, font, fontSize,\n  align, textColor, startHead, endHead, route, points, frame, link. Without x and y, shapes are laid out by their arrows."
 
 const EXAMPLES: str = "Examples:\n  scrawl draw plan.scrawl 'Browser -> Server: asks'\n  scrawl export plan.scrawl -o plan.png\n  scrawl open plan.scrawl\n  scrawl share plan.scrawl"
 
@@ -43,7 +47,7 @@ pub fn help() -> str {
 pub fn help_for(name: str) -> Option<str> {
     for c in COMMANDS {
         if c.0 != name { continue }
-        let more = if name == "draw" { "\n\n$LINES" } else { "" }
+        let more = if name == "draw" { "\n\n$LINES\n\n$JSON" } else { "" }
         return .Some("Usage: scrawl ${c.0} ${c.1}\n\n${c.2}$more")
     }
     .None
@@ -96,6 +100,11 @@ pub fn read_args(args: [str]) -> Args fails { Oops } {
 
 pub fn Args.has(a: Args, name: str) -> bool { a.options.contains(name) }
 pub fn Args.option(a: Args, name: str) -> str { a.options.lookup(name) ?? "" }
+
+/// Nothing may be left over, because it would be ignored.
+pub fn Args.at_most(a: Args, n: u64) fails { Oops } {
+    if a.words.len() > n { fail oops("There is one thing too many: ${a.words[n]}. Put names with spaces in quotes.") }
+}
 
 /// The board that a command is for.
 pub fn Args.board(a: Args) -> str fails { Oops } {

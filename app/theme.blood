@@ -160,6 +160,12 @@ fn World.pen_asked(mut w: World, root: std.json.DocNode, mut wrong: Vec<str>) {
         if word_of(n, "fill", FILLS, mut wrong) is .Some(v) { t.fill = v }
         if word_of(n, "dash", DASHES, mut wrong) is .Some(v) { t.dash = v }
         if word_of(n, "font", FONT_NAMES, mut wrong) is .Some(v) { t.font = v }
+        let limits: [(str, f64, f64); 2] = [("strokeWidth", 0.5, 40.0), ("roughness", 0.0, 2.0)]
+        for limit in limits {
+            let .Some(v) = n.get(limit.0) else { continue }
+            let x = v.as_f64() ?? -1.0
+            if x < limit.1 || x > limit.2 { wrong.push("theme: \"${limit.0}\" has to be a number from ${limit.1} to ${limit.2}") }
+        }
         t.thick = std.f64.clamp(num_in(n, "strokeWidth", t.thick), 0.5, 40.0)
         t.rough = std.f64.clamp(num_in(n, "roughness", t.rough.to_f64()), 0.0, 2.0).to_u8()
     }

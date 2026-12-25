@@ -19,6 +19,7 @@ pub fn main() -> u8 {
             let args = read_args(given[1..])?
             if given[0] == "help" || args.has("help") {
                 let name = if given[0] != "help" { given[0].clone() } else if args.words.len() > 0 { args.words[0].clone() } else { "" }
+                if name != "" && help_for(name).is_none() { fail oops("There is no command $name. See: scrawl help") }
                 say(help_for(name) ?? help())
             } else {
                 if help_for(given[0]).is_none() { fail oops("There is no command ${given[0]}. See: scrawl help") }
@@ -67,32 +68,42 @@ priv fn prepare(mut w: scrawl.World, fonts: server.Fonts) needs { std.sys.Clock 
 
 priv fn work(command: str, args: Args, site: str, fonts: server.Fonts, mut w: scrawl.World) needs { std.sys.Host, http.Client } fails { Oops } {
     match command {
-        "draw" => draw(args, mut w)?
+        "draw" => {
+            let request = read_request(args)?
+            let lock = lock_of(args.board()?)?
+            try { std.sys.Fs.with_lock(lock, .Exclusive) { draw(args, request, mut w)? }? } catch {
+                Oops { why } => fail oops(why),
+                _ => fail oops("The file $lock cannot be used.")
+            }
+        }
         "arrange" => {
-            let p = find(mut w, args.board()?, true)?
-            let ids = ""
-            for id in args.words[1..] { ids = if ids == "" { std.json.encode(id) } else { "$ids,${std.json.encode(id)}" } }
-            let which = if ids == "" { "" } else { "\"ids\":[$ids]," }
-            let done = w.arrange_asked("{$which\"direction\":\"${if args.has("down") { "down" } else { "right" }}\"}")
-            let messages = done.messages.clone()
-            let report = right(move done)?
-            p.keep(mut w, messages)?
-            tell_report(args, report)
+            let lock = lock_of(args.board()?)?
+            try { std.sys.Fs.with_lock(lock, .Exclusive) { arrange(args, mut w)? }? } catch {
+                Oops { why } => fail oops(why),
+                _ => fail oops("The file $lock cannot be used.")
+            }
         }
         "read" => {
+            args.at_most(1)?
             let _ = find(mut w, args.board()?, false)?
             let told = w.tell()
             say(if args.has("json") { told } else { list_of(told) })
         }
         "export" => {
             let to = args.option("to")
+            args.at_most(1)?
             if to == "" { fail oops("Where to? Give a file, such as -o plan.png.") }
+            if ending(to) != "png" { for name in ["size", "part"] { if args.has(name) { fail oops("--$name is only for a PNG.") } } }
             let size = args.number("size", USUAL_SIZE.to_u64(), 16, MOST_SIZE.to_u64())?
             export(mut w, fonts, "$site/fonts", args.board()?, to, read_part(args.option("part"))?, size.to_f64(), args.has("dark"), args.has("editable"))?
             say(to)
         }
-        "open" => open(args, site, mut w)?
+        "open" => {
+            args.at_most(1)?
+            open(args, site, mut w)?
+        }
         "share" => {
+            args.at_most(1)?
             let pictures: Map<str, str> = Map.new<str, str>()
             let name = args.option("name")
             if args.words.len() > 0 {
@@ -129,8 +140,9 @@ priv fn json_kind(text: str) -> u8 {
     if doc.root().is_object() { 1 } else if doc.root().is_array() { 2 } else { 0 }
 }
 
-priv fn draw(args: Args, mut w: scrawl.World) needs { std.sys.Host, http.Client } fails { Oops } {
-    let target = args.board()?
+/// What is to be drawn, from the command line or from the input.
+priv fn read_request(args: Args) -> str needs { std.sys.Stdio } fails { Oops } {
+    let _ = args.board()?
     let text = ""
     for word in args.words[1..] { text = if text == "" { word.clone() } else { "$text\n$word" } }
     let remove = args.option("remove")
@@ -140,11 +152,35 @@ priv fn draw(args: Args, mut w: scrawl.World) needs { std.sys.Host, http.Client 
         while (std.sys.Stdio.read_in(mut all) catch { _ => fail oops("The input cannot be read.") }) > 0 {}
         text = all.to_str() ?? fail oops("The input is not text.")
     }
+    if text.trim() == "" && remove == "" && !args.has("paper") { fail oops("Draw what? There are no words in it. See: scrawl help draw") }
+    let begins = text.trim()
+    if json_kind(text) == 0 && (begins.starts_with("{\"") || begins.starts_with("[{\"") || begins.starts_with("[{ ")) { fail oops("This looks like JSON, but it is not complete or has a mistake in it.") }
+    text
+}
+
+priv fn arrange(args: Args, mut w: scrawl.World) needs { std.sys.Host, http.Client } fails { Oops } {
+    let target = args.board()?
+    // Nothing is made here, so the file has to be there.
+    if link_in(target).is_none() && !target.starts_with("http") && !(std.sys.Fs.exists(target) ?? false) { fail oops("There is no file $target.") }
+    let p = find(mut w, target, true)?
+    let ids: Vec<str> = []
+    for word in args.words[1..] { for id in word.split(",") { if id.trim() != "" { ids.push(id.trim().clone()) } } }
+    let which = if ids.is_empty() { "" } else { "\"ids\":${std.json.encode(ids)}," }
+    let done = w.arrange_asked("{$which\"direction\":\"${if args.has("down") { "down" } else { "right" }}\"}")
+    let messages = done.messages.clone()
+    let report = right(move done)?
+    p.keep(mut w, messages)?
+    tell_report(args, report)
+}
+
+priv fn draw(args: Args, text: str, mut w: scrawl.World) needs { std.sys.Host, http.Client } fails { Oops } {
+    let target = args.board()?
+    let remove = args.option("remove")
     let p = find(mut w, target, true)?
     // JSON is an object with shapes, or the shapes alone. Everything else is lines.
     let request = ""
     let kind = json_kind(text)
-    if kind == 1 { request = text.clone() } else if kind == 2 { request = "{\"shapes\":$text}" }
+    if kind == 1 { request = if is_shape(text) { "{\"shapes\":[$text]}" } else { text.clone() } } else if kind == 2 { request = "{\"shapes\":$text}" }
     if request == "" { request = w.read_lines(text, args.has("down")) }
     if args.has("paper") { request = with_field(request, "\"paper\":${std.json.encode(args.option("paper"))}") }
     if remove != "" {
@@ -160,6 +196,12 @@ priv fn draw(args: Args, mut w: scrawl.World) needs { std.sys.Host, http.Client 
     tell_report(args, report)
 }
 
+/// One shape by itself.
+priv fn is_shape(text: str) -> bool {
+    let doc = std.json.Doc.parse(text) ?? return false
+    doc.root().get("type").is_some() && doc.root().get("shapes").is_none()
+}
+
 priv fn tell_report(args: Args, report: str) needs { std.sys.Stdio } {
     if args.has("json") {
         say(report)
@@ -167,8 +209,10 @@ priv fn tell_report(args: Args, report: str) needs { std.sys.Stdio } {
     }
     let doc = std.json.Doc.parse(report) ?? return
     say(if args.words.len() > 0 { args.words[0] } else { "" })
-    if doc.root().get("overlaps") is .Some(list) {
-        for k in 0..list.len() { if list.at(k) is .Some(n) { std.sys.Stdio.eprintln("${n.as_str() ?? ""} overlap") } }
+    for key in ["overlaps", "crossings", "outside"] {
+        if doc.root().get(key) is .Some(list) {
+            for k in 0..list.len() { if list.at(k) is .Some(n) { std.sys.Stdio.eprintln("${n.as_str() ?? ""}${if key == "overlaps" { " overlap" } else { "" }}") } }
+        }
     }
 }
 
@@ -197,13 +241,16 @@ pub fn picture(p: Place, mut w: scrawl.World, fonts: server.Fonts, part: Option<
 }
 
 /// Writes a board into a file. The end of its name says what kind.
-pub fn export(mut w: scrawl.World, fonts: server.Fonts, folder: str, target: str, to: str, part: Option<scrawl.Area>, size: f64, dark: bool, editable: bool) needs { Here } fails { Oops } {
+pub fn export(mut w: scrawl.World, fonts: server.Fonts, folder: str, target: str, to: str, part: Option<scrawl.Area>, size: f64, dark: bool, editable: bool) needs { Here, std.sys.Stdio } fails { Oops } {
     let kind = ending(to)
     if !is_one_of(kind, ["png", "svg", "scrawl", "excalidraw"]) { fail oops("$to has to end in .png, .svg or .scrawl.") }
     let p = find(mut w, target, false)?
     p.load_pictures(mut w)?
     let inside = w.save(false, server.files_json(p.pictures))
     if kind == "png" {
+        if part is .Some(area) { if !w.everything().meets(area) { fail oops("There is nothing in this part of the board.") } }
+        let boxes = fonts.missing(w)
+        if boxes != "" { std.sys.Stdio.eprintln("scrawl: The fonts for PNG do not have these letters, so there are boxes in their place: $boxes\nAn SVG shows them.") }
         let png = picture(p, mut w, fonts, part, size, 40.0, dark)?
         write(to, if editable { png_with(png, inside) } else { png })?
     } else if kind == "svg" {

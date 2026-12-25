@@ -18,6 +18,24 @@ pub fn read_fonts(dir: str) -> Fonts needs { std.sys.Fs } {
     out
 }
 
+/// Letters of the drawing that none of the fonts has, so that a picture shows boxes for them.
+pub fn Fonts.missing(f: Fonts, w: scrawl.World) -> str {
+    let out = ""
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.kind != scrawl.TEXT { continue }
+        let text = std.bytes.to_str(w.text_of(s.text)) ?? ""
+        for c in text.chars() {
+            if c <= 32 || c == 0x200d || c == 0xfe0f || (c >= 0x300 && c < 0x370) { continue }
+            let there = false
+            for k in 0..f.files.len() { if f.files[k].0 == s.font && f.files[k].1.letters.contains(c) { there = true } }
+            let one = std.text.from_scalar(c)
+            if !there && !out.contains(one) && out.len() < 40 { out = "$out$one" }
+        }
+    }
+    out
+}
+
 /// Tells the drawing tool how wide all letters are, which the page's browser would measure.
 pub fn Fonts.teach(f: Fonts, mut w: scrawl.World) {
     for k in 0..f.files.len() {

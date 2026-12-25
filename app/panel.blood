@@ -164,6 +164,11 @@ pub fn World.panel(mut w: World) -> str {
     if w.undo_to == w.undo_from { out.str("undo") }
     if w.redo_to == w.undo_to { out.str("redo") }
     if w.guest { out.str("view") }
+    if w.view_only {
+        // What changes the drawing. Those that end in a colon take a value.
+        for c in commands() { if !for_looking(c.id) { out.str(c.id) } }
+        for id in ["theme:", "paper:"] { out.str(id) }
+    }
     out.end_array()
     out.key("values")
     out.begin_object()

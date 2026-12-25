@@ -1,10 +1,11 @@
 /// Diagrams as plain lines, for those who would rather not write JSON:
 ///
-///   Browser -> Server: asks        an arrow with words on it
+///   Browser -> Server: asks        an arrow with words on it, which can end in a colour such as @red
 ///   Server -> (Accounts), Cache    one to each. Round is an ellipse
 ///   {Signed in?} --> Home          a diamond, and a dashed arrow
-///   A <-> B    A -- B              both ways, and a line without heads
+///   A <-> B    A <- B    A -- B    both ways, back, and a line without heads
 ///   Server @blue                   a colour. Alone, this is a shape or changes one
+///   "Red, green -> blue"           within quotes and brackets, commas and arrows are only words
 ///
 /// Words that are in a shape already mean that shape. `\n` begins a new line, and lines with `#` are left out.
 namespace scrawl
@@ -12,7 +13,78 @@ namespace scrawl
 /// What a line says about one shape.
 priv struct Said { text: str, kind: str, back: str }
 
-priv fn is_link(word: str) -> bool { word == "->" || word == "-->" || word == "<->" || word == "<-->" || word == "--" }
+/// Longer ones first. The first three need no spaces around them.
+const LINKS: [str; 8] = ["<-->", "<->", "-->", "->", "→", "<--", "<-", "--"]
+
+/// A line taken apart: names between the links, the links, and the words on them.
+priv struct Row_ { names: Vec<Vec<str>>, links: Vec<str>, label: str }
+
+/// The link that begins at this place, or "".
+priv fn link_at(line: [u8], at: u64) -> str {
+    let before = at == 0 || line[at - 1] == ' '
+    for k in 0..LINKS.len() {
+        let link = LINKS[k]
+        let mark: [u8] = link
+        if at + link.len() > line.len() || line[at..at + link.len()] != mark { continue }
+        let after = at + link.len() == line.len() || line[at + link.len()] == ' '
+        if k < 5 || (before && after) { return link.clone() }
+    }
+    ""
+}
+
+priv fn closing(c: u8) -> u8 { if c == '(' { ')' } else if c == '[' { ']' } else if c == '{' { '}' } else if c == '"' { '"' } else { 0 } }
+
+priv fn take_apart(line: str, commas: bool) -> Row_ {
+    let out = Row_ { names: [[]], links: [], label: "" }
+    let from: u64 = 0
+    let at: u64 = 0
+    let b: [u8] = line
+    while at < line.len() {
+        let c = b[at]
+        let end = closing(c)
+        if end != 0 && line[from..at].trim() == "" {
+            // Whatever is within these stays together. Brackets can hold brackets.
+            let k = at + 1
+            let deep: u64 = 1
+            while k < line.len() {
+                if b[k] == end { deep -= 1 } else if b[k] == c { deep += 1 }
+                if deep == 0 { break }
+                k += 1
+            }
+            if deep == 0 {
+                at = k + 1
+                continue
+            }
+        }
+        let link = link_at(b, at)
+        if link != "" {
+            out.names[out.links.len()].push(line[from..at].clone())
+            out.links.push(link.clone())
+            out.names.push([])
+            at += link.len()
+            from = at
+            continue
+        }
+        let last = at + 1 == line.len() || b[at + 1] == ' '
+        if c == ':' && last && out.links.len() > 0 {
+            out.names[out.links.len()].push(line[from..at].clone())
+            out.label = line[at + 1..].trim().clone()
+            return out
+        }
+        if c == ',' && last && commas {
+            out.names[out.links.len()].push(line[from..at].clone())
+            from = at + 1
+        }
+        at += 1
+    }
+    out.names[out.links.len()].push(line[from..].clone())
+    out
+}
+
+/// Words without the quotes around them.
+priv fn bare(text: str) -> str {
+    if text.len() > 2 && text.starts_with("\"") && text.ends_with("\"") { text[1..text.len() - 1].clone() } else { text.clone() }
+}
 
 /// Words with their marks: `(…)`, `{…}`, `[…]` and `@colour`.
 priv fn said(words: str) -> Said {
@@ -21,7 +93,7 @@ priv fn said(words: str) -> Said {
     let parts = text.split(" ")
     let last = parts[parts.len() - 1]
     if last.starts_with("@") && last.len() > 1 {
-        back = last[1..].clone()
+        back = std.text.lower(last[1..])
         text = text[0..text.len() - last.len()].trim().clone()
     }
     let kind = ""
@@ -31,7 +103,7 @@ priv fn said(words: str) -> Said {
         }
         if kind != "" { text = text[1..text.len() - 1].trim().clone() }
     }
-    Said { text: text.replace("\\n", "\n"), kind, back }
+    Said { text: bare(text).replace("\\n", "\n"), kind, back }
 }
 
 /// The shape on the board that has these words in it, or 0.
@@ -46,96 +118,116 @@ pub fn World.with_words(mut w: World, text: str) -> u32 {
     0
 }
 
-/// The names of shapes in a request that is being written.
-priv struct Lines { ids: Map<str, str>, out: std.json.Writer }
+/// A shape that the lines are about. One that is on the board already is `old`.
+priv struct Meant { id: str, old: bool, said: Said }
 
-priv fn World.say(mut w: World, mut l: Lines, words: str) -> str {
+priv struct Lines { places: Map<str, u64>, all: Vec<Meant>, wrong: Vec<str> }
+
+/// The id of the shape that is meant. Any line can say more about it than the one that named it first.
+priv fn World.say(mut w: World, mut l: Lines, words: str, line: u64) -> str {
     let s = said(words)
     if s.text == "" { return "" }
-    let there = l.ids.lookup(s.text)
-    let id: str = if there is .Some(v) { v.clone() } else { "" }
-    let old = there.is_some()
-    if there.is_none() {
-        let on_board = w.with_words(s.text)
-        old = on_board != 0
-        id = if old { "s$on_board" } else { if id_named(s.text) != 0 { "shape ${l.ids.len() + 1}" } else { s.text.clone() } }
-        l.ids.insert(s.text.clone(), id.clone())
+    if s.back != "" && colour_word(s.back, BACKS).is_none() {
+        l.wrong.push("line $line: @${s.back} is no colour. There are ${colour_names()}, and others like #a5d8ff")
+        return ""
     }
-    // A shape is described once. Later lines can only be about one that is on the board already.
-    if there.is_some() || (old && s.back == "") { return id }
-    l.out.begin_object()
-    l.out.field_str("id", id)
-    if !old {
-        l.out.field_str("type", if s.kind == "" { "rectangle" } else { s.kind })
-        l.out.field_str("text", s.text)
+    if l.places.lookup(s.text) is .Some(k) {
+        if s.back != "" { l.all[k].said.back = s.back.clone() }
+        if s.kind != "" && l.all[k].said.kind == "" { l.all[k].said.kind = s.kind.clone() }
+        return l.all[k].id.clone()
     }
-    if s.back != "" { l.out.field_str("background", s.back) }
-    l.out.end_object()
+    let there = w.with_words(s.text)
+    let id = if there != 0 { "s$there" } else if id_named(s.text) != 0 || s.text.starts_with("shapes[") { "shape ${l.all.len() + 1}" } else { s.text.clone() }
+    l.places.insert(s.text.clone(), l.all.len())
+    l.all.push(Meant { id: id.clone(), old: there != 0, said: move s })
     id
+}
+
+pub fn colour_names() -> str {
+    let all = ""
+    for one in STROKES { all = if all == "" { one.0.clone() } else { "$all, ${one.0}" } }
+    all
 }
 
 /// Turns lines into a request for `draw_asked`.
 pub fn World.read_lines(mut w: World, text: str, down: bool) -> str {
-    let l = Lines { ids: Map.new<str, str>(), out: std.json.Writer.new() }
-    l.out.begin_object()
-    if down { l.out.field_str("direction", "down") }
-    l.out.key("shapes")
-    l.out.begin_array()
+    let l = Lines { places: Map.new<str, u64>(), all: [], wrong: [] }
+    let links = std.json.Writer.new()
+    links.begin_array()
+    let number: u64 = 0
     for raw in text.lines() {
+        number += 1
         let line = raw.trim()
         if line == "" || line.starts_with("#") { continue }
-        // The names between arrows, the arrows, and what is written on them.
-        let names: Vec<Vec<str>> = [[]]
-        let links: Vec<str> = []
-        let now = ""
-        let label = ""
-        let after = false
-        for word in line.split(" ") {
-            if after { label = "$label $word" } else if is_link(word) {
-                names[links.len()].push(now)
-                links.push(word.clone())
-                names.push([])
-                now = ""
-            } else if links.len() > 0 && word.ends_with(":") {
-                names[links.len()].push("$now ${word[0..word.len() - 1]}")
-                now = ""
-                after = true
-            } else if word.ends_with(",") && (links.len() > 0 || has_link(line)) {
-                names[links.len()].push("$now ${word[0..word.len() - 1]}")
-                now = ""
-            } else { now = "$now $word" }
-        }
-        if now != "" { names[links.len()].push(now) }
+        // Commas only part shapes where arrows lead to them.
+        let row = take_apart(line, false)
+        if row.links.len() > 0 { row = take_apart(line, true) }
         let ids: Vec<Vec<str>> = []
-        for group in names {
+        for group in row.names {
             let some: Vec<str> = []
             for name in group {
-                let id = w.say(mut l, name)
+                let id = w.say(mut l, name, number)
                 if id != "" { some.push(id) }
             }
             ids.push(move some)
         }
-        for k in 0..links.len() {
-            for from in ids[k] { for to in ids[k + 1] { put_link(mut l.out, links[k], from, to, label.trim()) } }
+        for k in 0..row.links.len() {
+            if (ids[k].is_empty() || ids[k + 1].is_empty()) && l.wrong.is_empty() { l.wrong.push("line $number: something is missing beside ${row.links[k]}") }
+            for from in ids[k] {
+                for to in ids[k + 1] {
+                    if from == to { l.wrong.push("line $number: an arrow cannot lead from a shape to itself") } else { put_link(mut links, row.links[k], from, to, row.label) }
+                }
+            }
         }
     }
-    l.out.end_array()
-    l.out.end_object()
-    l.out.finish()
+    links.end_array()
+    let out = std.json.Writer.new()
+    out.begin_object()
+    if down { out.field_str("direction", "down") }
+    out.key("wrong")
+    out.begin_array()
+    for one in l.wrong { out.str(one) }
+    out.end_array()
+    out.key("shapes")
+    out.begin_array()
+    for m in l.all {
+        if m.old && m.said.back == "" { continue }
+        out.begin_object()
+        out.field_str("id", m.id)
+        if !m.old {
+            out.field_str("type", if m.said.kind == "" { "rectangle" } else { m.said.kind })
+            out.field_str("text", m.said.text)
+        }
+        if m.said.back != "" { out.field_str("background", m.said.back) }
+        out.end_object()
+    }
+    out.end_array()
+    out.end_object()
+    // Shapes first, and then what connects them.
+    let arrows = links.finish()
+    let shapes = out.finish()
+    if arrows == "[]" { return shapes }
+    let end = shapes.len() - 2
+    "${shapes[0..end]}${if shapes.ends_with("[]}") { "" } else { "," }}${arrows[1..]}}"
 }
 
-priv fn has_link(line: str) -> bool {
-    for word in line.split(" ") { if is_link(word) { return true } }
-    false
-}
-
-priv fn put_link(mut out: std.json.Writer, link: str, from: str, to: str, label: str) {
+priv fn put_link(mut out: std.json.Writer, link: str, from: str, to: str, words: str) {
+    let label = words.clone()
+    let color = ""
+    let parts = label.split(" ")
+    let last = std.text.lower(parts[parts.len() - 1])
+    if last.starts_with("@") && last.len() > 1 && colour_word(last[1..], STROKES).is_some() {
+        color = last[1..].clone()
+        label = label[0..label.len() - last.len()].trim().clone()
+    }
+    let back = link == "<-" || link == "<--"
     out.begin_object()
     out.field_str("type", if link == "--" { "line" } else { "arrow" })
-    out.field_str("from", from)
-    out.field_str("to", to)
-    if label != "" { out.field_str("text", label.replace("\\n", "\n")) }
-    if link == "-->" || link == "<-->" { out.field_str("dash", "dashed") }
-    if link.starts_with("<") { out.field_str("startHead", "arrow") }
+    out.field_str("from", if back { to } else { from })
+    out.field_str("to", if back { from } else { to })
+    if label != "" { out.field_str("text", bare(label).replace("\\n", "\n")) }
+    if color != "" { out.field_str("color", color) }
+    if link == "-->" || link == "<-->" || link == "<--" { out.field_str("dash", "dashed") }
+    if link == "<->" || link == "<-->" { out.field_str("startHead", "arrow") }
     out.end_object()
 }

@@ -243,13 +243,14 @@ export function buildUi(app) {
       const id = b.dataset.do;
       if (toggles.has(id) || id.includes(":")) b.setAttribute(b.getAttribute("role") === "menuitemcheckbox" ? "aria-checked" : "aria-pressed", String(on.has(id)));
       if (b.getAttribute("role") === "menuitemcheckbox") b.setAttribute("aria-pressed", String(on.has(id)));
-      b.disabled = off.has(id);
+      b.disabled = off.has(id) || off.has(id.replace(/:.*/, ":"));
     }
     for (const e of document.querySelectorAll("[data-show]")) e.hidden = !shown.has(e.dataset.show);
     panel.hidden = !shown.has("panel");
     $("style-button").disabled = panel.hidden;
     $("more-button").setAttribute("aria-pressed", String(MORE.some((m) => m && m[0] !== "keep" && m[0] !== "hand" && on.has(m[0]))));
     for (const b of document.querySelectorAll("[data-colour]")) {
+      b.disabled = off.has(`${b.dataset.colour}:`);
       const c = p.values[b.dataset.colour];
       b.style.setProperty("--c", c || "conic-gradient(red, yellow, lime, cyan, blue, magenta, red)"); b.dataset.c = c;
     }

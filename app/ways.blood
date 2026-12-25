@@ -1,0 +1,336 @@
+/// Ways for arrows around the shapes that are between their ends. Only layouts use them: whoever draws an arrow by hand
+/// has seen what it crosses.
+namespace scrawl
+
+/// How far a way keeps from shapes, and the least that it may.
+const CLEAR: f64 = 28.0
+const NARROW: f64 = 12.0
+/// More arrows and more shapes than this would take too long, and nobody could follow the arrows anyway.
+const MOST_WAYS: u64 = 60
+const MOST_IN_WAY: u64 = 36
+
+/// An arrow as it is drawn, and the words on it.
+priv struct Way { from: u32, to: u32, path: Vec<Point>, box: Area, words: Option<Area> }
+
+/// Where a way can leave a shape: the first place outside, the direction, and what the arrow aims at inside.
+priv struct Port { at: Point, out: u32, aim: Point, cost: f64 }
+
+priv fn World.way_of(mut w: World, i: u64) -> Way {
+    let s = w.shapes[i]
+    let path = w.outline_at(s, 0.0)
+    let t = w.find(s.label)
+    let box = box_around(path)
+    Way { from: s.start.to, to: s.end.to, path: move path, box, words: if t < MANY { .Some(bounds(w.shapes[t])) } else { .None } }
+}
+
+/// Whether a line touches the inside of a box.
+priv fn runs_into(a: Point, b: Point, box: Area) -> bool {
+    if !box.meets(between(a.x, a.y, b.x, b.y)) { return false }
+    if box.holds(a.x, a.y) || box.holds(b.x, b.y) { return true }
+    first_meeting(a, b, [pt(box.x0, box.y0), pt(box.x1, box.y0), pt(box.x1, box.y1), pt(box.x0, box.y1)], true) >= 0.0
+}
+
+/// The shapes that an arrow runs through, or its words lie on, though it does not belong to them.
+pub fn World.run_through(mut w: World, i: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let way = w.way_of(i)
+    for k in 0..w.count {
+        let o = w.shapes[k]
+        if !w.takes_room(o) || o.id == way.from || o.id == way.to { continue }
+        let box = bounds(o).grown(-3.0)
+        if box.w() < 1.0 || box.h() < 1.0 || w.holds_end(way, box) { continue }
+        let hit = false
+        if box.meets(way.box) { for p in 1..way.path.len() { hit = hit || runs_into(way.path[p - 1], way.path[p], box) } }
+        if way.words is .Some(words) { hit = hit || box.meets(words) }
+        if hit { out.push(o.id) }
+    }
+    out
+}
+
+/// Whether one of the shapes at the ends lies within this box, as on a large background.
+priv fn World.holds_end(mut w: World, way: Way, box: Area) -> bool {
+    for id in [way.from, way.to] {
+        let k = w.find(id)
+        if id != 0 && k < MANY && box.covers(bounds(w.shapes[k])) { return true }
+    }
+    false
+}
+
+/// Whether two arrows cannot be told apart, because they share a good part of their way. Those that begin at one shape,
+/// or end at one, may.
+priv fn same_way(a: Way, b: Way) -> bool {
+    if (a.from != 0 && a.from == b.from && a.to != b.to) || (a.to != 0 && a.to == b.to && a.from != b.from) || !a.box.grown(8.0).meets(b.box) { return false }
+    if a.words is .Some(x) { if b.words is .Some(y) { if x.grown(-2.0).meets(y) { return true } } }
+    if on_words(a, b) || on_words(b, a) { return true }
+    let near: u64 = 0
+    let long = length_of(a.path)
+    let steps = std.f64.clamp(long / 10.0, 1.0, 400.0).to_u64()
+    for k in 0..steps { if gap_to(along(a.path, long * (k.to_f64() + 0.5) / steps.to_f64()), b.path, false) < 6.0 { near += 1 } }
+    near >= 4
+}
+
+priv fn on_words(a: Way, b: Way) -> bool {
+    if a.words is .Some(words) {
+        for k in 1..b.path.len() { if runs_into(b.path[k - 1], b.path[k], words) { return true } }
+    }
+    false
+}
+
+/// Leads these arrows around whatever they run through, and apart from arrows that they lie on.
+pub fn World.clear_ways(mut w: World, which: Map<u32, bool>) {
+    let ways: Vec<Way> = []
+    let mine: Vec<(f64, u64)> = []
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.kind != ARROW && s.kind != LINE { continue }
+        if which.contains(s.id) && s.start.to != 0 && s.end.to != 0 && w.find(s.start.to) < MANY && w.find(s.end.to) < MANY {
+            mine.push((length_of(w.outline_at(s, 0.0)), i))
+        } else { ways.push(w.way_of(i)) }
+    }
+    // Short ones first, because they have the least choice.
+    for a in 1..std.num.max(mine.len(), 1) {
+        let b = a
+        while b > 0 && mine[b - 1].0 > mine[b].0 + 0.01 {
+            let other = mine[b - 1]
+            mine[b - 1] = mine[b]
+            mine[b] = other
+            b -= 1
+        }
+    }
+    // Along the edge of a frame an arrow would be hard to see.
+    let edges = ways.clone()
+    for i in 0..w.count {
+        if w.shapes[i].kind != FRAME { continue }
+        let path = w.outline_at(w.shapes[i], 0.0)
+        if path.is_empty() { continue }
+        path.push(path[0])
+        edges.push(Way { from: 0, to: 0, box: box_around(path), path: move path, words: .None })
+    }
+    let later: Vec<u64> = []
+    for m in mine {
+        let way = w.way_of(m.1)
+        let bad = !w.run_through(m.1).is_empty()
+        for o in ways { bad = bad || same_way(way, o) }
+        if bad { later.push(m.1) } else {
+            edges.push(way.clone())
+            ways.push(way)
+        }
+    }
+    for k in 0..later.len() {
+        if k < MOST_WAYS {
+            w.lead_around(later[k], edges, CLEAR)
+            let t = w.find(w.shapes[later[k]].label)
+            if t < MANY {
+                let far = std.f64.min(w.shapes[t].w * 0.5 + 14.0, 160.0)
+                if far > CLEAR && !w.run_through(later[k]).is_empty() { w.lead_around(later[k], edges, far) }
+            }
+        }
+        edges.push(w.way_of(later[k]))
+    }
+}
+
+/// The places on all four sides of a shape where an arrow can leave it.
+priv fn ports(box: Area) -> Vec<Port> {
+    let out: Vec<Port> = []
+    let shares: [f64; 3] = [0.5, 0.3, 0.7]
+    for share in shares {
+        let x = box.x0 + box.w() * share
+        let y = box.y0 + box.h() * share
+        let cost = if share == 0.5 { 0.0 } else { 14.0 }
+        out.push(Port { at: pt(box.x1 + CLEAR, y), out: 0, aim: pt(box.mx(), y), cost })
+        out.push(Port { at: pt(x, box.y1 + CLEAR), out: 1, aim: pt(x, box.my()), cost })
+        out.push(Port { at: pt(box.x0 - CLEAR, y), out: 2, aim: pt(box.mx(), y), cost })
+        out.push(Port { at: pt(x, box.y0 - CLEAR), out: 3, aim: pt(x, box.my()), cost })
+    }
+    out
+}
+
+/// What it costs to go along here, next to and across the arrows that are there.
+priv fn toll(a: Point, b: Point, ways: Vec<Way>) -> f64 {
+    let sum: f64 = 0.0
+    let level = std.f64.abs(a.y - b.y) < 0.01
+    let box = between(a.x, a.y, b.x, b.y)
+    for way in ways {
+        if !way.box.grown(12.0).meets(box) { continue }
+        if way.words is .Some(words) { if words.grown(4.0).meets(box) { sum += 300.0 } }
+        for k in 1..way.path.len() {
+            let p = way.path[k - 1]
+            let q = way.path[k]
+            let other = between(p.x, p.y, q.x, q.y)
+            if !other.grown(12.0).meets(box) { continue }
+            let along_it = if level { other.h() < 1.0 } else { other.w() < 1.0 }
+            if along_it {
+                let shared = if level { std.f64.min(other.x1, box.x1) - std.f64.max(other.x0, box.x0) } else { std.f64.min(other.y1, box.y1) - std.f64.max(other.y0, box.y0) }
+                if shared > 0.0 { sum += 30.0 + shared * 5.0 }
+            } else if runs_into(p, q, box) { sum += 20.0 }
+        }
+    }
+    sum
+}
+
+priv fn add_line(mut all: Vec<f64>, x: f64) {
+    let k = all.len()
+    all.push(x)
+    while k > 0 && all[k - 1] > x {
+        all[k] = all[k - 1]
+        k -= 1
+    }
+    all[k] = x
+    if (k > 0 && x - all[k - 1] < 0.5) || (k + 1 < all.len() && all[k + 1] - x < 0.5) { let _ = try all.remove(k) }
+}
+
+/// The line nearest to this one, which is within half a point.
+priv fn line_at(all: Vec<f64>, x: f64) -> u64 {
+    let best: u64 = 0
+    for k in 0..all.len() { if std.f64.abs(all[k] - x) < std.f64.abs(all[best] - x) { best = k } }
+    best
+}
+
+/// Finds the cheapest way across and down, and gives it to the arrow. Without one the arrow stays as it is.
+priv fn World.lead_around(mut w: World, i: u64, ways: Vec<Way>, wide_by: f64) {
+    let s = w.shapes[i]
+    let a = bounds(w.shapes[w.find(s.start.to)])
+    let b = bounds(w.shapes[w.find(s.end.to)])
+    if a.covers(b) || b.covers(a) { return }
+    let whole = a.with(b).grown(220.0)
+    let boxes: Vec<Area> = [a, b]
+    for k in 0..w.count {
+        let o = w.shapes[k]
+        if !w.takes_room(o) || o.id == s.start.to || o.id == s.end.to { continue }
+        let box = bounds(o)
+        if box.meets(whole) && !box.covers(a) && !box.covers(b) { boxes.push(box) }
+    }
+    if boxes.len() > MOST_IN_WAY { return }
+    let from = ports(a)
+    let to = ports(b)
+    let xs: Vec<f64> = []
+    let ys: Vec<f64> = []
+    for box in boxes {
+        for far in [CLEAR, if wide_by > CLEAR { wide_by } else { CLEAR * 2.0 }] {
+            add_line(mut xs, box.x0 - far)
+            add_line(mut xs, box.x1 + far)
+            add_line(mut ys, box.y0 - far)
+            add_line(mut ys, box.y1 + far)
+        }
+    }
+    for list in [from.clone(), to.clone()] {
+        for p in list {
+            add_line(mut xs, p.at.x)
+            add_line(mut ys, p.at.y)
+        }
+    }
+    let wide = xs.len()
+    let all = wide * ys.len() * 4
+    let cost: Vec<f64> = []
+    let came: Vec<u64> = []
+    for _ in 0..all {
+        cost.push(1.0e12)
+        came.push(all)
+    }
+    // The heap gives the largest first, so it holds costs below 0, in hundredths.
+    let heap = std.BinaryHeap.new<(i64, u64)>()
+    let begun: Map<u64, u64> = Map.new<u64, u64>()
+    for k in 0..from.len() {
+        let p = from[k]
+        if !open_way(p.aim, p.at, boxes, 0) { continue }
+        let spot = (line_at(ys, p.at.y) * wide + line_at(xs, p.at.x)) * 4 + p.out.to_u64()
+        let sum = p.cost + CLEAR + toll(p.aim, p.at, ways)
+        if sum >= cost[spot] { continue }
+        cost[spot] = sum
+        begun.insert(spot, k)
+        heap.push(((-sum * 100.0).to_i64(), spot))
+    }
+    let ends: Map<u64, u64> = Map.new<u64, u64>()
+    let tolls: Vec<f64> = []
+    for k in 0..to.len() {
+        tolls.push(to[k].cost + CLEAR + toll(to[k].at, to[k].aim, ways))
+        if !open_way(to[k].aim, to[k].at, boxes, 1) { continue }
+        ends.insert((line_at(ys, to[k].at.y) * wide + line_at(xs, to[k].at.x)) * 4 + ((to[k].out + 2) % 4).to_u64(), k)
+    }
+    let best = 1.0e12
+    let last = all
+    let port: u64 = 0
+    while heap.pop() is .Some(top) {
+        let here = top.1
+        let sum = -top.0.to_f64() / 100.0
+        if sum > cost[here] + 0.02 { continue }
+        if sum >= best { break }
+        if ends.lookup(here) is .Some(k) {
+            if sum + tolls[k] < best {
+                best = sum + tolls[k]
+                last = here
+                port = k
+            }
+        }
+        let x = here / 4 % wide
+        let y = here / 4 / wide
+        let way = (here % 4).to_u32()
+        for next in 0u32..4u32 {
+            if next == (way + 2) % 4 { continue }
+            if (next == 0 && x + 1 == wide) || (next == 2 && x == 0) || (next == 1 && y + 1 == ys.len()) || (next == 3 && y == 0) { continue }
+            let nx = if next == 0 { x + 1 } else if next == 2 { x - 1 } else { x }
+            let ny = if next == 1 { y + 1 } else if next == 3 { y - 1 } else { y }
+            let p = pt(xs[x], ys[y])
+            let q = pt(xs[nx], ys[ny])
+            if !open_way(p, q, boxes, MANY) { continue }
+            let there = (ny * wide + nx) * 4 + next.to_u64()
+            let turn = if next == way { 0.0 } else { 50.0 }
+            if sum + distance(p, q) + turn >= cost[there] { continue }
+            let total = sum + distance(p, q) + turn + toll(p, q, ways) + tight(p, q, boxes, wide_by)
+            if total >= cost[there] { continue }
+            cost[there] = total
+            came[there] = here
+            heap.push(((-total * 100.0).to_i64(), there))
+        }
+    }
+    if last == all { return }
+    let back: Vec<Point> = [to[port].aim]
+    let k = last
+    let first = last
+    while k < all {
+        back.push(pt(xs[k / 4 % wide], ys[k / 4 / wide]))
+        first = k
+        k = came[k]
+    }
+    let start = from[begun.lookup(first) ?? 0]
+    back.push(start.aim)
+    back.reverse()
+    let points: Vec<Point> = []
+    for p in back {
+        while points.len() > 1 && level(points[points.len() - 2], points[points.len() - 1], p) { points.truncate(points.len() - 1) }
+        points.push(p)
+    }
+    w.shapes[i].elbow = false
+    w.shapes[i].round = false
+    w.shapes[i].start = aim_at(w.shapes[w.find(s.start.to)], start.aim)
+    w.shapes[i].end = aim_at(w.shapes[w.find(s.end.to)], to[port].aim)
+    w.set_points_at(i, points)
+    w.refit_arrow(i)
+    if s.label != 0 { w.fit_label(i) }
+}
+
+/// What it costs to go up or down so near to other shapes that words on the arrow would lie on them.
+priv fn tight(a: Point, b: Point, boxes: Vec<Area>, wide_by: f64) -> f64 {
+    let sum: f64 = 0.0
+    if wide_by <= CLEAR || std.f64.abs(a.x - b.x) > 0.01 { return sum }
+    for k in 2..boxes.len() {
+        let box = boxes[k]
+        if a.x <= box.x0 - wide_by + 1.0 || a.x >= box.x1 + wide_by - 1.0 { continue }
+        let shared = std.f64.min(box.y1, std.f64.max(a.y, b.y)) - std.f64.max(box.y0, std.f64.min(a.y, b.y))
+        if shared > 0.0 { sum += 30.0 + shared * 3.0 }
+    }
+    sum
+}
+
+/// Whether nothing stands between two places. The box with the number `own` does not count.
+priv fn open_way(a: Point, b: Point, boxes: Vec<Area>, own: u64) -> bool {
+    let line = between(a.x, a.y, b.x, b.y)
+    for k in 0..boxes.len() { if k != own && boxes[k].grown(NARROW).meets(line) { return false } }
+    true
+}
+
+/// A hold on a shape that aims at this place in it.
+priv fn aim_at(s: Shape, p: Point) -> Bind {
+    let q = turned(p.x, p.y, s.x + s.w * 0.5, s.y + s.h * 0.5, -s.angle)
+    Bind { to: s.id, across: ((q.0 - s.x) / std.f64.max(s.w, 1.0)).to_f32(), down: ((q.1 - s.y) / std.f64.max(s.h, 1.0)).to_f32() }
+}
