@@ -1,0 +1,449 @@
+/// Drawing together: what was changed here goes out as messages, and what others changed comes in.
+///
+/// The server puts all changes to a board in one order, and for each shape the last change counts. Whoever made a
+/// change shows it at once, and ignores others for that shape until its own message comes back in that order.
+/// So all who see the same messages end up with the same drawing.
+///
+/// A message is JSON: shapes that were added or changed in `put`, and the names of those taken away in `gone`.
+namespace scrawl
+
+/// How many ids each person gets at a time. Nobody else uses them, so two new shapes never have the same.
+pub const BLOCK: u32 = 16384
+/// A message ends after the shape that makes it longer than this.
+const LONG: u64 = 1000000
+const MARKS: u64 = 12000
+
+/// What the board knows of a shape.
+@repr(C)
+@derive(Copy)
+pub struct Known {
+    pub id: u32 = 0
+    /// How the shape was here when it was sent or came in. 0 when it has to be sent again.
+    pub rev: u32 = 0
+    /// The message that is still on its way, or 0.
+    pub batch: u32 = 0
+    /// Whether that message takes it away.
+    pub gone: bool = false
+    /// Whether the last change to it was made here.
+    pub mine: bool = false
+}
+
+// ── Beginning ──
+
+/// Shares the drawing. New shapes get ids from block `n`, and all that is there goes out with the next messages.
+pub fn World.share(mut w: World, n: u32) {
+    w.shared = true
+    w.share_by = n
+    w.batch = 0
+    w.marks_len = 0
+    w.share_paper = 0
+    w.next_id = n * BLOCK
+    w.next_group = n * BLOCK
+    w.ids_end = w.next_id + BLOCK
+    w.ids_spare = 0
+}
+
+/// Ends sharing. The drawing stays as it is.
+pub fn World.unshare(mut w: World) {
+    w.shared = false
+    w.marks_len = 0
+}
+
+/// Another block of ids, for when these are used up.
+pub fn World.more_ids(mut w: World, n: u32) { w.ids_spare = n * BLOCK }
+
+pub fn World.ids_left(w: World) -> u32 { w.ids_end - w.next_id + (if w.ids_spare != 0 { BLOCK } else { 0 }) }
+
+/// The first block above all ids of the drawing.
+pub fn World.free_block(w: World) -> u32 {
+    let most = std.num.max(w.next_id, w.next_group)
+    for i in 0..w.count {
+        most = std.num.max(most, w.shapes[i].id)
+        for g in w.shapes[i].groups { most = std.num.max(most, g) }
+    }
+    most / BLOCK + 1
+}
+
+pub fn World.new_id(mut w: World) -> u32 {
+    if w.shared && w.next_id == w.ids_end && w.ids_spare != 0 {
+        w.next_id = w.ids_spare
+        w.ids_end = w.ids_spare + BLOCK
+        w.ids_spare = 0
+    }
+    w.next_id += 1
+    w.next_id - 1
+}
+
+// ── Going out ──
+
+priv fn World.mark_places(w: World) -> Map<u32, u64> {
+    let out: Map<u32, u64> = Map.with_capacity<u32, u64>(w.marks_len)
+    for k in 0..w.marks_len { out.insert(w.marks[k].id, k) }
+    out
+}
+
+priv fn World.set_mark(mut w: World, at: Option<u64>, m: Known) {
+    if at is .Some(k) { w.marks[k] = m } else if w.marks_len < MARKS {
+        w.marks[w.marks_len] = m
+        w.marks_len += 1
+    }
+}
+
+/// What was changed in finished steps and not sent yet, as a message. Empty when there is nothing.
+pub fn World.share_out(mut w: World) -> str {
+    if !w.shared { return "" }
+    let known = w.mark_places()
+    let batch = w.batch + 1
+    let any = false
+    let more = false
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_u64("by", w.share_by.to_u64())
+    out.field_u64("batch", batch.to_u64())
+    out.key("put")
+    out.begin_array()
+    let there: Map<u32, bool> = Map.with_capacity<u32, bool>(w.old_count)
+    for i in 0..w.old_count {
+        let s = w.old[i]
+        there.insert(s.id, true)
+        let k = known.lookup(s.id)
+        if k is .Some(at) && w.marks[at].rev == s.rev && !w.marks[at].gone { continue }
+        if out.len() > LONG {
+            more = true
+            continue
+        }
+        w.write_shape(mut out, s, true)
+        w.set_mark(k, Known { id: s.id, rev: s.rev, batch, mine: true })
+        any = true
+    }
+    out.end_array()
+    out.key("gone")
+    out.begin_array()
+    for k in 0..w.marks_len {
+        let m = w.marks[k]
+        if there.contains(m.id) || (m.gone && m.batch != 0) { continue }
+        out.str("s${m.id}")
+        w.marks[k] = Known { id: m.id, rev: 1, batch, gone: true, mine: true }
+        any = true
+    }
+    out.end_array()
+    if w.paper != w.share_paper {
+        out.field_str("paper", colour_name(w.paper))
+        w.share_paper = w.paper
+        any = true
+    }
+    if more { out.field_bool("more", true) }
+    out.end_object()
+    if !any { return "" }
+    w.batch = batch
+    out.finish()
+}
+
+// ── Coming in ──
+
+/// The number in a name such as `s12`, or 0.
+priv fn number_in(name: str, sign: u8) -> u32 {
+    if name.len() < 2 || name.len() > 11 || name.byte(0) != sign { return 0 }
+    let n: u64 = 0
+    for k in 1..name.len() {
+        let c = name.byte(k)
+        if c < '0' || c > '9' { return 0 }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    if n > 0xffffffff { 0 } else { n.to_u32() }
+}
+
+/// Reads a shape of a message, which keeps its id. An id of 0 means that it is no shape.
+pub fn World.read_shared(mut w: World, n: std.json.DocNode) -> Shape {
+    let kind = text_in(n, "type")
+    let known = false
+    for name in KINDS { known = known || name == kind }
+    let id = number_in(text_in(n, "id"), 's')
+    if !known || id == 0 { return Shape {} }
+    let s = w.read_shape(n, place_in(KINDS, kind))
+    if (s.kind == ARROW || s.kind == LINE || s.kind == DRAW) && s.points.len == 0 { return Shape {} }
+    s.id = id
+    s.z = sane(num_in(n, "z", 1.0))
+    s.frame = number_in(text_in(n, "frameId"), 's')
+    s.inside = number_in(text_in(n, "containerId"), 's')
+    s.label = number_in(text_in(n, "label"), 's')
+    s.start = bind_in(n, "startBinding")
+    s.end = bind_in(n, "endBinding")
+    if n.get("groupIds") is .Some(list) {
+        for g in 0..std.num.min(list.len(), 4) {
+            if list.at(g) is .Some(v) { s.groups[g] = number_in(v.as_str() ?? "", 'g') }
+        }
+    }
+    s
+}
+
+priv fn bind_in(n: std.json.DocNode, key: str) -> Bind {
+    let b = read_bind(n, key, Map.new<str, u32>())
+    if n.get(key) is .Some(v) { b.to = number_in(text_in(v, "elementId"), 's') }
+    b
+}
+
+/// Whether words are being written into this shape, or are this shape. Others cannot change it until that is over.
+priv fn World.is_written(w: World, id: u32, holder: u32) -> bool { w.writing != 0 && (id == w.writing || id == holder) }
+
+/// Takes in a message from the server, or with `all` in it, all that the board has now. With `forget`, what was changed
+/// here and did not arrive there is given up. Says 0 when it is no message, 1 when it was taken in, and 2 when the hand is
+/// busy, so that it has to be tried again later.
+pub fn World.share_in(mut w: World, text: str, forget: bool) -> u32 {
+    if !w.shared { return 0 }
+    if w.hand.down || w.hand.mode != IDLE { return 2 }
+    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => { return 0 } }
+    let root = doc.root()
+    if !root.is_object() { return 0 }
+    let all = yes_in(root, "all", false)
+    if !all && num_in(root, "by", 0.0).to_u32() == w.share_by {
+        w.arrived(num_in(root, "batch", 0.0).to_u32())
+        return 1
+    }
+    if all { w.send_again(forget) }
+    let known = w.mark_places()
+    let places: Map<u32, u64> = Map.with_capacity<u32, u64>(w.count)
+    for i in 0..w.count { places.insert(w.shapes[i].id, i) }
+    let olds: Map<u32, u64> = Map.with_capacity<u32, u64>(w.old_count)
+    for i in 0..w.old_count { olds.insert(w.old[i].id, i) }
+    let holder: u32 = if places.lookup(w.writing) is .Some(i) { w.shapes[i].inside } else { 0 }
+    let named: Map<u32, bool> = Map.new<u32, bool>()
+    let gone: Map<u32, bool> = Map.new<u32, bool>()
+    if root.get("put") is .Some(list) {
+        let each = list.elems()
+        while each.next(list) is .Some(n) {
+            let id = number_in(text_in(n, "id"), 's')
+            if id == 0 || named.contains(id) { continue }
+            named.insert(id, true)
+            let at = known.lookup(id)
+            let was = olds.lookup(id)
+            // The whole board often holds what is here already. Leaving that alone keeps its steps.
+            if all && was is .Some(o) && w.shared_text(w.old[o]) == n.encode() {
+                let mine = if at is .Some(k) { w.marks[k].mine } else { false }
+                w.set_mark(at, Known { id, rev: w.old[o].rev, mine })
+                continue
+            }
+            // What is on its way from here comes later in the order, so it is what counts.
+            if at is .Some(k) && w.is_ahead(w.marks[k], olds) { continue }
+            if w.is_written(id, holder) {
+                w.set_mark(at, Known { id })
+                continue
+            }
+            let s = w.read_shared(n)
+            if s.id == 0 { continue }
+            s.rev = w.next_rev
+            s.theirs = w.next_rev
+            w.next_rev += 1
+            let held = false
+            if places.lookup(id) is .Some(i) {
+                s.on = w.shapes[i].on
+                held = if was is .Some(o) { w.old[o].rev != w.shapes[i].rev } else { true }
+                if !held { w.shapes[i] = s }
+            } else if was.is_none() {
+                if w.count >= MANY { continue }
+                places.insert(id, w.count)
+                w.shapes[w.count] = s
+                w.count += 1
+            }
+            if was is .Some(o) { w.old[o] = s } else if w.old_count < MANY {
+                olds.insert(id, w.old_count)
+                w.old[w.old_count] = s
+                w.old_count += 1
+            }
+            w.set_mark(at, Known { id, rev: s.rev })
+        }
+    }
+    if root.get("gone") is .Some(list) {
+        let each = list.elems()
+        while each.next(list) is .Some(n) { gone.insert(number_in(n.as_str() ?? "", 's'), true) }
+    }
+    let kept: u64 = 0
+    let leaves: Map<u32, bool> = Map.new<u32, bool>()
+    for k in 0..w.marks_len {
+        let m = w.marks[k]
+        if (if all { !named.contains(m.id) } else { gone.contains(m.id) }) && !w.is_ahead(m, olds) {
+            // Without a mark, words that are being written count as new here, and are sent when they stay.
+            if !w.is_written(m.id, holder) { leaves.insert(m.id, true) }
+            continue
+        }
+        w.marks[kept] = m
+        kept += 1
+    }
+    w.marks_len = kept
+    w.take_away(leaves)
+    if root.get("paper") is .Some(p) {
+        let paper = colour_of(p.as_str() ?? "")
+        if w.paper == w.share_paper || forget || w.share_paper == 0 { w.paper = paper }
+        w.share_paper = paper
+    }
+    w.order_all()
+    if !yes_in(root, "more", false) { w.mend() }
+    if w.writing == 0 { w.settle() } else {
+        // Whatever these need stays, also when the words are taken back.
+        w.points_kept = w.points_len
+        w.letters_kept = w.letters_len
+    }
+    w.tidy()
+    w.open_group = 0
+    w.redraw()
+    1
+}
+
+priv fn World.shared_text(w: World, s: Shape) -> str {
+    let out = std.json.Writer.new()
+    w.write_shape(mut out, s, true)
+    out.finish()
+}
+
+/// A message from here has come back.
+priv fn World.arrived(mut w: World, batch: u32) {
+    let kept: u64 = 0
+    for k in 0..w.marks_len {
+        let m = w.marks[k]
+        if m.batch == batch && batch != 0 {
+            if m.gone { continue }
+            m.batch = 0
+        }
+        w.marks[kept] = m
+        kept += 1
+    }
+    w.marks_len = kept
+}
+
+/// Nobody knows what became of the messages that were on their way: they are sent again, or given up.
+priv fn World.send_again(mut w: World, forget: bool) {
+    if forget {
+        // As if all that is here had come from the board. What is not there goes then.
+        w.marks_len = 0
+        for i in 0..w.old_count { w.set_mark(.None, Known { id: w.old[i].id, rev: w.old[i].rev }) }
+        return
+    }
+    for k in 0..w.marks_len {
+        if w.marks[k].batch != 0 { w.marks[k] = Known { id: w.marks[k].id, mine: true } }
+    }
+}
+
+/// Whether a shape was changed here since the board last knew it. That change comes later in the order, so it is what counts.
+priv fn World.is_ahead(w: World, m: Known, olds: Map<u32, u64>) -> bool {
+    if m.batch != 0 { return true }
+    if olds.lookup(m.id) is .Some(o) { w.old[o].rev != m.rev } else { true }
+}
+
+/// Takes shapes away, here and in the last finished step, except those that are being changed.
+priv fn World.take_away(mut w: World, gone: Map<u32, bool>) {
+    if gone.is_empty() { return }
+    let revs: Map<u32, u32> = Map.new<u32, u32>()
+    let to: u64 = 0
+    for i in 0..w.old_count {
+        if gone.contains(w.old[i].id) {
+            revs.insert(w.old[i].id, w.old[i].rev)
+            continue
+        }
+        w.old[to] = w.old[i]
+        to += 1
+    }
+    w.old_count = to
+    to = 0
+    for i in 0..w.count {
+        if revs.lookup(w.shapes[i].id) is .Some(rev) && rev == w.shapes[i].rev { continue }
+        w.shapes[to] = w.shapes[i]
+        to += 1
+    }
+    w.count = to
+}
+
+priv fn World.order_all(mut w: World) {
+    w.sort()
+    for i in 1..std.num.max(w.old_count, 1) {
+        let s = w.old[i]
+        let k = i
+        while k > 0 && above(w.old[k - 1], s) {
+            w.old[k] = w.old[k - 1]
+            k -= 1
+        }
+        w.old[k] = s
+    }
+}
+
+/// Sets right what no longer fits together after changes from several people: words of a shape that is gone go too, and
+/// arrows let go of what is not there. Everyone does the same, so all still have the same drawing.
+pub fn World.mend(mut w: World) {
+    let places: Map<u32, u64> = Map.with_capacity<u32, u64>(w.count)
+    for i in 0..w.count { places.insert(w.shapes[i].id, i) }
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        let bad = false
+        if s.label != 0 {
+            let good = if places.lookup(s.label) is .Some(t) { w.shapes[t].kind == TEXT && w.shapes[t].inside == s.id && s.kind != TEXT && s.kind != FRAME } else { false }
+            if !good {
+                s.label = 0
+                bad = true
+            }
+        }
+        if s.frame != 0 {
+            let good = if places.lookup(s.frame) is .Some(f) { w.shapes[f].kind == FRAME && s.kind != FRAME } else { false }
+            if !good {
+                s.frame = 0
+                bad = true
+            }
+        }
+        if s.start.to != 0 && !w.holds(s, s.start.to, places) {
+            s.start = Bind {}
+            bad = true
+        }
+        if s.end.to != 0 && !w.holds(s, s.end.to, places) {
+            s.end = Bind {}
+            bad = true
+        }
+        if bad {
+            w.shapes[i] = s
+            w.touch(i)
+        }
+    }
+    let gone: Vec<bool> = []
+    let any = false
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        gone.push(false)
+        if s.inside == 0 { continue }
+        let h = places.lookup(s.inside) ?? MANY
+        if h < MANY && w.shapes[h].label == s.id { continue }
+        if h < MANY && w.shapes[h].label == 0 && s.kind == TEXT && w.shapes[h].kind != TEXT && w.shapes[h].kind != FRAME {
+            w.shapes[h].label = s.id
+            w.touch(h)
+        } else if h == MANY && s.id != w.writing {
+            gone[i] = true
+            any = true
+        } else {
+            // Two people wrote into one shape. Both texts stay.
+            w.shapes[i].inside = 0
+            w.touch(i)
+        }
+    }
+    if any { w.remove(gone) }
+}
+
+priv fn World.holds(w: World, arrow: Shape, id: u32, places: Map<u32, u64>) -> bool {
+    if arrow.kind != ARROW && arrow.kind != LINE { return false }
+    if places.lookup(id) is .Some(i) { w.shapes[i].kind != ARROW && w.shapes[i].kind != LINE && w.shapes[i].kind != DRAW } else { false }
+}
+
+/// Which shapes the board knows as they are here, and were last changed by others. Setting their text anew here is no change to them.
+pub fn World.not_mine(w: World) -> Vec<bool> {
+    let revs: Map<u32, u32> = Map.with_capacity<u32, u32>(w.old_count)
+    for i in 0..w.old_count { revs.insert(w.old[i].id, w.old[i].rev) }
+    let out: Vec<bool> = []
+    for k in 0..w.marks_len {
+        let m = w.marks[k]
+        out.push(!m.mine && m.batch == 0 && (revs.lookup(m.id) ?? 0) == m.rev)
+    }
+    out
+}
+
+pub fn World.still_known(mut w: World, not_mine: Vec<bool>) {
+    let revs: Map<u32, u32> = Map.with_capacity<u32, u32>(w.old_count)
+    for i in 0..w.old_count { revs.insert(w.old[i].id, w.old[i].rev) }
+    for k in 0..w.marks_len {
+        if not_mine[k] { w.marks[k].rev = revs.lookup(w.marks[k].id) ?? 0 }
+    }
+}

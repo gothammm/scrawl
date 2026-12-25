@@ -83,6 +83,7 @@ pub fn World.measured(mut w: World, wide: [f32]) {
     // Whatever was not changed since the last step stays part of it. The rest still has to become a step of its own.
     let same: Vec<bool> = []
     for i in 0..w.count { same.push(i < w.old_count && w.old[i].id == w.shapes[i].id && w.old[i].rev == w.shapes[i].rev) }
+    let not_mine = w.not_mine()
     let busy = w.writing != 0 || w.hand.down || w.hand.mode == PLACING
     for i in 0..w.count {
         let s = w.shapes[i]
@@ -94,12 +95,14 @@ pub fn World.measured(mut w: World, wide: [f32]) {
     w.follow()
     if !busy {
         w.settle()
+        w.still_known(not_mine)
         return
     }
     for i in 0..w.count {
         // An arrow with new points keeps the old ones in the step, because the new ones may still be taken back.
         if same[i] && w.old[i].points.at == w.shapes[i].points.at { w.old[i] = w.shapes[i] }
     }
+    w.still_known(not_mine)
 }
 
 /// One line of some text.

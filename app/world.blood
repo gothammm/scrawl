@@ -140,6 +140,8 @@ pub struct Shape {
     pub link: Span = Span {}
     /// Different after every change, over the whole life of the drawing.
     pub rev: u32 = 0
+    /// Different after every change that someone else made. See `share.blood`.
+    pub theirs: u32 = 0
 }
 
 /// A shape before and after a step. A kind of `NONE` means that it was not there.
@@ -337,6 +339,17 @@ pub struct World {
     pub unsaved: bool = false
     /// How many shapes of the last file had no room.
     pub lost: u64 = 0
+
+    /// Whether others draw here too, and what they know of it. See `share.blood`.
+    pub shared: bool = false
+    pub share_by: u32 = 0
+    pub batch: u32 = 0
+    pub marks: [Known; 12000] = [Known {}; 12000]
+    pub marks_len: u64 = 0
+    pub share_paper: u32 = 0
+    /// Where our ids end, and where they go on after that, or 0.
+    pub ids_end: u32 = 0
+    pub ids_spare: u32 = 0
 }
 
 /// Chance that can be repeated.
@@ -387,7 +400,8 @@ pub fn World.redraw(mut w: World) {
 /// Where the shape with this id is. `MANY` when there is none.
 pub fn World.find(mut w: World, id: u32) -> u64 {
     if id == 0 { return MANY }
-    let slot = (id % 32768).to_u64()
+    // Ids come in blocks, which must not all share the same places.
+    let slot = id.to_u64() * 2654435761 % 4294967296 / 131072
     let guess = w.seen[slot].to_u64()
     if guess < w.count && w.shapes[guess].id == id { return guess }
     for i in 0..w.count {
@@ -415,8 +429,7 @@ pub fn World.touch(mut w: World, i: u64) {
 pub fn World.add(mut w: World, shape: Shape) -> u64 {
     if w.count >= MANY { return MANY }
     let s = shape
-    s.id = w.next_id
-    w.next_id += 1
+    s.id = w.new_id()
     let i = w.count
     if s.z == 0.0 { s.z = if i == 0 { 1.0 } else { w.shapes[i - 1].z + 1.0 } }
     w.count += 1
@@ -442,12 +455,15 @@ pub fn World.remove(mut w: World, gone: Vec<bool>) {
     w.count = to
 }
 
+/// Whether one shape lies above another. Two people can give shapes the same place, so ids decide then.
+pub fn above(a: Shape, b: Shape) -> bool { a.z > b.z || (a.z == b.z && a.id > b.id) }
+
 /// Puts the shapes in order of `z` again. They are nearly in order most of the time.
 pub fn World.sort(mut w: World) {
     for i in 1..std.num.max(w.count, 1) {
         let s = w.shapes[i]
         let k = i
-        while k > 0 && w.shapes[k - 1].z > s.z {
+        while k > 0 && above(w.shapes[k - 1], s) {
             w.shapes[k] = w.shapes[k - 1]
             k -= 1
         }
@@ -680,6 +696,7 @@ pub fn World.restore(mut w: World) {
     w.count = w.old_count
     w.points_len = w.points_kept
     w.letters_len = w.letters_kept
+    if w.shared { w.mend() }
     w.redraw()
 }
 
@@ -714,6 +731,10 @@ priv fn World.replay(mut w: World, step: Step, forward: bool) {
         let s = if forward { c.after } else { c.before }
         let id = if c.after.kind == NONE { c.before.id } else { c.after.id }
         let i = w.find(id)
+        // What someone else has changed since then is not ours to take back.
+        let left = if forward { c.before } else { c.after }
+        if w.shared && (i == MANY) != (left.kind == NONE) { continue }
+        if w.shared && i < MANY && w.shapes[i].theirs != left.theirs { continue }
         if s.kind == NONE {
             if i < MANY { gone[i] = true }
         } else {
@@ -734,6 +755,7 @@ priv fn World.replay(mut w: World, step: Step, forward: bool) {
         if w.shapes[i].inside != 0 { w.shapes[i].on = false }
     }
     w.open_group = 0
+    if w.shared { w.mend() }
     w.settle()
     w.unsaved = true
 }

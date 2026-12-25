@@ -38,7 +38,7 @@ pub fn World.save(mut w: World, only: bool, files: str) -> str {
     out.begin_array()
     for i in 0..w.count {
         if only && !marked[i] { continue }
-        w.write_shape(mut out, i)
+        w.write_shape(mut out, w.shapes[i], false)
     }
     out.end_array()
     if !only {
@@ -84,8 +84,11 @@ priv fn write_bind(mut out: std.json.Writer, name: str, b: Bind) {
     out.end_object()
 }
 
-priv fn World.write_shape(w: World, mut out: std.json.Writer, i: u64) {
-    let s = w.shapes[i]
+/// To a thousandth, which is more than anyone can see.
+priv fn fine(x: f64) -> f64 { std.f64.round(x * 1000.0) / 1000.0 }
+
+/// Writes one shape. A `shared` one carries its place in the pile, and leaves out what can be told from the others.
+pub fn World.write_shape(w: World, mut out: std.json.Writer, s: Shape, shared: bool) {
     let lines = s.kind == ARROW || s.kind == LINE || s.kind == DRAW
     let points = w.points_of(s)
     // Excalidraw measures the points of a line from the first one.
@@ -93,10 +96,16 @@ priv fn World.write_shape(w: World, mut out: std.json.Writer, i: u64) {
     out.begin_object()
     out.field_str("id", "s${s.id}")
     out.field_str("type", KINDS[s.kind])
-    out.field_f64("x", s.x + (if lines { first.x } else { 0.0 }))
-    out.field_f64("y", s.y + (if lines { first.y } else { 0.0 }))
-    out.field_f64("width", s.w)
-    out.field_f64("height", s.h)
+    if shared && lines {
+        // Its size comes from its points, which are written so that they read back as they were.
+        out.field_f64("x", fine(s.x + first.x))
+        out.field_f64("y", fine(s.y + first.y))
+    } else {
+        out.field_f64("x", s.x + (if lines { first.x } else { 0.0 }))
+        out.field_f64("y", s.y + (if lines { first.y } else { 0.0 }))
+        out.field_f64("width", s.w)
+        out.field_f64("height", s.h)
+    }
     out.field_f64("angle", s.angle)
     out.field_str("strokeColor", colour_name(s.stroke))
     out.field_str("backgroundColor", colour_name(s.back))
@@ -121,22 +130,13 @@ priv fn World.write_shape(w: World, mut out: std.json.Writer, i: u64) {
         out.field_null("roundness")
     }
     out.field_u64("seed", s.seed.to_u64())
-    out.field_u64("version", s.rev.to_u64())
-    out.field_u64("versionNonce", s.rev.to_u64())
-    out.field_bool("isDeleted", false)
-    out.key("boundElements")
-    out.begin_array()
-    if s.label != 0 { write_tie(mut out, s.label, "text") }
-    if can_hold(s) {
-        for k in 0..w.count {
-            if w.shapes[k].start.to == s.id || w.shapes[k].end.to == s.id { write_tie(mut out, w.shapes[k].id, "arrow") }
-        }
-    }
-    out.end_array()
-    out.field_u64("updated", 1)
+    if shared {
+        out.field_f64("z", s.z)
+        write_id(mut out, "label", s.label)
+    } else { w.write_ties(mut out, s) }
     if s.link.len > 0 { out.field_str("link", words_of(w.text_of(s.link))) } else { out.field_null("link") }
     out.field_bool("locked", s.locked)
-    if s.kind == TEXT { w.write_words(mut out, s) }
+    if s.kind == TEXT { w.write_words(mut out, s, shared) }
     if s.kind == FRAME { out.field_str("name", words_of(w.text_of(s.text))) }
     if s.kind == IMAGE {
         out.field_str("fileId", words_of(w.text_of(w.images[s.image].name)))
@@ -153,8 +153,8 @@ priv fn World.write_shape(w: World, mut out: std.json.Writer, i: u64) {
         out.begin_array()
         for p in points {
             out.begin_array()
-            out.f64(p.x - first.x)
-            out.f64(p.y - first.y)
+            out.f64(if shared { fine(p.x - first.x) } else { p.x - first.x })
+            out.f64(if shared { fine(p.y - first.y) } else { p.y - first.y })
             out.end_array()
         }
         out.end_array()
@@ -164,7 +164,7 @@ priv fn World.write_shape(w: World, mut out: std.json.Writer, i: u64) {
         out.field_bool("simulatePressure", false)
         out.key("pressures")
         out.begin_array()
-        for p in points { out.f64(std.f64.round(p.press * 1000.0) / 1000.0) }
+        for p in points { out.f64(fine(p.press)) }
         out.end_array()
     }
     if s.kind == ARROW || s.kind == LINE {
@@ -177,6 +177,23 @@ priv fn World.write_shape(w: World, mut out: std.json.Writer, i: u64) {
     out.end_object()
 }
 
+/// What only a file has: that nothing in it is deleted, and what belongs to a shape.
+priv fn World.write_ties(w: World, mut out: std.json.Writer, s: Shape) {
+    out.field_u64("version", s.rev.to_u64())
+    out.field_u64("versionNonce", s.rev.to_u64())
+    out.field_bool("isDeleted", false)
+    out.key("boundElements")
+    out.begin_array()
+    if s.label != 0 { write_tie(mut out, s.label, "text") }
+    if can_hold(s) {
+        for k in 0..w.count {
+            if w.shapes[k].start.to == s.id || w.shapes[k].end.to == s.id { write_tie(mut out, w.shapes[k].id, "arrow") }
+        }
+    }
+    out.end_array()
+    out.field_u64("updated", 1)
+}
+
 priv fn write_tie(mut out: std.json.Writer, id: u32, kind: str) {
     out.begin_object()
     out.field_str("id", "s$id")
@@ -184,15 +201,18 @@ priv fn write_tie(mut out: std.json.Writer, id: u32, kind: str) {
     out.end_object()
 }
 
-priv fn World.write_words(w: World, mut out: std.json.Writer, s: Shape) {
+priv fn World.write_words(w: World, mut out: std.json.Writer, s: Shape, shared: bool) {
     let text = w.text_of(s.text)
-    let lines: Vec<u8> = []
-    let rows = w.rows(text, s.font, s.size, if s.fit { 0.0 } else { s.w + 0.01 })
-    for k in 0..rows.len() {
-        if k > 0 { lines.push('\n') }
-        lines.push_bytes(text[rows[k].from..rows[k].to])
+    if !shared {
+        // As its lines are broken here.
+        let lines: Vec<u8> = []
+        let rows = w.rows(text, s.font, s.size, if s.fit { 0.0 } else { s.w + 0.01 })
+        for k in 0..rows.len() {
+            if k > 0 { lines.push('\n') }
+            lines.push_bytes(text[rows[k].from..rows[k].to])
+        }
+        out.field_str("text", words_of(lines))
     }
-    out.field_str("text", words_of(lines))
     out.field_str("originalText", words_of(text))
     out.field_f64("fontSize", s.size)
     out.field_u64("fontFamily", font_number(s.font))
@@ -297,7 +317,7 @@ priv fn read_bind(n: std.json.DocNode, key: str, ids: Map<str, u32>) -> Bind {
 /// A number from a file, or 0 when it is out of all bounds.
 priv fn sane(x: f64) -> f64 { if x > -10000000.0 && x < 10000000.0 { x } else { 0.0 } }
 
-priv fn World.read_shape(mut w: World, n: std.json.DocNode, kind: u8) -> Shape {
+pub fn World.read_shape(mut w: World, n: std.json.DocNode, kind: u8) -> Shape {
     let s = Shape { kind }
     s.x = sane(num_in(n, "x", 0.0))
     s.y = sane(num_in(n, "y", 0.0))
@@ -416,6 +436,7 @@ pub fn World.open(mut w: World, text: str) -> bool {
     let root = doc.root()
     let .Some(list) = root.get("elements") else { return false }
     if !list.is_array() { return false }
+    w.unshare()
     w.count = 0
     w.old_count = 0
     w.points_len = 0

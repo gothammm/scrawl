@@ -46,9 +46,9 @@ priv fn begun(mut w: World) {
 pub fn World.fault(mut w: World) -> str {
     for i in 0..w.count {
         let s = w.shapes[i]
-        if s.id == 0 || s.id >= w.next_id { return "an id that was never given" }
+        if s.id == 0 || (s.id >= w.next_id && !w.shared) { return "an id that was never given" }
         if w.find(s.id) != i { return "an id that is there twice" }
-        if i > 0 && w.shapes[i - 1].z > s.z { return "shapes out of order" }
+        if i > 0 && above(w.shapes[i - 1], s) { return "shapes out of order" }
         for v in [s.x, s.y, s.w, s.h, s.angle, s.z] {
             if !(std.f64.abs(v) < 1000000000.0) { return "a number out of bounds" }
         }

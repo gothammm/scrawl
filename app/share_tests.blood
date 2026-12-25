@@ -1,0 +1,370 @@
+namespace scrawl
+
+// ── A server that only puts messages in order, and people who draw at once ──
+
+/// What the server knows: each shape as it last came, and all messages in order.
+priv struct Desk { shapes: Map<str, str>, paper: str, seen: Vec<str> }
+
+priv fn desk() -> Desk { Desk { shapes: Map.new<str, str>(), paper: "#ffffff", seen: [] } }
+
+priv fn Desk.post(mut d: Desk, text: str) {
+    let doc = std.json.Doc.parse(text) ?? return
+    if doc.root().get("put") is .Some(list) {
+        for k in 0..list.len() {
+            if list.at(k) is .Some(n) { d.shapes.insert(text_in(n, "id"), n.encode()) }
+        }
+    }
+    if doc.root().get("gone") is .Some(list) {
+        for k in 0..list.len() {
+            if list.at(k) is .Some(n) { let _ = d.shapes.remove(n.as_str() ?? "") }
+        }
+    }
+    let paper = text_in(doc.root(), "paper")
+    if paper != "" { d.paper = paper }
+    d.seen.push(text.clone())
+}
+
+priv fn Desk.whole(d: Desk) -> str {
+    let list = ""
+    for one in d.shapes.values_view() { list = if list == "" { one.clone() } else { "$list,$one" } }
+    "{\"all\":true,\"paper\":\"${d.paper}\",\"put\":[$list]}"
+}
+
+priv fn send(mut w: World, mut d: Desk) {
+    loop {
+        let text = w.share_out()
+        if text == "" { return }
+        d.post(text)
+    }
+}
+
+/// Everybody reads what they have not read yet.
+priv fn hear(mut w: World, d: Desk, mut from: u64) {
+    while from < d.seen.len() {
+        if w.share_in(d.seen[from], false) != 1 { return }
+        from += 1
+    }
+}
+
+/// The drawing without what is only here, such as what is selected.
+priv fn World.gist(w: World) -> str {
+    let out = ""
+    for i in 0..w.count {
+        let one = std.json.Writer.new()
+        w.write_shape(mut one, w.shapes[i], true)
+        out = "$out${one.finish()}\n"
+    }
+    out
+}
+
+/// Drawings are too large for several to fit on the stack.
+@cold
+priv fn someone() -> Vec<World> {
+    let one: Vec<World> = Vec.with_capacity<World>(1)
+    one.push(World {})
+    one
+}
+
+priv fn joined(mut w: World, d: Desk, n: u32) {
+    begun(mut w)
+    assert w.open("{\"elements\":[]}")
+    w.share(n)
+    assert w.share_in(d.whole(), false) == 1
+}
+
+/// The shape with this id. Its id is 0 when it is not there.
+priv fn seen_in(mut w: World, id: u32) -> Shape {
+    let i = w.find(id)
+    if i < MANY { w.shapes[i] } else { Shape {} }
+}
+
+/// Moves a shape to a place, as one step.
+priv fn put_at(mut w: World, id: u32, x: f64, y: f64) {
+    let i = w.find(id)
+    w.shapes[i].x = x
+    w.shapes[i].y = y
+    w.touch(i)
+    assert w.commit()
+}
+
+priv fn begin_words(mut w: World, id: u32) {
+    let i = w.find(id)
+    w.write_on(i)
+}
+
+test "what one draws, the other sees" {
+    let a = someone()
+    let b = someone()
+    sees(mut a[0], mut b[0])
+}
+
+priv fn sees(mut a: World, mut b: World) {
+    let d = desk()
+    let read_a: u64 = 0
+    let read_b: u64 = 0
+    begun(mut a)
+    let box = drawn(mut a, "rectangle", 100.0, 100.0)
+    a.share(a.free_block())
+    send(mut a, mut d)
+    joined(mut b, d, 2)
+    read_b = d.seen.len()
+    hear(mut a, d, mut read_a)
+    assert b.count == 1 && seen_in(mut b, box).id == box
+    assert a.gist() == b.gist()
+    assert a.share_out() == "" && b.share_out() == ""
+    let other = drawn(mut b, "ellipse", 400.0, 100.0)
+    let mine = drawn(mut a, "diamond", 100.0, 400.0)
+    assert other != mine
+    send(mut b, mut d)
+    send(mut a, mut d)
+    hear(mut a, d, mut read_a)
+    hear(mut b, d, mut read_b)
+    assert a.count == 3 && a.gist() == b.gist()
+    assert a.fault() == "" && b.fault() == ""
+}
+
+test "undoing leaves alone what others have changed" {
+    let a = someone()
+    let b = someone()
+    undoes(mut a[0], mut b[0])
+}
+
+priv fn undoes(mut a: World, mut b: World) {
+    let d = desk()
+    let read_a: u64 = 0
+    begun(mut a)
+    a.share(1)
+    let box = drawn(mut a, "rectangle", 100.0, 100.0)
+    let lone = drawn(mut a, "ellipse", 100.0, 400.0)
+    send(mut a, mut d)
+    joined(mut b, d, 2)
+    hear(mut a, d, mut read_a)
+    // Someone else moves the first shape.
+    put_at(mut b, box, 150.0, 100.0)
+    send(mut b, mut d)
+    hear(mut a, d, mut read_a)
+    a.undo()
+    assert seen_in(mut a, lone).id == 0
+    a.undo()
+    assert close(seen_in(mut a, box).x, 150.0)
+    a.redo()
+    a.redo()
+    assert seen_in(mut a, lone).id != 0 && close(seen_in(mut a, box).x, 150.0)
+}
+
+test "what was not sent yet is not lost to what others do" {
+    let a = someone()
+    let b = someone()
+    races(mut a[0], mut b[0])
+}
+
+priv fn races(mut a: World, mut b: World) {
+    let d = desk()
+    let read_a: u64 = 0
+    let read_b: u64 = 0
+    begun(mut a)
+    a.share(1)
+    let box = drawn(mut a, "rectangle", 100.0, 100.0)
+    send(mut a, mut d)
+    joined(mut b, d, 2)
+    read_b = d.seen.len()
+    hear(mut a, d, mut read_a)
+    put_at(mut a, box, 100.0, 300.0)
+    put_at(mut b, box, 100.0, 500.0)
+    send(mut b, mut d)
+    // It comes in before ours went out, so ours is the last.
+    hear(mut a, d, mut read_a)
+    assert close(seen_in(mut a, box).y, 300.0)
+    send(mut a, mut d)
+    hear(mut a, d, mut read_a)
+    hear(mut b, d, mut read_b)
+    assert close(seen_in(mut b, box).y, 300.0) && a.gist() == b.gist()
+}
+
+test "words being written stay when their shape is taken away" {
+    let a = someone()
+    let b = someone()
+    writes(mut a[0], mut b[0])
+}
+
+priv fn writes(mut a: World, mut b: World) {
+    let d = desk()
+    let read_a: u64 = 0
+    let read_b: u64 = 0
+    begun(mut a)
+    a.share(1)
+    let box = drawn(mut a, "rectangle", 100.0, 100.0)
+    send(mut a, mut d)
+    joined(mut b, d, 2)
+    read_b = d.seen.len()
+    hear(mut a, d, mut read_a)
+    begin_words(mut a, box)
+    a.write("hello")
+    b.drop([true])
+    assert b.commit()
+    send(mut b, mut d)
+    hear(mut a, d, mut read_a)
+    assert seen_in(mut a, box).id != 0
+    a.write("hello there")
+    a.stop_writing()
+    send(mut a, mut d)
+    hear(mut a, d, mut read_a)
+    hear(mut b, d, mut read_b)
+    assert b.count == 2 && a.gist() == b.gist()
+    assert a.fault() == "" && b.fault() == ""
+}
+
+test "after a break, all that was missed comes in and nothing of ours is lost" {
+    let a = someone()
+    let b = someone()
+    returns(mut a[0], mut b[0])
+}
+
+priv fn returns(mut a: World, mut b: World) {
+    let d = desk()
+    begun(mut a)
+    a.share(1)
+    let box = drawn(mut a, "rectangle", 100.0, 100.0)
+    let gone = drawn(mut a, "diamond", 100.0, 400.0)
+    send(mut a, mut d)
+    assert a.share_in(d.whole(), false) == 1
+    joined(mut b, d, 2)
+    // These never arrive.
+    a.select_none()
+    let lone = drawn(mut a, "ellipse", 400.0, 400.0)
+    put_at(mut a, box, 100.0, 300.0)
+    assert a.share_out() != ""
+    b.drop([false, true])
+    assert b.commit()
+    send(mut b, mut d)
+    assert a.share_in(d.whole(), false) == 1
+    assert seen_in(mut a, gone).id == 0 && seen_in(mut a, lone).id != 0 && close(seen_in(mut a, box).y, 300.0)
+    send(mut a, mut d)
+    assert b.share_in(d.whole(), false) == 1
+    assert a.gist() == b.gist()
+    // Giving up what is on its way leaves what the board has.
+    let _ = drawn(mut a, "ellipse", 600.0, 400.0)
+    assert a.share_in(d.whole(), true) == 1
+    assert a.gist() == b.gist() && a.share_out() == ""
+}
+
+test "ids go on in another block" {
+    let a = World {}
+    begun(mut a)
+    a.share(3)
+    a.next_id = 4 * BLOCK - 1
+    a.more_ids(9)
+    let first = a.shapes[a.add(Shape { kind: RECT, w: 9.0, h: 9.0 })].id
+    let second = a.shapes[a.add(Shape { kind: RECT, w: 9.0, h: 9.0 })].id
+    assert first == 4 * BLOCK - 1 && second == 9 * BLOCK
+    assert a.free_block() == 10
+}
+
+test "nonsense in a message does no harm" {
+    let a = World {}
+    begun(mut a)
+    a.share(1)
+    let _ = drawn(mut a, "rectangle", 100.0, 100.0)
+    for text in ["", "[]", "{\"put\":7}", "{\"put\":[null,{},{\"id\":\"s0\",\"type\":\"text\"},{\"id\":\"s99999999999\",\"type\":\"text\"}]}", "{\"gone\":[1,\"x\",\"s\"]}"] { let _ = a.share_in(text, false) }
+    assert a.count == 1
+    let bad = "{\"put\":[{\"id\":\"s5\",\"type\":\"text\",\"containerId\":\"s5\",\"label\":\"s5\",\"frameId\":\"s5\",\"x\":1e999,\"z\":-1e300,\"fontSize\":1e99,\"originalText\":\"a\"},{\"id\":\"s6\",\"type\":\"arrow\",\"points\":[],\"startBinding\":{\"elementId\":\"s6\"},\"endBinding\":{\"elementId\":\"s77\"}},{\"id\":\"s6\",\"type\":\"frame\",\"frameId\":\"s6\"}]}"
+    assert a.share_in(bad, false) == 1
+    assert a.fault() == "" && a.count == 3
+}
+
+/// Does something at random, as a person would.
+priv fn meddle(mut w: World, mut luck: Dice) {
+    let x = 50.0 + luck.roll() * 900.0
+    let y = 50.0 + luck.roll() * 600.0
+    let what = (luck.roll() * 12.0).to_u64()
+    if what < 3 { let _ = drawn(mut w, ["rectangle", "ellipse", "frame"][what], x, y) }
+    else if what == 3 {
+        w.act("arrow")
+        stroke(mut w, x, y, x + 200.0, y + 60.0, 0)
+    } else if what == 4 { w.undo() }
+    else if what == 5 { w.redo() }
+    else if what == 6 && w.count > 0 {
+        let i = (luck.roll() * w.count.to_f64()).to_u64()
+        if w.shapes[i].kind <= ELLIPSE {
+            w.write_on(i)
+            w.write("some words")
+            w.stop_writing()
+        }
+    } else if w.count > 0 {
+        w.act("select")
+        w.select_none()
+        let i = (luck.roll() * w.count.to_f64()).to_u64()
+        if w.shapes[i].inside == 0 { w.choose(i, true) }
+        if what == 7 { w.act("delete") }
+        else if what == 8 { w.act("to-front") }
+        else if what == 9 { w.act("duplicate") }
+        else if what == 10 { w.act("backward") }
+        else { w.act("stroke:#e03131") }
+    }
+}
+
+test "whatever three people do at once, they end with the same drawing" {
+    let a = someone()
+    for seed in 1u32..13u32 { with_second(mut a[0], seed) }
+}
+
+// Handing on a drawing that is in a list takes as much of the stack as the drawing, so they come one by one.
+
+@cold
+priv fn with_second(mut a: World, seed: u32) {
+    let b = someone()
+    with_third(mut a, mut b[0], seed)
+}
+
+@cold
+priv fn with_third(mut a: World, mut b: World, seed: u32) {
+    let c = someone()
+    with_late(mut a, mut b, mut c[0], seed)
+}
+
+@cold
+priv fn with_late(mut a: World, mut b: World, mut c: World, seed: u32) {
+    let late = someone()
+    meddles(mut a, mut b, mut c, mut late[0], seed)
+}
+
+@cold
+priv fn meddles(mut a: World, mut b: World, mut c: World, mut late: World, seed: u32) {
+    let d = desk()
+    let read: [u64; 3] = [0; 3]
+    begun(mut a)
+    assert a.open("{\"elements\":[]}")
+    a.share(1)
+    joined(mut b, d, 2)
+    joined(mut c, d, 3)
+    let luck = dice(seed)
+    for _ in 0..90 {
+        let who = (luck.roll() * 3.0).to_u64()
+        let doing = luck.roll()
+        if who == 0 { one_turn(mut a, mut d, mut read[0], mut luck, doing) }
+        else if who == 1 { one_turn(mut b, mut d, mut read[1], mut luck, doing) }
+        else { one_turn(mut c, mut d, mut read[2], mut luck, doing) }
+    }
+    for _ in 0..4 {
+        send(mut a, mut d); send(mut b, mut d); send(mut c, mut d)
+        hear(mut a, d, mut read[0]); hear(mut b, d, mut read[1]); hear(mut c, d, mut read[2])
+    }
+    assert a.fault() == "" && b.fault() == "" && c.fault() == ""
+    assert a.gist() == b.gist()
+    assert b.gist() == c.gist()
+    assert a.share_out() == ""
+    joined(mut late, d, 4)
+    assert late.gist() == a.gist()
+}
+
+priv fn one_turn(mut w: World, mut d: Desk, mut read: u64, mut luck: Dice, doing: f64) {
+    if doing < 0.6 { meddle(mut w, mut luck) }
+    else if doing < 0.75 { let text = w.share_out(); if text != "" { d.post(text) } }
+    else if doing < 0.95 { hear(mut w, d, mut read) }
+    else {
+        // The connection broke.
+        assert w.share_in(d.whole(), false) == 1
+        read = d.seen.len()
+    }
+}
+

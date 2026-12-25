@@ -291,7 +291,7 @@ test "the page is told of every command, and the drawing fits its memory" {
     let long = app_commands(mut big).to_u64()
     let list = std.text.from_utf8_lossy(big[0..long])
     for c in commands() { assert list.contains("\"id\":\"${c.id}\"") }
-    assert app_size().to_u64() < 8000000
+    assert app_size().to_u64() < 8250000
 }
 
 test "a hand that is lost half way leaves nothing behind" {
