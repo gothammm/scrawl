@@ -1,0 +1,22 @@
+/// The drawing tool itself, on the server. It reads what strangers send, and later draws for agents.
+namespace server
+
+pub service Easel {
+    /// Takes a message apart. `.None` when it is none.
+    fn sort_out(text: str) -> Option<scrawl.Message> from {}
+}
+
+/// One drawing in memory for all boards, because each takes 8 MB. Whoever uses it begins with an empty one.
+pub layer Easel.One: Easel {
+    let world: std.sync.Mutex<Vec<scrawl.World>> = new_world()
+
+    fn sort_out(text: str) -> Option<scrawl.Message> { world.with() { mut w => w[0].sort_out(text) } }
+}
+
+@cold
+priv fn new_world() -> std.sync.Mutex<Vec<scrawl.World>> {
+    let one: Vec<scrawl.World> = Vec.with_capacity<scrawl.World>(1)
+    one.push(scrawl.World {})
+    one[0].begin(1)
+    std.sync.Mutex.new(move one)
+}

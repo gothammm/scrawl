@@ -6,3 +6,4 @@ checks/out/
 .env*
 *.pem
 *.key
+data/

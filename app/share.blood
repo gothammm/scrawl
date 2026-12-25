@@ -447,3 +447,90 @@ pub fn World.still_known(mut w: World, not_mine: Vec<bool>) {
         if not_mine[k] { w.marks[k].rev = revs.lookup(w.marks[k].id) ?? 0 }
     }
 }
+
+// ── On the server ──
+
+/// A shape as the server keeps it: as text, and how much of a drawing's memory it takes.
+pub struct Sent {
+    pub id: u32
+    pub text: str
+    pub points: u64
+    pub letters: u64
+}
+
+/// A message that was taken apart. All in it was read as shapes and written again, so nothing else gets through.
+pub struct Message {
+    pub by: u32 = 0
+    pub batch: u32 = 0
+    pub more: bool = false
+    pub put: Vec<Sent> = []
+    pub gone: Vec<u32> = []
+    /// A colour, or empty when it stays as it is.
+    pub paper: str = ""
+}
+
+/// Whether the page can keep a picture under this name.
+pub fn is_image_name(name: str) -> bool {
+    if name.len() == 0 || name.len() > 64 { return false }
+    for k in 0..name.len() {
+        let c = name.byte(k)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_') { return false }
+    }
+    true
+}
+
+/// Forgets the drawing, without its steps or its camera.
+pub fn World.blank(mut w: World) {
+    w.unshare()
+    w.count = 0
+    w.old_count = 0
+    w.points_len = 0
+    w.points_kept = 0
+    w.letters_len = 0
+    w.letters_kept = 0
+    w.images_len = 0
+    w.writing = 0
+    w.sought = Span {}
+    w.paper = 0xffffffff
+}
+
+/// Takes a message from a stranger apart. `.None` when it is none.
+pub fn World.sort_out(mut w: World, text: str) -> Option<Message> {
+    w.blank()
+    let doc = std.json.Doc.parse(text) ?? return .None
+    let root = doc.root()
+    if !root.is_object() { return .None }
+    let out = Message { by: num_in(root, "by", 0.0).to_u32(), batch: num_in(root, "batch", 0.0).to_u32(), more: yes_in(root, "more", false) }
+    let named: Map<u32, bool> = Map.new<u32, bool>()
+    if root.get("put") is .Some(list) {
+        if list.len() > MANY { return .None }
+        let each = list.elems()
+        while each.next(list) is .Some(n) {
+            if text_in(n, "type") == "image" && !is_image_name(text_in(n, "fileId")) { continue }
+            let s = w.read_shared(n)
+            if s.id == 0 || named.contains(s.id) { continue }
+            named.insert(s.id, true)
+            out.put.push(Sent { id: s.id, text: w.shared_text(s), points: s.points.len.to_u64(), letters: s.text.len.to_u64() + s.link.len.to_u64() })
+        }
+    }
+    if root.get("gone") is .Some(list) {
+        if list.len() > MARKS { return .None }
+        let each = list.elems()
+        while each.next(list) is .Some(n) {
+            let id = number_in(n.as_str() ?? "", 's')
+            if id != 0 && !named.contains(id) { out.gone.push(id) }
+        }
+    }
+    let paper = text_in(root, "paper")
+    if paper != "" { out.paper = colour_name(colour_of(paper)) }
+    .Some(out)
+}
+
+/// The number in the name of a shape, such as `s12`, or 0.
+pub fn id_named(name: str) -> u32 { number_in(name, 's') }
+pub fn id_in(n: std.json.DocNode) -> u32 { number_in(text_in(n, "id"), 's') }
+pub fn points_in(n: std.json.DocNode) -> u64 { if n.get("points") is .Some(list) { list.len() } else { 0 } }
+pub fn letters_in(n: std.json.DocNode) -> u64 {
+    let link = text_in(n, "link").len()
+    link + (if text_in(n, "type") == "frame" { text_in(n, "name").len() } else { text_in(n, "originalText").len() })
+}

@@ -10,3 +10,4 @@ fly.toml
 *.pem
 *.key
 .github
+data/

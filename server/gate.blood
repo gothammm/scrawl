@@ -1,0 +1,169 @@
+/// Limits, so that no visitor can wear out the server, and all of them together cannot make it cost money.
+namespace server
+
+/// What everybody together may load in a month. Fly.io gives a certain amount for free, and has no way to stop at it.
+const MONTH_BYTES: u64 = 60_000_000_000
+/// How often the count is written down: after so many bytes.
+const NOTE_BYTES: u64 = 20_000_000
+/// How many visitors are remembered.
+const MOST_KNOWN: u64 = 20_000
+
+/// Something that runs out when it is used faster than it fills up again.
+@derive(Copy)
+priv struct Pail { left: f64, most: f64, per_second: f64 }
+
+priv fn Pail.fill(mut p: Pail, seconds: f64) { p.left = std.f64.min(p.most, p.left + p.per_second * seconds) }
+
+priv struct Visitor {
+    seen: u64
+    /// Requests, new boards and loaded bytes.
+    asks: Pail = Pail { left: 200.0, most: 200.0, per_second: 15.0 }
+    boards: Pail = Pail { left: 30.0, most: 30.0, per_second: 0.01 }
+    bytes: Pail = Pail { left: 80_000_000.0, most: 80_000_000.0, per_second: 500_000.0 }
+}
+
+priv struct Book {
+    visitors: std.SecureMap<str, Visitor>
+    /// The month as 202612, what was loaded in it, and how much of that is written down.
+    month: u64 = 0
+    bytes: u64 = 0
+    noted: u64 = 0
+}
+
+pub service Gate {
+    /// Whether this visitor may ask for something now.
+    fn may_ask(who: str) -> bool
+    fn may_create(who: str) -> bool
+    /// Notes what was sent to a visitor.
+    fn sent(who: str, bytes: u64)
+    /// Whether anything is left for this month.
+    fn is_open() -> bool
+}
+
+pub layer Gate.Disk(move dir: str): Gate needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let book: std.sync.Mutex<Book> = open_book(dir)?
+
+    fn may_ask(who: str) -> bool { book.with() { mut b => b.take(who, false) } }
+    fn may_create(who: str) -> bool { book.with() { mut b => b.take(who, true) } }
+    fn sent(who: str, bytes: u64) { book.with() { mut b => b.count(dir, who, bytes) } }
+    fn is_open() -> bool { book.with() { mut b => b.is_open() } }
+}
+
+/// No limits, for tests.
+pub layer Gate.Open: Gate {
+    fn may_ask(_who: str) -> bool { true }
+    fn may_create(_who: str) -> bool { true }
+    fn sent(_who: str, _bytes: u64) {}
+    fn is_open() -> bool { true }
+}
+
+priv fn open_book(dir: str) -> std.sync.Mutex<Book> needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let parts = (std.sys.Fs.read_text("$dir/traffic") ?? "").split(" ")
+    let month = if parts.len() == 2 { std.num.parse_u64(parts[0]) ?? 0 } else { 0 }
+    let bytes = if parts.len() == 2 { std.num.parse_u64(parts[1]) ?? 0 } else { 0 }
+    std.sync.Mutex.new(Book { visitors: std.SecureMap.new<str, Visitor>()?, month, bytes, noted: bytes })
+}
+
+priv fn this_month() -> u64 needs { std.sys.Clock } {
+    let d = std.time.utc(std.sys.Clock.wall()).date
+    // The day number of the first of the month tells months apart.
+    (std.time.days_from_civil(d) - d.day.to_i64()).to_u64()
+}
+
+/// The visitor as it is now. One that comes back after a while has everything again.
+priv fn Book.visitor(mut b: Book, who: str) -> Visitor needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let v = if b.visitors.remove(who) is .Some(old) { old } else { Visitor { seen: now } }
+    let seconds = now.saturating_sub(v.seen).to_f64() / 1_000_000_000.0
+    v.asks.fill(seconds)
+    v.boards.fill(seconds)
+    v.bytes.fill(seconds)
+    v.seen = now
+    v
+}
+
+priv fn Book.put(mut b: Book, who: str, move v: Visitor) {
+    // Forgetting everybody is kinder than running out of memory.
+    if b.visitors.len() >= MOST_KNOWN { b.visitors.clear() }
+    b.visitors.insert(who.clone(), move v)
+}
+
+priv fn Book.take(mut b: Book, who: str, board: bool) -> bool needs { std.sys.Clock } {
+    let v = b.visitor(who)
+    let good = v.asks.left >= 1.0 && v.bytes.left > 0.0 && (!board || v.boards.left >= 1.0)
+    if good && !board { v.asks.left -= 1.0 }
+    if good && board { v.boards.left -= 1.0 }
+    b.put(who, move v)
+    good
+}
+
+priv fn Book.count(mut b: Book, dir: str, who: str, bytes: u64) needs { std.sys.Fs, std.sys.Clock } {
+    let v = b.visitor(who)
+    v.bytes.left -= bytes.to_f64()
+    b.put(who, move v)
+    let _ = b.is_open()
+    b.bytes += bytes
+    if b.bytes - b.noted > NOTE_BYTES {
+        b.noted = b.bytes
+        std.sys.Fs.write_atomic("$dir/traffic", "${b.month} ${b.bytes}") ?? ()
+    }
+}
+
+priv fn Book.is_open(mut b: Book) -> bool needs { std.sys.Clock } {
+    let month = this_month()
+    if month != b.month {
+        b.month = month
+        b.bytes = 0
+        b.noted = 0
+    }
+    b.bytes < MONTH_BYTES
+}
+
+/// Whose limits count for a request. Fly.io says where it comes from, and does not let visitors say so themselves.
+/// Someone with IPv6 has a whole range of addresses, which begin with the same four parts.
+pub fn visitor_of(req: bl.Req) -> str {
+    let from = req.header("fly-client-ip") ?? return "here"
+    if from.len() > 45 { return "odd" }
+    if !from.contains(":") { return from }
+    let out = ""
+    let k: u64 = 0
+    for part in from.split(":") {
+        if k < 4 { out = "$out$part:" }
+        k += 1
+    }
+    out
+}
+
+test "whoever asks too much has to wait" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+        provide { Gate.Disk("data") } {
+            for _ in 0..200 { assert Gate.may_ask("a") }
+            assert !Gate.may_ask("a") && Gate.may_ask("b")
+            for _ in 0..30 { assert Gate.may_create("b") }
+            assert !Gate.may_create("b") && Gate.may_ask("b")
+            Gate.sent("c", 90_000_000)
+            assert !Gate.may_ask("c")
+        }
+    }
+}
+
+test "nothing is sent any more when the month is used up, also after a restart" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+        provide { Gate.Disk("data") } {
+            assert Gate.is_open()
+            Gate.sent("a", MONTH_BYTES)
+            assert !Gate.is_open()
+        }
+        provide { Gate.Disk("data") } { assert !Gate.is_open() }
+        std.sys.write_text("data/traffic", "1 ${MONTH_BYTES}")?
+        // That was another month.
+        provide { Gate.Disk("data") } { assert Gate.is_open() }
+    }
+}
+
+test "an address counts as one visitor" {
+    assert visitor_of(bl.Req.get("/")) == "here"
+    assert visitor_of(bl.Req.get("/").with_header("fly-client-ip", "1.2.3.4")) == "1.2.3.4"
+    assert visitor_of(bl.Req.get("/").with_header("fly-client-ip", "2a01:1:2:3:4:5:6:7")) == visitor_of(bl.Req.get("/").with_header("fly-client-ip", "2a01:1:2:3:9:9:9:9"))
+}

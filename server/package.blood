@@ -3,14 +3,15 @@ Package {
     name: "server"
     entry: "server.main"
     deps: [
+        Dep { name: "scrawl", source: .Path { path: "../app" } }
         Dep {
             name: "bl"
-            source: .Git { url: "https://github.com/gothammm/bloodline.git", rev: "fef44c6598cae4da5704e0eeed6b7485f98d582a", path: "core" }
+            source: .Git { url: "https://github.com/gothammm/bloodline.git", rev: "7241d186f660fbf9b4d948ce9d108258dc114e5a", path: "core" }
             caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
         }
         Dep {
             name: "bl.server"
-            source: .Git { url: "https://github.com/gothammm/bloodline.git", rev: "fef44c6598cae4da5704e0eeed6b7485f98d582a", path: "server" }
+            source: .Git { url: "https://github.com/gothammm/bloodline.git", rev: "7241d186f660fbf9b4d948ce9d108258dc114e5a", path: "server" }
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

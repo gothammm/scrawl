@@ -1,0 +1,172 @@
+namespace server
+
+/// Never gives the same twice, unlike `std.sys.Random.Fixed`.
+priv layer Counting: std.sys.Random {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } {
+        let from = count.fetch_add(1, .Relaxed)
+        let out: Vec<u8> = []
+        for k in 0..n { out.push(((from >> (k % 8 * 8)) & 255).to_u8()) }
+        out
+    }
+}
+
+priv bundle Bench = { std.sys.MemFs, Counting, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, Easel.One }
+
+/// Asks as the page does.
+priv fn ask(method: str, path: str, secret: str, body: str) -> bl.Resp needs { bl.Web } {
+    let req = bl.Req.post(path, body.clone()).with_header("authorization", "Bearer $secret").with_header("content-type", "application/json")
+    req.method = method.clone()
+    bl.Web.respond(req)
+}
+
+priv fn begin_board() -> Links needs { bl.Web } fails { std.json.Bad } {
+    let made = ask("POST", "/api/boards", "", "{\"name\":\"Plan\",\"first\":3}")
+    assert made.status == 201
+    let links = std.json.decode<LinksText>(made.body)?
+    Links { edit: links.edit.clone(), view: links.view.clone() }
+}
+
+priv fn box_text(id: u32, x: u64) -> str {
+    "{\"id\":\"s$id\",\"type\":\"rectangle\",\"x\":$x,\"y\":5,\"width\":30,\"height\":20,\"z\":$id,\"evil\":\"<script>\"}"
+}
+
+priv fn put_text(shapes: str) -> str { "{\"by\":3,\"batch\":1,\"put\":[$shapes]}" }
+
+test "a board is made, changed, and read again after a restart" {
+    provide { Bench } {
+        let links = Links { edit: "", view: "" }
+        provide { Boards.Disk("data"), Gate.Open, App } {
+            links = begin_board()?
+            assert links.edit != links.view && is_secret(links.edit) && is_secret(links.view)
+            assert ask("POST", "/api/board/block", links.edit, "").body == "{\"n\":3}"
+            assert ask("POST", "/api/board/block", links.edit, "").body == "{\"n\":4}"
+            assert ask("POST", "/api/board/changes", links.edit, put_text("${box_text(7, 10)},${box_text(8, 90)}")).body == "{\"n\":1}"
+            assert ask("POST", "/api/board/changes", links.edit, "{\"by\":3,\"batch\":2,\"put\":[],\"gone\":[\"s7\"],\"paper\":\"#ff0000\"}").body == "{\"n\":2}"
+            assert ask("POST", "/api/board/name", links.edit, "{\"name\":\"  Other\\nname \"}").status == 204
+        }
+        provide { Boards.Disk("data"), Gate.Open, App } {
+            let text = ask("GET", "/api/board", links.view, "").body
+            assert text.contains("\"all\":true,\"seq\":3,\"next\":5,\"name\":\"Other name\",\"paper\":\"#ff0000\",\"edit\":false")
+            assert text.contains("\"s8\"") && !text.contains("\"s7\"") && !text.contains("script")
+            assert ask("GET", "/api/board", links.edit, "").body.contains("\"edit\":true")
+        }
+    }
+}
+
+test "a link opens its own board, and allows only what it is for" {
+    provide { Bench } {
+        provide { Boards.Disk("data"), Gate.Open, App } {
+            let a = begin_board()?
+            for asked in [("POST", "/api/board/changes"), ("POST", "/api/board/block"), ("GET", "/api/board/links"), ("POST", "/api/board/links"), ("DELETE", "/api/board"), ("PUT", "/api/board/images/a")] {
+                assert ask(asked.0, asked.1, a.view, put_text("")).status == 403
+                for bad in ["", "x", "../../boards", "00000000000000000000000000000000", "${a.edit}x"] { assert ask(asked.0, asked.1, bad, "").status == 404 }
+            }
+            assert ask("POST", "/api/board/name", a.view, "{\"name\":\"x\"}").status == 403
+            assert ask("GET", "/api/board/links", a.edit, "").body.contains(a.view)
+            assert ask("GET", "/api/board/events", a.view, "").topic != ""
+        }
+    }
+}
+
+test "old links open nothing once there are new ones, and a deleted board is gone" {
+    provide { Bench } {
+        provide { Boards.Disk("data"), Gate.Open, App } {
+            let a = begin_board()?
+            let heard = ask("GET", "/api/board/events", a.view, "").topic
+            let fresh = std.json.decode<LinksText>(ask("POST", "/api/board/links", a.edit, "").body)?
+            assert ask("GET", "/api/board", a.edit, "").status == 404 && ask("GET", "/api/board", a.view, "").status == 404
+            assert ask("GET", "/api/board", fresh.view, "").status == 200
+            // Whoever still listens with an old link hears nothing new.
+            assert ask("GET", "/api/board/events", fresh.view, "").topic != heard
+            assert ask("DELETE", "/api/board", fresh.edit, "").status == 204
+            assert ask("GET", "/api/board", fresh.edit, "").status == 404
+            assert std.sys.Fs.list("data/boards")?.len() == 0 && std.sys.Fs.list("data/keys")?.len() == 0
+        }
+    }
+}
+
+test "neither secrets nor their boards can be told from the files" {
+    provide { Bench } {
+        provide { Boards.Disk("data"), Gate.Open, App } {
+            let a = begin_board()?
+            for entry in std.sys.Fs.list("data/keys")? {
+                let text = std.sys.Fs.read_text("data/keys/${entry.name}")?
+                for secret in [a.edit.clone(), a.view.clone()] { assert !entry.name.contains(secret) && !text.contains(secret) }
+            }
+        }
+    }
+}
+
+test "a board takes only so much, and then can still be made emptier" {
+    provide { Bench } {
+        provide { Boards.Disk("data"), Gate.Open, App } {
+            let a = begin_board()?
+            let shapes = box_text(1, 1)
+            for k in 2u32..2501u32 { shapes.push(",${box_text(k, 1)}") }
+            assert ask("POST", "/api/board/changes", a.edit, put_text(shapes)).status == 200
+            let more = box_text(3001, 1)
+            for k in 3002u32..5503u32 { more.push(",${box_text(k, 1)}") }
+            assert ask("POST", "/api/board/changes", a.edit, put_text(more)).status == 413
+            assert ask("POST", "/api/board/changes", a.edit, "{\"put\":[],\"gone\":[\"s1\",\"s2\"]}").body == "{\"n\":2}"
+            let words = "x"
+            for _ in 0..18 { words.push(words.clone()) }
+            let long = "{\"id\":\"s9001\",\"type\":\"text\",\"originalText\":\"$words\"}"
+            assert ask("POST", "/api/board/changes", a.edit, put_text(long)).status == 413
+        }
+    }
+}
+
+test "nonsense is refused and changes nothing" {
+    provide { Bench } {
+        provide { Boards.Disk("data"), Gate.Open, App } {
+            let a = begin_board()?
+            for bad in ["", "null", "[]", "{", "7", "\"x\""] { assert ask("POST", "/api/board/changes", a.edit, bad).status == 400 }
+            assert ask("GET", "/api/board", a.edit, "").body.contains("\"seq\":0")
+            assert bl.Web.respond(bl.Req.post("/api/boards", "name=x")).status == 415
+            assert ask("GET", "/api/other", a.edit, "").status == 404
+        }
+    }
+}
+
+test "only pictures are kept, and one name is one picture" {
+    provide { Bench } {
+        provide { Boards.Disk("data"), Gate.Open, App } {
+            let a = begin_board()?
+            let picture = "data:image/png;base64,iVBORw0KGgo="
+            assert ask("PUT", "/api/board/images/cat", a.edit, picture).status == 204
+            assert ask("PUT", "/api/board/images/cat", a.edit, "data:image/png;base64,AAAA").status == 204
+            let back = ask("GET", "/api/board/images/cat", a.view, "")
+            assert back.body == picture && (back.header("content-type") ?? "").starts_with("text/plain")
+            for bad in ["", "hello", "data:text/html;base64,AAAA", "data:image/png;base64,", "data:image/svg+xml;base64,<svg>"] { assert ask("PUT", "/api/board/images/dog", a.edit, bad).status == 400 }
+            for bad in ["..", "a/b", "%2e%2e", "a.b", ""] { assert ask("PUT", "/api/board/images/$bad", a.edit, picture).status == 400 && ask("GET", "/api/board/images/$bad", a.edit, "").status == 404 }
+        }
+    }
+}
+
+test "a line that was cut off does no harm" {
+    provide { Bench } {
+        let links = Links { edit: "", view: "" }
+        let path = ""
+        provide { Boards.Disk("data"), Gate.Open, App } {
+            links = begin_board()?
+            assert ask("POST", "/api/board/changes", links.edit, put_text(box_text(7, 10))).status == 200
+            path = "data/boards/${std.sys.Fs.list("data/boards")?[0].name}/log"
+            std.sys.write_text(path, "${std.sys.Fs.read_text(path)?}{\"seq\":2,\"put\":[{\"id\":\"s9\"")?
+        }
+        provide { Boards.Disk("data"), Gate.Open, App } {
+            assert ask("POST", "/api/board/changes", links.edit, put_text(box_text(8, 10))).body == "{\"n\":2}"
+        }
+        provide { Boards.Disk("data"), Gate.Open, App } {
+            let text = ask("GET", "/api/board", links.edit, "").body
+            assert text.contains("\"s7\"") && text.contains("\"s8\"") && !text.contains("\"s9\"")
+        }
+    }
+}
+
+test "the log never holds a secret" {
+    assert loggable("/mcp/abcdefghijklmnopqrstuvwxyz012345") == "/mcp/-"
+    assert loggable("/api/board/images/x") == "/api/board/images/-"
+    assert loggable("/index.html") == "/index.html"
+}

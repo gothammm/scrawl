@@ -1,6 +1,8 @@
-/// Serves the built site. Run it from the top of the repository, after ./build.sh:
+/// Serves the built site, and the boards that people share. Run it from the top of the repository, after ./build.sh:
 ///
-///   server [ADDRESS] [PORT]      defaults to 127.0.0.1 8080
+///   server [ADDRESS] [PORT] [FOLDER]      defaults to 127.0.0.1 8080 data
+///
+/// Boards are kept in FOLDER.
 namespace server
 
 const SITE: str = "site"
@@ -8,21 +10,36 @@ const SITE: str = "site"
 /// The page draws its own pictures and fonts into exports, which is what `data:` and `blob:` are for.
 const POLICY: str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-pub layer App: bl.Web needs { std.sys.Fs, bl.Log, std.sys.Random } {
+pub layer App: bl.Web needs { std.sys.Fs, bl.Log, std.sys.Random, Boards, Gate, bl.Live } {
     fn respond(req: bl.Req) -> bl.Resp {
-        bl.trace(req) { req =>
-            bl.access_log(req) { req =>
+        let who = visitor_of(req)
+        let resp = bl.trace(req) { req =>
+            // The log never sees what is asked for, because it could hold a secret.
+            bl.access_log(bl.Req { path: loggable(req.path), ..req.clone() }) { _ =>
                 bl.secure_headers(req) { req =>
-                    bl.recover(try answer(req))
+                    bl.recover(try answer(req, who))
                 }
             }
         }
+        Gate.sent(who, resp.body.len() + resp.data.len() + 600)
+        resp
     }
 }
 
-priv fn answer(req: bl.Req) -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
-    if req.method != "GET" && req.method != "HEAD" { fail .MethodNotAllowed("GET, HEAD") }
+/// The path without anything that is not in the list of what there is.
+priv fn loggable(path: str) -> str {
+    if path.starts_with("/mcp/") { return "/mcp/-" }
+    if path.starts_with("/api/board/images/") { return "/api/board/images/-" }
+    if path.len() > 60 { return "/-" }
+    path.clone()
+}
+
+priv fn answer(req: bl.Req, who: str) -> bl.Resp needs { std.sys.Fs, Boards, Gate, bl.Live } fails { bl.Fail } {
     if req.path == "/health" { return bl.Resp.text(200, "ok") }
+    if !Gate.is_open() { fail .ServiceUnavailable }
+    if !Gate.may_ask(who) { fail .TooManyRequests }
+    if req.path.starts_with("/api/") { return api(req)? }
+    if req.method != "GET" && req.method != "HEAD" { fail .MethodNotAllowed("GET, HEAD") }
     bl.serve_file(SITE, req.path[1..], req)?
         // The browser asks each time, and gets a 304 for what it has.
         .with_header("cache-control", "no-cache")
@@ -35,21 +52,29 @@ pub fn main() -> u8 {
         let args = std.os.args()
         let address = parse_address(args.get_cloned(0) ?? "127.0.0.1")
         let port = std.num.parse_u64(args.get_cloned(1) ?? "8080") ?? 0
+        let folder = args.get_cloned(2) ?? "data"
         if address.is_none() || port == 0 || port > 65_535 {
-            std.sys.Stdio.eprintln("usage: server [ADDRESS] [PORT]")
+            std.sys.Stdio.eprintln("usage: server [ADDRESS] [PORT] [FOLDER]")
             return 2
         }
-        provide { bl.Log.Stderr, App } {
-            try {
-                bl.server.serve_on(address ?? [127, 0, 0, 1], port.to_u16())?
-                0
-            } catch {
-                _ => {
-                    std.sys.Stdio.eprintln("docs: cannot listen on that address and port")
-                    1
-                }
+        try {
+            run(address ?? [127, 0, 0, 1], port.to_u16(), folder)?
+            0
+        } catch {
+            _ => {
+                std.sys.Stdio.eprintln("server: cannot use that address and port, or that folder")
+                1
             }
         }
+    }
+}
+
+/// Listens until the process is told to stop.
+priv fn run(address: [u8; 4], port: u16, folder: str) needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
+    let topics = http.SseHubConfig { max_topics_per_conn: 1 }
+    let limits = bl.server.Limits { body: MOST_BODY, connections: 400, waiting: 2_500_000 }
+    provide { bl.Log.Stderr, http.SseHub.Memory(topics), bl.server.Sender, Easel.One, Boards.Disk(folder.clone()), Gate.Disk(folder.clone()), App } {
+        bl.server.serve_live_on(address, port, limits)?
     }
 }
 
@@ -70,7 +95,7 @@ priv fn parse_address(text: str) -> Option<[u8; 4]> {
 }
 
 test "the site is served, and nothing else" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, bl.Log.Off, App } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, Easel.One, Boards.Disk("data"), Gate.Open, App } {
         std.sys.Fs.make_dir_all(SITE)?
         std.sys.write_text("site/index.html", "home")?
         std.sys.write_text("secret", "no")?
