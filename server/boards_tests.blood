@@ -167,6 +167,7 @@ test "a line that was cut off does no harm" {
 
 test "the log never holds a secret" {
     assert loggable("/mcp/abcdefghijklmnopqrstuvwxyz012345") == "/mcp/-"
+    assert loggable("/b/abcdefghijklmnopqrstuvwxyz012345") == "/b/-"
     assert loggable("/api/board/images/x") == "/api/board/images/-"
     assert loggable("/index.html") == "/index.html"
 }

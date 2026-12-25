@@ -68,7 +68,7 @@ const CONTEXT = [
   ["select-all", "check", "nothing"], ["grid", "grid-3x3", "nothing"], ["snap", "magnet", "nothing"], ["zen", "focus", "nothing"], ["view", "eye", "nothing"],
 ];
 const MAIN = [
-  ["page:drawings", "files"], ["page:new", "file-plus"], null, ["page:share", "share-2"], ["page:open", "folder-open"], ["page:save", "download"], ["page:export", "image"], ["page:library", "library"], null,
+  ["page:drawings", "files"], ["page:new", "file-plus"], null, ["page:share", "share-2"], ["page:agent", "bot"], ["page:open", "folder-open"], ["page:save", "download"], ["page:export", "image"], ["page:library", "library"], null,
   ["page:palette", "command"], ["page:find", "search"], ["page:help", "help-circle"], null,
   ["grid", "grid-3x3"], ["snap", "magnet"], ["dark", "moon"], ["zen", "focus"], ["view", "eye"], null, "paper", null, ["clear", "trash-2"],
 ];
@@ -204,7 +204,7 @@ export function buildUi(app) {
       const menu = b.closest(".menu");
       app.act(b.dataset.do);
       if (menu && !b.classList.contains("swatch")) closeMenus();
-    } else if (b.dataset.page) { closeMenus(); app.page(b.dataset.page); }
+    } else if (b.dataset.page) { closeMenus(); b.closest("dialog")?.close(); app.page(b.dataset.page); }
     else if (b.dataset.colour) openColours(b.dataset.colour, b);
     else if (b.dataset.heads) openHeads(b.dataset.heads, b);
     else if ("close" in b.dataset) b.closest("dialog").close();
@@ -259,17 +259,21 @@ export function buildUi(app) {
 
   // ── Questions and notes ──
   let noteTimer;
-  function note(text, long = 2600) {
+  /// Says something for a moment. With an `action`, there is also a button to do something about it.
+  function note(text, long = 3500, action) {
     clearTimeout(noteTimer);
-    $("note").textContent = text; $("note").hidden = false;
+    $("note").replaceChildren(text, ...(action ? [el("button", { onclick: () => { $("note").hidden = true; action.run(); } }, action.label)] : []));
+    $("note").hidden = false;
     // Shown anew each time, so that it lies over a dialog that was opened since.
     if ($("note").showPopover) { if ($("note").matches(":popover-open")) $("note").hidePopover(); $("note").showPopover(); }
     noteTimer = setTimeout(() => { $("note").hidden = true; }, long);
   }
-  /// Asks for a word, or only for a yes when there is no `value`. Gives null when it was called off.
-  function ask({ title, text = "", value, yes }) {
+  /// Asks for a word, or only for a yes when there is no `value`. Gives null when it was called off. With `only`, there is
+  /// nothing to call off.
+  function ask({ title, text = "", value, yes, only = false }) {
     const box = $("question"), input = $("question-input");
     $("question-title").textContent = title; $("question-text").textContent = text; $("question-yes").textContent = yes;
+    $("question-no").hidden = only;
     input.hidden = value === undefined; input.value = value ?? "";
     box.returnValue = "";
     box.showModal();
@@ -285,6 +289,7 @@ export function buildUi(app) {
     parts.set("Mouse", [["Move the canvas", "Space + drag"], ["Zoom", `${keyName("ctrl")} + wheel`], ["Duplicate", `${keyName("alt")} + drag`], ["Keep proportions or angle", `${keyName("shift")} + drag`], ["Ignore snapping", `${keyName("ctrl")} + drag`], ["Open group or edit text", "Double-click"], ["Add points to a line", "Click repeatedly"], ["Remove a point", `${keyName("alt")} + click`]]);
     $("help-list").replaceChildren(...[...parts].map(([name, all]) => el("section", {}, el("h3", {}, name), ...all.map(([what, keys]) => el("div", {}, el("span", {}, what), el("kbd", {}, keys))))));
     $("help-dialog").showModal();
+    $("help-scroll").scrollTop = 0;
   }
   let picked = 0, found = [];
   function listCommands() {

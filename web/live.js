@@ -1,19 +1,22 @@
 // Drawing together: keeps an open board in step with the server. The drawing tool decides what a message says and what
 // comes of one, and here they only travel. See `app/share.blood`.
 //
-// A board is opened by a secret at the end of its link. That part of an address is never sent to a server, and here it
-// only goes out as a header.
+// A board is opened by its link, /b/ and a secret. It stays in the address while the board is open, so that it can be
+// opened again, kept as a bookmark and gone back to. The server's log leaves it out.
 import * as store from "./store.js";
 
 const $ = (id) => document.getElementById(id);
-const LINK = /^#board=([A-Za-z0-9_-]{32})$/;
+const LINK = /^\/b\/([^/]+)\/?$/;
+/// How links looked at first. They still work.
+const OLD_LINK = /^#board=(.+)$/;
 const JSON_TYPE = "application/json";
 /// The server says something at least every 20 seconds. After this long without a word, the connection is dead.
 const SILENCE = 50000;
 /// How long a message may take, in milliseconds.
 const PATIENCE = 60000;
 
-export const secretIn = (address) => LINK.exec(address)?.[1];
+export const secretIn = (address) => OLD_LINK.exec(address.hash)?.[1] ?? LINK.exec(address.pathname)?.[1];
+export const pathOf = (secret) => (secret ? `/b/${secret}` : "/");
 
 /// The server's answer when it is a no.
 class Refused extends Error { constructor(status) { super(`refused: ${status}`); this.status = status; } }
@@ -25,7 +28,7 @@ export function buildLive(app) {
 
   async function ask(secret, method, path, { body, type, signal } = {}) {
     const headers = { authorization: `Bearer ${secret}`, ...(type && { "content-type": type }) };
-    const answer = await fetch(`api/board${path}`, { method, headers, body, signal, cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" });
+    const answer = await fetch(`/api/board${path}`, { method, headers, body, signal, cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" });
     if (!answer.ok) throw new Refused(answer.status);
     return answer;
   }
@@ -130,7 +133,7 @@ export function buildLive(app) {
       b.inbox.shift();
       b.seq = m.seq;
       if (m.name) app.named(b.c, m.name);
-      if (m.all) app.arrived(b.c);
+      if (m.all) app.arrived(b.c, b.edit);
     }
     if (b !== now) return;
     if (!b.ready && !b.inbox.length) { b.ready = true; b.since = Date.now(); app.state(); }
@@ -179,7 +182,7 @@ export function buildLive(app) {
     if (b.fresh) {
       leave();
       tool.unshare();
-      $("share-dialog").close();
+      closeDialogs();
       ask(await forget(b.c), "DELETE", "").catch(() => {});
       ui.note("This drawing is too large to share", 8000);
       return;
@@ -223,92 +226,119 @@ export function buildLive(app) {
   async function forget(c) {
     const { secret } = c;
     delete c.secret; delete c.unsent;
+    if (c === app.current) app.address(true);
     await app.keepNow();
     app.state();
     return secret;
   }
+  function closeDialogs() { $("share-dialog").close(); $("agent-dialog").close(); }
   async function over(b) {
     if (b !== now) return;
     leave();
     tool.unshare();
-    $("share-dialog").close();
+    closeDialogs();
     await forget(b.c);
-    ui.note("This board is not shared any more. You have a copy of it.", 8000);
+    ui.note("This board is no longer shared with you. You still have this copy, which only you see.", 10000);
   }
 
   // ── Opening a link ──
-  /// Opens the board that a link is for. Says whether it did.
+  /// Opens the board that a link is for. Gives 0 when it did, and otherwise what the server said, or 1 without a connection.
   async function openLink(secret) {
     const kept = (await store.list("drawings").catch(() => [])).find((d) => d.secret === secret);
-    if (kept) return kept.id === app.current.id || await app.open(kept);
+    if (kept) { if (kept.id !== app.current.id) await app.open(kept); return 0; }
     try { await ask(secret, "GET", "/links"); } catch (e) {
       // Whoever may only look is not told the links.
-      if (e.status !== 403) { ui.note(e.status === 404 ? "This link does not open a board any more" : e.status ? "Too many people are asking for boards right now. Try again later." : "No connection", 8000); return false; }
+      if (e.status !== 403) return e.status || 1;
     }
-    return await app.openBoard(secret);
+    await app.openBoard(secret);
+    return 0;
   }
-  addEventListener("hashchange", () => {
-    const secret = secretIn(location.hash);
-    if (secret) { clearAddress(); openLink(secret); }
-  });
-  /// Takes the secret out of the address, so that it does not stay in the history of the browser.
-  function clearAddress() { history.replaceState(null, "", location.pathname + location.search); }
+  /// Tells why a link did not open, and tries again if that can help.
+  async function explain(secret, status) {
+    while (status) {
+      if (status === 404) { await ui.ask({ title: "This link does not open a board", text: "Sharing was stopped, or the board has new links. Ask whoever sent it to you for the current one.", yes: "OK", only: true }); return; }
+      const text = status === 1 ? "The board could not be loaded. Check your connection and try again." : "The server is busy at the moment. Try again in a while.";
+      if (!await ui.ask({ title: status === 1 ? "No connection" : "The board did not open", text, yes: "Try again" })) return;
+      status = await openLink(secret);
+    }
+  }
 
   // ── The dialog ──
-  const linkTo = (secret) => `${location.origin}${location.pathname}#board=${secret}`;
+  const linkTo = (secret) => location.origin + pathOf(secret);
   const failed = (e) => ui.note(e.status === 429 ? "That is too much at once. Try again in a while." : e.status ? "The server cannot do that right now" : "No connection");
-  const guard = (work) => async (e) => {
-    const button = e.currentTarget;
-    button.disabled = true;
-    try { await work(); } catch (error) { failed(error); } finally { button.disabled = false; }
+  /// Does something that takes a moment, and says so on the button.
+  const guard = (busy, work) => async (e) => {
+    const button = e.currentTarget, was = button.textContent;
+    button.disabled = true; button.textContent = busy;
+    try { await work(); } catch (error) { failed(error); } finally { button.disabled = false; button.textContent = was; }
   };
-  function showLinks(links) {
-    $("share-edit-row").hidden = $("share-agent-row").hidden = !links.edit;
-    $("share-agent").value = links.edit ? `${location.origin}/mcp/${links.edit}` : "";
+  function showLinks(links, news = links.edit ? "Whoever has a link can open this board, without an account." : "You can look at this board, but not change it.") {
+    $("share-news").textContent = news;
+    $("share-edit-row").hidden = !links.edit;
     $("share-edit").value = links.edit ? linkTo(links.edit) : "";
     $("share-view").value = linkTo(links.view);
   }
   function showParts(shared) {
     $("share-before").hidden = shared; $("share-after").hidden = !shared;
-    $("share-owner").hidden = !now?.edit; $("share-sure").hidden = true;
+    for (const one of document.querySelectorAll("#share-more .owner")) one.hidden = !now?.edit;
+    $("share-more").hidden = false; $("share-sure").hidden = true;
+  }
+  /// The links of the open board. Who may only look gets only that one.
+  async function linksOf(b) {
+    try { return await (await ask(b.c.secret, "GET", "/links")).json(); } catch (e) { if (e.status !== 403) throw e; return { view: b.c.secret }; }
   }
   async function openDialog() {
     if (!now) { showParts(false); $("share-dialog").showModal(); return; }
     const b = now;
-    let links = { view: b.c.secret };
-    try { links = await (await ask(b.c.secret, "GET", "/links")).json(); } catch (e) { if (e.status !== 403) return failed(e); }
+    let links;
+    try { links = await linksOf(b); } catch (e) { return failed(e); }
     if (b !== now) return;
     showLinks(links); showParts(true);
     $("share-dialog").showModal();
   }
-  $("share-begin").addEventListener("click", guard(async () => {
+  /// Puts the open drawing on the server. Gives its links, or nothing when another drawing was opened meanwhile.
+  async function begin() {
     const c = app.current, first = tool.freeBlock();
-    const answer = await fetch("api/boards", { method: "POST", headers: { "content-type": JSON_TYPE }, body: JSON.stringify({ name: c.name, first }), credentials: "omit" });
+    const answer = await fetch("/api/boards", { method: "POST", headers: { "content-type": JSON_TYPE }, body: JSON.stringify({ name: c.name, first }), credentials: "omit" });
     if (!answer.ok) throw new Refused(answer.status);
     const links = await answer.json();
-    if (c !== app.current) return;
+    if (c !== app.current) return null;
     c.secret = links.edit;
     join(c, first);
     now.edit = true;
-    showLinks(links); showParts(true);
+    app.address(true);
     await app.keepNow();
-  }));
-  for (const which of ["edit", "view", "agent"]) {
-    $(`share-${which}`).addEventListener("focus", (e) => e.target.select());
-    $(`share-${which}-copy`).addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText($(`share-${which}`).value); ui.note("Link copied"); } catch { $(`share-${which}`).select(); ui.note("The browser did not allow copying"); }
-    });
+    return links;
   }
+  $("share-begin").addEventListener("click", guard("Creating…", async () => {
+    const links = await begin();
+    if (!links) return;
+    showLinks(links, "Your drawing is now a shared board. Send a link to draw together."); showParts(true);
+  }));
+  /// Lets a button copy what is in a field, and say so.
+  function copies(button, field, told) {
+    const was = button.textContent;
+    let later;
+    button.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(field.value); } catch { field.focus(); field.select(); return ui.note("The browser did not allow copying. Copy the marked text yourself."); }
+      clearTimeout(later);
+      button.textContent = "Copied"; later = setTimeout(() => { button.textContent = was; }, 2000);
+      ui.note(told);
+    });
+    field.addEventListener("focus", () => field.select());
+  }
+  copies($("share-edit-copy"), $("share-edit"), "Link for editing copied");
+  copies($("share-view-copy"), $("share-view"), "Link for viewing copied");
   // Both are asked once more, because others lose the board by them.
   let wish = null;
   function sure(text, yes, work) {
     wish = work;
     $("share-sure-text").textContent = text; $("share-sure-yes").textContent = yes;
-    $("share-owner").hidden = true; $("share-sure").hidden = false;
+    $("share-more").hidden = true; $("share-sure").hidden = false;
     $("share-sure-no").focus();
   }
   $("share-sure-no").addEventListener("click", () => showParts(true));
-  $("share-sure-yes").addEventListener("click", guard(async () => { await wish(); }));
+  $("share-sure-yes").addEventListener("click", guard("One moment…", async () => { await wish(); }));
   $("share-reset").addEventListener("click", () => sure("The links that you gave out stop working, and whoever has the board open loses it.", "Make new links", async () => {
     const b = now;
     await flush();
@@ -319,9 +349,10 @@ export function buildLive(app) {
     b.c.secret = links.edit;
     join(b.c);
     now.edit = true;
-    showLinks(links); showParts(true);
+    app.address(true);
+    showLinks(links, "These are the new links. The old ones do not work any more."); showParts(true);
     await app.keepNow();
-    ui.note("The old links do not work any more");
+    ui.note("New links made");
   }));
   $("share-end").addEventListener("click", () => sure("The board is deleted from the server, and its links stop working. This drawing stays on your device.", "Stop sharing", async () => {
     const b = now;
@@ -331,9 +362,45 @@ export function buildLive(app) {
     try { await ask(b.c.secret, "DELETE", "").catch((e) => { if (e.status !== 404) throw e; }); } catch (e) { b.moving = false; throw e; }
     if (b === now) { leave(); tool.unshare(); await forget(b.c); }
     $("share-dialog").close();
-    ui.note("Not shared any more");
+    ui.note("Sharing stopped. The drawing is now only on this device.", 6000);
   }));
-  $("share-copy").addEventListener("click", async () => { $("share-dialog").close(); await app.copyDrawing(); });
+  $("share-copy").addEventListener("click", guard("Copying…", async () => { $("share-dialog").close(); await app.copyBoard(); }));
+
+  // ── Agents ──
+  /// How to add Scrawl to an agent: its name, what to do, and what to copy for that.
+  const server = `${location.origin}/mcp`;
+  const AGENTS = [
+    ["Claude Code", "Run this in a terminal.", `claude mcp add --transport http --scope user scrawl ${server}`],
+    ["Claude app or claude.ai", "In Settings, under Connectors, add a custom connector with this address. It needs no sign-in.", server],
+    ["Codex", "Run this in a terminal.", `codex mcp add scrawl --url ${server}`],
+    ["Cursor", "Put this into the file ~/.cursor/mcp.json.", `{"mcpServers":{"scrawl":{"url":"${server}"}}}`],
+    ["VS Code", "Run this in a terminal.", `code --add-mcp '{"name":"scrawl","type":"http","url":"${server}"}'`],
+    ["Another agent", "Add a remote MCP server with this address (HTTP, no sign-in).", server],
+  ];
+  $("agent-app").append(...AGENTS.map(([name], k) => new Option(name, k)));
+  function showSetup() { const [, how, line] = AGENTS[$("agent-app").value]; $("agent-how").textContent = how; $("agent-line").value = line; }
+  $("agent-app").addEventListener("change", showSetup);
+  showSetup();
+  copies($("agent-copy"), $("agent-message"), "Message copied. Paste it into your agent.");
+  copies($("agent-line-copy"), $("agent-line"), "Copied");
+  function showMessage(links) {
+    const link = linkTo(links?.edit ?? links?.view);
+    $("agent-before").hidden = !!links; $("agent-after").hidden = !links;
+    if (!links) return;
+    $("agent-news").textContent = links.edit ? "Paste this into your agent and add what you want. It works at once if the agent can run commands, and otherwise once Scrawl is added to it as below." : "You can only view this board, so an agent can look at it for you, but not draw.";
+    $("agent-message").value = links.edit
+      ? `Let's draw together on this Scrawl whiteboard: ${link}\n\nRead ${location.origin}/agents.md first. It says how to read the board, draw on it and look at it, with MCP or with plain HTTP requests.\n\nWhat I want: `
+      : `Look at this Scrawl whiteboard: ${link}\n\nRead ${location.origin}/agents.md first. It says how to read the board and look at it, with MCP or with plain HTTP requests. This link is only for viewing.\n\nWhat I want to know: `;
+  }
+  async function openAgent() {
+    const b = now;
+    let links = null;
+    if (b) try { links = await linksOf(b); } catch (e) { return failed(e); }
+    if (b !== now) return;
+    showMessage(links);
+    $("agent-dialog").showModal();
+  }
+  $("agent-begin").addEventListener("click", guard("Creating…", async () => { const links = await begin(); if (links) showMessage(links); }));
 
   // ── Not losing anything ──
   const unsent = () => !!now && tool.unsent();
@@ -346,5 +413,5 @@ export function buildLive(app) {
 
   /// What to say about it next to the name.
   const state = () => (!now ? "" : now.ready ? (now.edit ? "Shared" : "View only") : now.tries ? "Offline" : "Connecting");
-  return { join, leave, changed, image, rename, openLink, openDialog, unsent, flush, state, clearAddress };
+  return { join, leave, changed, image, rename, openLink, explain, openDialog, openAgent, unsent, flush, state };
 }

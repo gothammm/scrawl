@@ -1,5 +1,5 @@
-/// What the page asks of the server when a drawing is shared. The secret of the board comes in a header, never in an
-/// address, because addresses end up in logs and histories.
+/// What the page asks of the server when a drawing is shared. The secret of the board comes in a header. It is also
+/// in the address of the page, as the link of the board, and so the log leaves it out.
 namespace server
 
 /// The most that a request may hold: a picture, or one message.

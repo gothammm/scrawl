@@ -61,8 +61,8 @@ pub fn keeping(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Bro
     p.ok("the open drawing goes on", e.len() == 2)
     let bad = p.stored<str>("drawings", still)?
     p.ok("the other is left as it was", bad == CUT)
-    // After the page has kept its own on the way out.
-    p.run("addEventListener('pagehide',()=>localStorage.setItem('scrawl:last','\"bad\"'))")?
+    // After the page has kept its own on the way out, and as in a new tab, which does not know what was open.
+    p.run("history.replaceState(null,'');addEventListener('pagehide',()=>localStorage.setItem('scrawl:last','\"bad\"'))")?
     p.go()?
     p.box("r", 700, 300)?
     e = p.contents()?

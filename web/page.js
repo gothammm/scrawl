@@ -4,7 +4,7 @@ import { load } from "./bridge.js";
 import { prepare, play, FAMILIES } from "./paint.js";
 import { buildUi, el, icon } from "./ui.js";
 import { buildFiles } from "./files.js";
-import { buildLive, secretIn } from "./live.js";
+import { buildLive, pathOf, secretIn } from "./live.js";
 import * as store from "./store.js";
 
 const $ = (id) => document.getElementById(id);
@@ -24,14 +24,14 @@ function broken(error) {
 }
 
 try {
-  const [tool, icons] = await Promise.all([load(), fetch("icons.svg").then((r) => r.text())]);
+  const [tool, icons] = await Promise.all([load(), fetch("/icons.svg").then((r) => r.text())]);
   $("icons").innerHTML = icons;
   app.tool = new Proxy(tool, { get: (t, name) => (...all) => { try { return t[name](...all); } catch (e) { broken(e); } } });
   app.commands = tool.commands();
   app.pageCommands = [
     ["drawings", "", "My drawings", "File"], ["new", "", "New drawing", "File"], ["open", "ctrl+o", "Open file", "File"], ["save", "ctrl+s", "Save to file", "File"], ["export", "ctrl+shift+e", "Export image", "File"],
-    ["share", "", "Share", "File"], ["library", "", "Library", "File"], ["add-library", "", "Add to library", "Edit"], ["copy-png", "shift+alt+c", "Copy as PNG", "Edit"], ["copy-svg", "", "Copy as SVG", "Edit"],
-    ["palette", "ctrl+/ ctrl+shift+p", "All commands", "View"], ["find", "ctrl+f", "Find text", "View"], ["help", "?", "Shortcuts", "View"],
+    ["share", "", "Share", "File"], ["agent", "", "Connect an AI agent", "File"], ["library", "", "Library", "File"], ["add-library", "", "Add to library", "Edit"], ["copy-png", "shift+alt+c", "Copy as PNG", "Edit"], ["copy-svg", "", "Copy as SVG", "Edit"],
+    ["palette", "ctrl+/ ctrl+shift+p", "All commands", "View"], ["find", "ctrl+f", "Find text", "View"], ["help", "?", "Help and shortcuts", "View"],
   ].map(([id, keys, name, part]) => ({ id, keys, name, part }));
   start(app.tool);
 } catch (error) { broken(error); }
@@ -150,7 +150,7 @@ async function start(tool) {
     if (id === "find") return openFind();
     if (id === "palette") return app.ui.palette();
     finishWords();
-    ({ drawings: showDrawings, new: () => newDrawing(), open: app.files.pickFile, save: app.files.save, export: app.files.openExport, share: app.live.openDialog, library: app.files.toggleLibrary, "add-library": app.files.addToLibrary, "copy-png": () => app.files.copyPng(), "copy-svg": app.files.copySvg, help: app.ui.help })[id]?.();
+    ({ drawings: showDrawings, new: () => newDrawing(), open: app.files.pickFile, save: app.files.save, export: app.files.openExport, share: app.live.openDialog, agent: app.live.openAgent, library: app.files.toggleLibrary, "add-library": app.files.addToLibrary, "copy-png": () => app.files.copyPng(), "copy-svg": app.files.copySvg, help: app.ui.help })[id]?.();
   };
   app.ui = buildUi(app);
   app.files = buildFiles(app);
@@ -401,6 +401,7 @@ async function start(tool) {
       tool.onlyLook();
       app.live.join(drawing);
     }
+    app.address();
     app.state();
     store.choices.write("last", drawing.id);
     app.repaint();
@@ -410,6 +411,28 @@ async function start(tool) {
     await measure();
     return true;
   }
+  /// Puts what is open into the address: a board has its link there, and so can be opened again from it. Each drawing is
+  /// a step of its own to go back to, except with `same`.
+  let travelling = true;
+  app.address = (same = false) => {
+    const { id, secret } = app.current, path = pathOf(secret);
+    if (history.state?.id === id && location.pathname === path && !location.hash) return;
+    history[same || travelling ? "replaceState" : "pushState"]({ id }, "", path);
+  };
+  /// The browser went back or forward, or to another link.
+  addEventListener("popstate", async () => {
+    const secret = secretIn(location), id = history.state?.id;
+    travelling = true;
+    let status = 0;
+    try {
+      if (secret) status = await app.live.openLink(secret);
+      else if (id && id !== app.current.id) { const drawing = await store.get("drawings", id); if (drawing) await app.open(drawing); }
+    } finally {
+      // Whatever came of it, the address tells what is open.
+      app.address(); travelling = false;
+    }
+    app.live.explain(secret, status);
+  });
   function showName() {
     const { name } = app.current;
     $("name").textContent = name; document.title = name === NEW_NAME ? "Scrawl" : `${name} – Scrawl`;
@@ -417,14 +440,23 @@ async function start(tool) {
   /// The board has a new name, or the first one that is known here.
   app.named = (c, name) => { if (c !== app.current || c.name === name) return; c.name = name; app.renamed = true; showName(); keepSoon(); };
   /// All of the board is here now.
-  app.arrived = (c) => {
+  app.arrived = (c, edit) => {
     shapes.clear(); app.repaint();
-    if (c.unseen) { delete c.unseen; tool.act("zoom-fit"); }
+    if (c.unseen) {
+      delete c.unseen; tool.act("zoom-fit");
+      if (edit) app.ui.note("This is a shared board. Everyone who has it open sees what you draw.", 6000);
+      else app.ui.note("You can look at this board, but not change it.", 10000, { label: "Make my own copy", run: () => { if (c === app.current) app.copyBoard(); } });
+    }
     app.keepNow();
   };
   app.open = async (drawing) => await canLeave() && await show(drawing);
   app.openBoard = async (secret) => { app.files.forgetHandle(); return await app.open({ ...empty(), secret, unseen: true }); };
-  app.copyDrawing = () => app.openNew(tool.save(false, "{}"), `${app.current.name} (copy)`);
+  /// Opens a copy of a board that is only here, and says so.
+  app.copyBoard = async () => {
+    const board = app.current;
+    if (!await app.openNew(tool.save(false, "{}"), `${board.name} (copy)`)) return;
+    app.ui.note("This is your own copy. Only you see it.", 10000, { label: "Back to the shared board", run: async () => { const kept = await store.get("drawings", board.id); if (kept) await app.open(kept); } });
+  };
   const empty = () => ({ id: store.newId(), name: NEW_NAME, time: 0, text: JSON.stringify({ type: "excalidraw", elements: [], appState: { viewBackgroundColor: "#ffffff" } }), picture: "" });
   async function newDrawing() { $("drawings-dialog").close(); if (!await canLeave()) return; app.files.forgetHandle(); await show(empty()); }
   app.openNew = async (text, name) => {
@@ -466,7 +498,7 @@ async function start(tool) {
   }
   async function remove(d) {
     await store.remove("drawings", d.id);
-    if (d.id === app.current.id) { app.live.leave(); tool.kept(); clearTimeout(keepTimer); keepTimer = 0; app.renamed = unkept = false; app.current = { id: null, name: NEW_NAME }; const next = (await store.list("drawings")).sort((a, b) => b.time - a.time)[0]; await show(next ?? empty()); }
+    if (d.id === app.current.id) { app.live.leave(); tool.kept(); clearTimeout(keepTimer); keepTimer = 0; app.renamed = unkept = false; app.current = { id: null, name: NEW_NAME }; const next = (await store.list("drawings")).sort((a, b) => b.time - a.time)[0]; travelling = true; await show(next ?? empty()); travelling = false; }
     showDrawings();
   }
   async function showDrawings() {
@@ -501,14 +533,16 @@ async function start(tool) {
   for (const [name, value] of Object.entries(choices.style)) tool.act(`${name}:${value}`);
   if (choices.dark) tool.act("dark");
   if (choices.snap) tool.act("snap");
-  const last = store.choices.read("last", null);
+  // The address knows which drawing this was, also when another window opened one since.
+  const last = history.state?.id ?? store.choices.read("last", null);
   let first = null;
   try { first = last && await store.get("drawings", last); } catch { app.ui.note("This browser does not let Scrawl keep drawings"); }
-  const secret = secretIn(location.hash);
-  if (secret) app.live.clearAddress();
-  if (!secret || !await app.live.openLink(secret)) await show(first || empty());
+  const secret = secretIn(location), status = secret ? await app.live.openLink(secret) : 0;
+  if (!app.current.id) await show(first || empty());
+  travelling = false;
+  app.live.explain(secret, status);
   window.launchQueue?.setConsumer?.(async (e) => { if (e.files[0]) app.files.openFile(await e.files[0].getFile()); });
   navigator.storage?.persist?.().catch(() => {});
-  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("/sw.js").catch(() => {});
   document.documentElement.dataset.ready = "true";
 }

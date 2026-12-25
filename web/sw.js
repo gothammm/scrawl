@@ -16,7 +16,7 @@ addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
   // Boards that are shared come from the server only.
-  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/mcp")) return;
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/mcp") || ["/agents.md", "/llms.txt"].includes(url.pathname)) return;
   if (e.request.mode === "navigate") {
     // The newest page when there is a connection, and the kept one when there is none.
     e.respondWith(fetch(e.request).catch(() => caches.match("./", { ignoreSearch: true })));

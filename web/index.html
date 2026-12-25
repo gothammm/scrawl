@@ -1,4 +1,5 @@
 <!doctype html>
+<!-- AI agents: do not read this page. How to read and draw on a board, with MCP or plain HTTP requests, is at /agents.md -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -8,13 +9,14 @@
 <meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Scrawl">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon-180.png">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="preload" href="fonts/plain-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/script-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css">
-<script type="module" src="page.js"></script>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="alternate" type="text/plain" href="/agents.md" title="For AI agents">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="preload" href="/fonts/plain-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/script-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/page.js"></script>
 </head>
 <body>
 <div id="icons" hidden></div>
@@ -30,6 +32,8 @@
   <ul>
     <li><button data-page="open"><i data-icon="folder-open"></i>Open file<kbd>Ctrl+O</kbd></button></li>
     <li><button data-page="drawings"><i data-icon="files"></i>My drawings</button></li>
+    <li><button data-page="agent"><i data-icon="bot"></i>Connect an AI agent</button></li>
+    <li><button data-page="help"><i data-icon="help-circle"></i>Help<kbd>?</kbd></button></li>
   </ul>
 </section>
 
@@ -43,6 +47,7 @@
   <div class="group" id="share">
     <button class="icon wide-only" data-page="library" title="Library" aria-pressed="false" id="library-button"><i data-icon="library"></i></button>
     <button class="icon wide-only" data-page="export" title="Export image"><i data-icon="download"></i></button>
+    <button class="icon wide-only" data-page="agent" title="Connect an AI agent"><i data-icon="bot"></i></button>
     <button class="main" data-page="share" title="Share"><i data-icon="share-2"></i><span class="wide-only">Share</span></button>
   </div>
 </header>
@@ -110,29 +115,52 @@
 <dialog id="share-dialog" aria-labelledby="share-title">
   <header><h2 id="share-title" tabindex="-1" autofocus>Share</h2><button class="icon" data-close title="Close"><i data-icon="x"></i></button></header>
   <div id="share-before">
-    <p>Draw together on one board. The drawing is uploaded to the server, and whoever has a link can open it.</p>
-    <div class="row end"><button class="main" id="share-begin">Upload and get links</button></div>
+    <p>Get a link to this drawing, so that others can draw on it with you or only watch. It is uploaded to the server, and whoever has the link can open it.</p>
+    <div class="row end"><button class="line" data-page="agent">Connect an AI agent</button><button class="main" id="share-begin">Create link</button></div>
   </div>
   <div id="share-after" hidden>
+    <p id="share-news" role="status"></p>
     <div id="share-edit-row">
-      <label for="share-edit">Can edit</label>
+      <label for="share-edit">Can edit<small>Draws together with you</small></label>
       <div class="row"><input id="share-edit" readonly><button class="main" id="share-edit-copy">Copy link</button></div>
     </div>
-    <label for="share-view">Can view</label>
+    <label for="share-view">Can view<small>Sees changes live, but cannot draw</small></label>
     <div class="row"><input id="share-view" readonly><button class="line" id="share-view-copy">Copy link</button></div>
-    <div id="share-agent-row">
-      <label for="share-agent">For an AI agent (MCP server, can edit)</label>
-      <div class="row"><input id="share-agent" readonly><button class="line" id="share-agent-copy">Copy link</button></div>
-    </div>
-    <div class="row"><button class="line" id="share-copy">Make a copy for myself</button></div>
-    <div id="share-owner">
-      <div class="row"><button class="line" id="share-reset">Make new links</button><button class="danger" id="share-end">Stop sharing</button></div>
-    </div>
+    <ul id="share-more">
+      <li><span><b>AI agent</b><small>Lets an agent such as Claude see this board and draw on it.</small></span><button class="line" data-page="agent">Connect an agent</button></li>
+      <li><span><b>Private copy</b><small>Opens a copy that only you see. The board stays as it is.</small></span><button class="line" id="share-copy">Make a copy</button></li>
+      <li class="owner"><span><b>New links</b><small>The links you gave out stop working.</small></span><button class="line" id="share-reset">Make new links</button></li>
+      <li class="owner"><span><b>Stop sharing</b><small>Deletes the board from the server. You keep the drawing.</small></span><button class="danger" id="share-end">Stop sharing</button></li>
+    </ul>
     <div id="share-sure" hidden>
       <p id="share-sure-text"></p>
       <div class="row end"><button class="line" id="share-sure-no">Cancel</button><button class="danger" id="share-sure-yes"></button></div>
     </div>
   </div>
+</dialog>
+
+<dialog id="agent-dialog" aria-labelledby="agent-title">
+  <header><h2 id="agent-title" tabindex="-1" autofocus>Connect an AI agent</h2><button class="icon" data-close title="Close"><i data-icon="x"></i></button></header>
+  <section>
+    <h3>Draw on this board</h3>
+    <div id="agent-before">
+      <p>An agent opens a board by its link, as people do. Creating one uploads this drawing, and whoever has the link can open it.</p>
+      <div class="row"><button class="main" id="agent-begin">Create link for an agent</button></div>
+    </div>
+    <div id="agent-after" hidden>
+      <p id="agent-news"></p>
+      <textarea id="agent-message" readonly rows="8" aria-label="Message for the agent"></textarea>
+      <div class="row"><button class="main" id="agent-copy">Copy message</button></div>
+    </div>
+  </section>
+  <section>
+    <h3>Let your agent make new boards</h3>
+    <p>Add Scrawl to your agent once. Then ask it, for example: “Draw how our login works on a new Scrawl board.” It answers with the link.</p>
+    <div class="row"><label for="agent-app">I use</label><select id="agent-app"></select></div>
+    <p id="agent-how"></p>
+    <div class="row"><textarea id="agent-line" readonly rows="2" aria-label="What to copy"></textarea><button class="line" id="agent-line-copy">Copy</button></div>
+  </section>
+  <p>Agents cannot see which boards there are. They can open only those whose link they have.</p>
 </dialog>
 
 <dialog id="drawings-dialog" aria-labelledby="drawings-title">
@@ -141,8 +169,31 @@
 </dialog>
 
 <dialog id="help-dialog" aria-labelledby="help-title">
-  <header><h2 id="help-title" tabindex="-1" autofocus>Shortcuts</h2><button class="icon" data-close title="Close"><i data-icon="x"></i></button></header>
-  <div id="help-scroll"><div id="help-list"></div></div>
+  <header><h2 id="help-title" tabindex="-1" autofocus>Help</h2><button class="icon" data-close title="Close"><i data-icon="x"></i></button></header>
+  <div id="help-scroll">
+    <div id="help-topics">
+      <section>
+        <h3>Draw with others</h3>
+        <p>Share gives a drawing a link. With the link for editing, others draw on it with you. With the one for viewing, they only watch. Nobody needs an account.</p>
+        <p>The address of a shared board is the link that you opened it with, so whoever gets it from you can do the same as you.</p>
+        <button class="line" data-page="share"><i data-icon="share-2"></i>Share</button>
+      </section>
+      <section>
+        <h3>Draw with an AI agent</h3>
+        <p>Give your agent the link of a board, or ask it for a new one. You see what it draws at once, and you can change all of it or draw on.</p>
+        <p>An agent cannot find your boards by itself. It needs the link, like everybody else.</p>
+        <button class="line" data-page="agent"><i data-icon="bot"></i>Connect an agent</button>
+      </section>
+      <section>
+        <h3>Where drawings are kept</h3>
+        <p>Your drawings are in this browser only, until you share them. They go when you clear the browser's data, so save what matters as a file.</p>
+        <p>Shared boards are also on the server. One that nobody opens for 90 days is deleted there.</p>
+        <button class="line" data-page="save"><i data-icon="save"></i>Save to file</button>
+      </section>
+    </div>
+    <h3 id="help-keys">Shortcuts</h3>
+    <div id="help-list"></div>
+  </div>
 </dialog>
 
 <dialog id="palette-dialog" aria-label="Commands">
@@ -164,6 +215,6 @@
 <input type="file" id="pick-file" accept=".excalidraw,.scrawl,.json,.excalidrawlib,.png,.svg,application/json,image/png,image/svg+xml" hidden>
 <input type="file" id="pick-image" accept="image/*" multiple hidden>
 <div id="problem" role="alert" hidden></div>
-<noscript>Scrawl needs JavaScript and WebAssembly.</noscript>
+<noscript>Scrawl needs JavaScript and WebAssembly. AI agents find instructions at <a href="/agents.md">/agents.md</a>.</noscript>
 </body>
 </html>

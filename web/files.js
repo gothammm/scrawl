@@ -163,7 +163,7 @@ export function buildFiles(app) {
     let text = tool.svg(chosen, paper, dark);
     // The file has to look the same where these fonts are not installed.
     fonts ??= Promise.all([["Shantell Sans", "script"], ["Nunito", "plain"], ["JetBrains Mono", "code"]].map(async ([name, file]) => {
-      const bytes = new Uint8Array(await (await fetch(`fonts/${file}-latin.woff2`)).arrayBuffer());
+      const bytes = new Uint8Array(await (await fetch(`/fonts/${file}-latin.woff2`)).arrayBuffer());
       return [name, `@font-face{font-family:"${name}";src:url(data:font/woff2;base64,${base64(bytes)}) format("woff2")}`];
     }));
     const used = (await fonts).filter(([name]) => text.includes(`font-family="${name}`)).map((f) => f[1]).join("");

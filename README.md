@@ -7,21 +7,24 @@ A whiteboard for hand-drawn sketches and diagrams: https://scrawl-board.fly.dev/
   <img src="docs/board.png" alt="A plan of an allotment drawn in Scrawl. The tomato bed is selected and its style panel is open.">
 </picture>
 
-Drawings are saved in your browser, and uploaded only when you share them. After the first visit it works offline. Press `?` in the app for the keyboard shortcuts.
+Drawings are saved in your browser, and uploaded only when you share them. After the first visit it works offline. Press `?` in the app for help and the keyboard shortcuts.
 
 ## Drawing together
 
-**Share** uploads the drawing to the server and gives you links: one to edit and one to only view. Whoever has a link can open the board, without an account, and sees changes as they happen. You can make new links at any time, which stops the old ones, or stop sharing, which deletes the board from the server. A shared board is also deleted when nobody has opened it for 90 days; everyone who edited it keeps a copy in their browser.
+**Share** uploads the drawing to the server and gives you links: one to edit and one to only view. A board has an address of its own, such as `/b/…`, which stays in the address bar: it is the link that you opened, and allows whoever gets it the same as you. Whoever has a link can open the board, without an account, and sees changes as they happen. You can make new links at any time, which stops the old ones, or stop sharing, which deletes the board from the server. A shared board is also deleted when nobody has opened it for 90 days; everyone who edited it keeps a copy in their browser.
 
 ## Agents
 
-Scrawl is also an [MCP](https://modelcontextprotocol.io) server, so an AI agent can draw with you. In Claude Code, for example:
+An AI agent comes to a board as a person does: you give it the link, or it makes a new board and gives you the link. It cannot see which boards there are.
+
+- **On a board you have:** choose **Connect an AI agent** in the app, and paste the message it gives you into your agent. This works without any setup when the agent can run commands, because it can read [/agents.md](https://scrawl-board.fly.dev/agents.md) and send plain HTTP requests.
+- **On new boards:** add Scrawl to your agent once, and then ask it to draw something on a new Scrawl board. Scrawl is an [MCP](https://modelcontextprotocol.io) server. The app has the setup for Claude, Codex, Cursor, VS Code and others. In Claude Code it is:
 
 ```sh
-claude mcp add --transport http scrawl https://scrawl-board.fly.dev/mcp
+claude mcp add --transport http --scope user scrawl https://scrawl-board.fly.dev/mcp
 ```
 
-The agent can then make boards and open those whose link you give it. To let it use one board only, take the link for agents from the Share dialog instead. Agents say what connects to what, and Scrawl lays it out; they can also look at a picture of the board, move things and take them away.
+One request makes a board with a drawing on it. Agents say what connects to what, and Scrawl lays it out; they can also look at a picture of the board, move things and take them away.
 
 ## Files
 

@@ -122,8 +122,10 @@ pub fn sharing(mut p: Page) needs { Room } fails { Broken } {
     p.state_is("a", "Shared")?
     p.shot("t10_share")?
     p.press("#share-dialog [data-close]")?
-    let bare = p.get<bool>("!location.href.includes('board=')")?
-    p.ok("the address says nothing", bare && edit != view)
+    let told = p.get<bool>("document.getElementById('share-news').textContent.includes('now a shared board')")?
+    p.ok("sharing says that it worked", told)
+    let there = p.get<bool>("location.href===${quote(edit)}")?
+    p.ok("the address is the board's link", there && edit != view && edit.contains("/b/"))
 
     let b = p.someone_else(edit)?
     let r = try two(mut p, mut b)
@@ -146,8 +148,7 @@ priv fn third(mut a: Page, mut b: Page, view: str) needs { Room } fails { Broken
 
 priv fn two(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     b.state_is("b", "Shared")?
-    let bare = b.get<bool>("location.hash===''")?
-    b.ok("the secret leaves the address", bare)
+    b.until("b is told that others see it", "document.getElementById('note').textContent.includes('shared board')", 3000)?
     b.has("b sees what was there", 2)?
     b.key("o")?
     b.drag([(500, 550), (600, 620)])?
@@ -191,13 +192,30 @@ priv fn two(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     b.until("the name arrives", "document.getElementById('name').textContent==='Plan'", 3000)?
 }
 
-/// Uses a tool of the server as an agent does, with the link from the dialog.
+/// Uses a tool of the server as an agent does, with the link of the board.
 priv fn Page.tool(mut p: Page, name: str, args: str) -> str needs { Web } fails { Broken } {
     let body = "{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'$name',arguments:$args}}"
-    p.line.ask("fetch(document.getElementById('share-agent').value,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify($body)}).then(r=>r.json()).then(r=>{const c=r.result.content[0];return (r.result.isError?'!':'')+(c.text||c.data)})")?
+    p.line.ask("fetch(location.href.replace('/b/','/mcp/'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify($body)}).then(r=>r.json()).then(r=>{const c=r.result.content[0];return (r.result.isError?'!':'')+(c.text||c.data)})")?
+}
+
+/// Everything an agent needs is in one message, and in the dialog for setting it up.
+priv fn connecting(mut a: Page) needs { Room } fails { Broken } {
+    a.press("[data-page=agent]")?
+    a.until("the dialog for agents", "document.getElementById('agent-dialog').open", 3000)?
+    let whole = a.get<bool>("(m=>m.includes(location.href)&&m.includes(location.origin+'/agents.md'))(document.getElementById('agent-message').value)")?
+    a.ok("the message has the link and the instructions", whole)
+    let lines = a.get<bool>("(s=>[...s.options].every(o=>{s.value=o.value;s.dispatchEvent(new Event('change'));return document.getElementById('agent-line').value.includes(location.origin+'/mcp')&&document.getElementById('agent-how').textContent!==''}))(document.getElementById('agent-app'))")?
+    a.ok("each app has its own way", lines)
+    a.run("(s=>{s.value='0';s.dispatchEvent(new Event('change'))})(document.getElementById('agent-app'))")?
+    wait(200)
+    a.shot("t14_agent")?
+    let guide = a.get<bool>("fetch('/agents.md').then(r=>r.text()).then(t=>t.includes(location.origin+'/mcp')&&t.includes('create_board'))")?
+    a.ok("the instructions are there", guide)
+    a.press("#agent-dialog [data-close]")?
 }
 
 priv fn agent(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
+    connecting(mut a)?
     let before = a.shapes()?.len()
     let drawn = a.tool("draw", "{shapes:[{id:'x',type:'rectangle',text:'By an agent'},{id:'y',type:'ellipse',text:'Next'},{type:'arrow',from:'x',to:'y'}]}")?
     a.ok("an agent draws: $drawn", drawn.contains("\\\"ids") || drawn.contains("\"ids"))
@@ -220,6 +238,7 @@ priv fn agent(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
 
 priv fn onlooker(mut a: Page, mut b: Page, mut c: Page) needs { Room } fails { Broken } {
     c.state_is("c", "View only")?
+    c.until("c is told that it can only look", "document.getElementById('note').textContent.includes('not change it')&&!!document.querySelector('#note button')", 3000)?
     alike(mut a, mut c, "c sees the board")?
     c.shot("t10_view")?
     c.key("r")?
@@ -232,17 +251,36 @@ priv fn onlooker(mut a: Page, mut b: Page, mut c: Page) needs { Room } fails { B
     c.has("c can change nothing", 5)?
     c.press("[data-page=share]")?
     c.until("c sees its link", "document.getElementById('share-dialog').open", 3000)?
-    let only = c.hidden("#share-edit-row")? && c.hidden("#share-agent-row")? && c.hidden("#share-owner")?
+    let only = c.hidden("#share-edit-row")? && c.hidden("#share-more .owner")?
     c.ok("c gets no link for editing", only)
+    c.press("#share-dialog [data-page=agent]")?
+    c.until("an agent may only look too", "document.getElementById('agent-dialog').open&&!document.getElementById('share-dialog').open&&document.getElementById('agent-message').value.includes('only for viewing')", 3000)?
+    c.press("#agent-dialog [data-close]")?
+    c.press("[data-page=share]")?
+    c.until("the dialog again", "document.getElementById('share-dialog').open", 3000)?
     c.press("#share-copy")?
     c.until("c has a copy", "document.getElementById('name').textContent==='Plan (copy)'&&document.getElementById('state').textContent===''", 3000)?
+    c.until("c is told what the copy is", "document.getElementById('note').textContent.includes('Only you see it')&&location.pathname==='/'", 3000)?
     c.box("r", 300, 600)?
     c.has("c draws on the copy", 6)?
+    c.shot("t12_copy")?
+    // Back and forward go from one to the other, and so does the button.
+    c.run("history.back()")?
+    c.state_is("c went back", "View only")?
+    c.has("c sees the board again", 5)?
+    c.run("history.forward()")?
+    c.until("c went forward", "document.getElementById('name').textContent==='Plan (copy)'&&location.pathname==='/'", 4000)?
+    c.box("d", 500, 600)?
+    c.has("the copy is as it was, and goes on", 7)?
+    c.run("location.reload()")?
+    c.until("a reload opens the same", "document.documentElement.dataset.ready==='true'&&document.getElementById('name').textContent==='Plan (copy)'", 6000)?
     a.has("a has nothing of that", 5)?
 
     // Opened again, it is still there.
-    b.go()?
+    b.run("location.reload()")?
     b.state_is("b again", "Shared")?
+    let same = b.get<bool>("location.pathname.startsWith('/b/')")?
+    b.ok("the address is still the board's", same)
     alike(mut a, mut b, "the same after opening it again")?
 
     // New links.
@@ -257,19 +295,39 @@ priv fn onlooker(mut a: Page, mut b: Page, mut c: Page) needs { Room } fails { B
     b.state_is("b lost it", "")?
     b.has("b has a copy", 5)?
     a.state_is("a goes on", "Shared")?
+    let new = a.get<bool>("location.href===document.getElementById('share-edit').value")?
+    a.ok("the address is the new link", new)
     b.box("r", 300, 600)?
     b.has("b goes on alone", 6)?
     a.box("d", 800, 600)?
     a.has("a goes on", 6)?
-    b.run("location.hash=new URL(${quote(old)}).hash")?
-    b.until("the old link does nothing", "document.getElementById('note').textContent.includes('does not open')", 3000)?
+    // The first form of links is still understood.
+    b.run("location.hash='#board='+${quote(old)}.split('/b/')[1]")?
+    b.until("the old link says why it does not open", "document.getElementById('question').open&&document.getElementById('question-title').textContent.includes('does not open')", 3000)?
+    b.shot("t13_gone")?
+    b.press("#question-yes")?
+    b.has("b still has its own", 6)?
+    let own = b.get<bool>("location.pathname==='/'&&location.hash===''")?
+    b.ok("the address is right again", own)
 
     a.press("[data-page=share]")?
     a.until("dialog", "document.getElementById('share-dialog').open", 3000)?
     a.press("#share-end")?
     a.press("#share-sure-yes")?
     a.state_is("a stopped", "")?
+    a.until("a is told what became of it", "document.getElementById('note').textContent.includes('only on this device')&&location.pathname==='/'", 2000)?
     a.has("a keeps its drawing", 6)?
+
+    // An agent can be let in without the dialog for sharing.
+    a.press("[data-page=agent]")?
+    a.until("nothing is shared yet", "document.getElementById('agent-dialog').open&&!document.getElementById('agent-before').hidden", 2000)?
+    a.shot("t15_agent_before")?
+    a.press("#agent-begin")?
+    a.until("the message is there", "document.getElementById('agent-message').value.includes(location.href)&&location.pathname.startsWith('/b/')&&!document.getElementById('agent-after').hidden", 5000)?
+    a.press("#agent-dialog [data-close]")?
+    a.state_is("a shared for an agent", "Shared")?
+    let read = a.tool("read_board", "{}")?
+    a.ok("the agent sees the drawing", read.contains("rectangle"))
 }
 
 /// The server stops in the middle, and comes back.

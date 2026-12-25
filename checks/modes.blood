@@ -85,6 +85,10 @@ pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
     shown = p.shows("#help-dialog")?
     p.ok("help", shown)
     p.shot("t3_help")?
+    p.press("#help-topics [data-page=agent]")?
+    wait(200)
+    let one = p.get<bool>("[...document.querySelectorAll('dialog[open]')].map(d=>d.id).join()==='agent-dialog'")?
+    p.ok("help leads to the dialog for agents", one)
     p.key("Escape")?
     wait(100)
 

@@ -3,7 +3,7 @@
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 
 export async function load() {
-  const { instance } = await WebAssembly.instantiateStreaming(fetch("scrawl.wasm"));
+  const { instance } = await WebAssembly.instantiateStreaming(fetch("/scrawl.wasm"));
   const blood = instance.exports;
   blood.__wasm_call_ctors?.();
 
