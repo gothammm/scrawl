@@ -1,11 +1,11 @@
-// Takes the pictures in README.md again, from docs/example.excalidraw: node checks/pictures.mjs
+// Takes the pictures in README.md again, from docs/example.scrawl: node checks/pictures.mjs
 import {open,sleep} from "./help.mjs";import fs from "fs";import path from "path";
-const docs=path.join(import.meta.dirname,"../docs"),example=fs.readFileSync(path.join(docs,"example.excalidraw"),"utf8");
+const docs=path.join(import.meta.dirname,"../docs"),example=fs.readFileSync(path.join(docs,"example.scrawl"),"utf8");
 async function take(port,W,H,light,mobile,work){
  const c=await open(port,W,H,light,mobile,2);
  try{
   await c.cmd("Emulation.setScrollbarsHidden",{hidden:true});
-  await c.ev(`(()=>{const d=new DataTransfer();d.items.add(new File([${JSON.stringify(example)}],'Allotment.excalidraw'));dispatchEvent(new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}))})()`);await sleep(900);await c.key("Escape");await c.act("zoom-fit");await sleep(300);
+  await c.ev(`(()=>{const d=new DataTransfer();d.items.add(new File([${JSON.stringify(example)}],'Allotment.scrawl'));dispatchEvent(new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}))})()`);await sleep(900);await c.key("Escape");await c.act("zoom-fit");await sleep(300);
   await work(c,async(name,clip)=>{await sleep(300);fs.writeFileSync(path.join(docs,name+".png"),Buffer.from((await c.cmd("Page.captureScreenshot",{format:"png",clip})).data,"base64"))});
  }finally{console.log(W+"x"+H,"page errors",c.bad.length);await c.stop()}
  return c}

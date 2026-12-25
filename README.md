@@ -11,7 +11,7 @@ Drawings are saved in your browser and never uploaded. After the first visit it 
 
 ## Files
 
-Scrawl opens and saves `.excalidraw` files, and exports PNG and SVG. An exported image can hold the drawing itself, so you can open the image in Scrawl later and keep editing.
+Save a drawing as a file, or export it as PNG or SVG. An exported image can hold the drawing itself, so you can open the image in Scrawl later and keep editing.
 
 <img src="docs/export.png" width="640" alt="The export dialog">
 
