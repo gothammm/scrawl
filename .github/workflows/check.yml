@@ -36,6 +36,13 @@ jobs:
           test "$(cat "$HOME/.blood/toolchains/v$BLOOD_VERSION/.archive-sha256")" = "$ARCHIVE_SHA256"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
+      # The clang that comes with this Ubuntu is too old for what Blood writes for WebAssembly.
+      - name: Install clang 19
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends clang-19 lld-19
+          echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
+
       - run: blood pkg fetch
       - run: ./build.sh
       - run: ./test.sh
