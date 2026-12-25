@@ -21,6 +21,8 @@ const MOST_IMAGE_BYTES: u64 = 10_000_000
 /// What all boards may take of the disk, and of the memory.
 const MOST_DISK: u64 = 700_000_000
 const MOST_MEMORY: u64 = 40_000_000
+/// What all boards may grow by in a day, so that nobody fills the disk at once.
+const DAY_DISK: u64 = 200_000_000
 /// A log is written anew when it has grown by this much, and by as much as the board itself.
 const LOG_ROOM: u64 = 262_144
 /// Boards that nobody has opened for so many days are deleted.
@@ -92,6 +94,19 @@ priv struct Shelf {
     /// Counts uses, so that the board that was used longest ago is let go first.
     uses: u64 = 0
     swept: i64 = 0
+    /// The day, and how much of the disk was taken when it began.
+    day: i64 = -1
+    begun: u64 = 0
+}
+
+/// Whether there is no room for more.
+priv fn Shelf.is_full(mut s: Shelf) -> bool needs { std.sys.Clock } {
+    let day = std.sys.Clock.wall().ns / DAY_NS
+    if day != s.day {
+        s.day = day
+        s.begun = s.disk
+    }
+    s.disk > MOST_DISK || s.disk > s.begun + DAY_DISK
 }
 
 pub bundle Machine = { std.sys.Fs, std.sys.Clock, std.sys.Random, bl.Live, bl.Log, Easel }
@@ -221,7 +236,7 @@ pub fn tidy_name(name: str) -> str {
 
 priv fn Shelf.create(mut s: Shelf, dir: str, name: str, first: u32, days: i64) -> Links needs { Machine } fails { bl.Fail } {
     if days > 0 { s.sweep(dir, days) }
-    if s.disk > MOST_DISK { fail .ServiceUnavailable }
+    if s.is_full() { fail .ServiceUnavailable }
     let id = new_id()?
     let b = Board { id: id.clone(), name: tidy_name(name), next: std.num.clamp(first, 0, 200_000) + 1, shapes: Map.new<u32, Kept>() }
     std.sys.Fs.make_dir_all("$dir/boards/$id/images") catch { _ => fail .Internal }
@@ -438,7 +453,7 @@ priv fn Shelf.change(mut s: Shelf, dir: str, pass: Pass, message: str) -> u64 ne
     let full = (b.shapes.len() > MOST_SHAPES && b.shapes.len() > before.3) || (b.points > MOST_POINTS && b.points > before.1)
         || (b.letters > MOST_LETTERS && b.letters > before.2) || (b.bytes > MOST_BYTES && b.bytes > before.0)
     if full { fail .PayloadTooLarge }
-    if grows && s.disk > MOST_DISK { fail .ServiceUnavailable }
+    if grows && s.is_full() { fail .ServiceUnavailable }
     s.write_line(dir, mut b, line)?
     let seq = b.seq
     s.keep(move b)
@@ -501,7 +516,24 @@ priv fn Shelf.add_image(mut s: Shelf, dir: str, pass: Pass, name: str, data: str
     if std.sys.Fs.exists(path) ?? false { return }
     let list = std.sys.Fs.list(home) ?? fail .NotFound
     if list.len() >= MOST_IMAGES || size_of(home) + data.len() > MOST_IMAGE_BYTES { fail .PayloadTooLarge }
-    if s.disk > MOST_DISK { fail .ServiceUnavailable }
+    if s.is_full() { fail .ServiceUnavailable }
     std.sys.Fs.write_atomic(path, data) catch { _ => fail .Internal }
     s.disk += blocks(data.len())
+}
+
+test "the disk does not fill up in a day" {
+    provide { std.sys.Clock.Fixed } {
+        let s = Shelf { boards: Map.new<str, Board>(), disk: 1_000_000 }
+        assert !s.is_full()
+        s.disk += DAY_DISK
+        assert !s.is_full()
+        s.disk += 1
+        assert s.is_full()
+        // As if it was yesterday.
+        s.day -= 1
+        assert !s.is_full()
+        s.disk = MOST_DISK + 1
+        s.day -= 1
+        assert s.is_full()
+    }
 }

@@ -80,10 +80,11 @@ priv fn answer_api(req: bl.Req, who: str) -> bl.Resp needs { Boards, Gate, bl.Li
             if bl.Live.listeners("all") >= MOST_OPEN { fail .ServiceUnavailable }
             bl.Resp.live(pass.topic).counted_in(own).counted_in("all")
         }
-        ("POST", "/api/board/changes") => bl.Resp.json(200, Number { n: Boards.change(pass, req.body)? })
+        ("POST", "/api/board/changes") => if !Gate.may_stir("draw", pass.board) { fail .TooManyRequests } else { bl.Resp.json(200, Number { n: Boards.change(pass, req.body)? }) }
         ("POST", "/api/board/here") => {
             if req.body.len() > MOST_HERE { fail .PayloadTooLarge }
             need_json(req)?
+            if !Gate.may_stir("point", pass.board) { fail .TooManyRequests }
             let long = Boards.here(pass, req.body)?
             // It goes to everybody, and that is traffic too.
             Gate.sent(who, (long + 60) * bl.Live.listeners(pass.topic), 0)

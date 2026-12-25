@@ -3,6 +3,10 @@ namespace server
 
 /// What everybody together may load in a month. Fly.io gives a certain amount for free, and has no way to stop at it.
 const MONTH_BYTES: u64 = 60_000_000_000
+/// The same for one day, so that a bad day does not use up the month.
+const DAY_BYTES: u64 = 5_000_000_000
+/// How many boards everybody together may begin in a day.
+const DAY_BOARDS: u64 = 1000
 /// How often the count is written down: after so many bytes.
 const NOTE_BYTES: u64 = 20_000_000
 /// How many requests a second of work counts as. With this, one visitor gets an eighth of the server's time.
@@ -32,6 +36,10 @@ priv struct Book {
     month: u64 = 0
     bytes: u64 = 0
     noted: u64 = 0
+    /// The day, counted from 1970, and what was loaded and begun in it.
+    day: u64 = 0
+    day_bytes: u64 = 0
+    day_boards: u64 = 0
 }
 
 pub service Gate {
@@ -43,7 +51,10 @@ pub service Gate {
     /// Notes what was sent to a visitor, and how long the server worked on it. That counts as more requests, because
     /// the server does one thing at a time.
     fn sent(who: str, bytes: u64, ns: u64)
-    /// Whether anything is left for this month.
+    /// Whether this board may change or be told of pointers now, whoever asks. `what` tells the two apart, so that those
+    /// who only point cannot keep others from drawing.
+    fn may_stir(what: str, board: str) -> bool
+    /// Whether anything is left for this month and this day.
     fn is_open() -> bool
 }
 
@@ -51,7 +62,8 @@ pub layer Gate.Disk(move dir: str): Gate needs { std.sys.Fs, std.sys.Clock, std.
     let book: std.sync.Mutex<Book> = open_book(dir)?
 
     fn may_ask(who: str) -> bool { book.with() { mut b => b.take(who, 1.0, 0.0) } }
-    fn may_create(who: str) -> bool { book.with() { mut b => b.take(who, 0.0, 1.0) } }
+    fn may_create(who: str) -> bool { book.with() { mut b => b.begin(who) } }
+    fn may_stir(what: str, board: str) -> bool { book.with() { mut b => b.show("$what $board") } }
     fn may_show(who: str) -> bool { book.with() { mut b => b.show(who) } }
     fn sent(who: str, bytes: u64, ns: u64) { book.with() { mut b => b.count(dir, who, bytes, ns) } }
     fn is_open() -> bool { book.with() { mut b => b.is_open() } }
@@ -62,6 +74,7 @@ pub layer Gate.Open: Gate {
     fn may_ask(_who: str) -> bool { true }
     fn may_create(_who: str) -> bool { true }
     fn may_show(_who: str) -> bool { true }
+    fn may_stir(_what: str, _board: str) -> bool { true }
     fn sent(_who: str, _bytes: u64, _ns: u64) {}
     fn is_open() -> bool { true }
 }
@@ -69,9 +82,11 @@ pub layer Gate.Open: Gate {
 priv fn open_book(dir: str) -> std.sync.Mutex<Book> needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(dir)?
     let parts = (std.sys.Fs.read_text("$dir/traffic") ?? "").split(" ")
-    let month = if parts.len() == 2 { std.num.parse_u64(parts[0]) ?? 0 } else { 0 }
-    let bytes = if parts.len() == 2 { std.num.parse_u64(parts[1]) ?? 0 } else { 0 }
-    std.sync.Mutex.new(Book { visitors: std.SecureMap.new<str, Visitor>()?, month, bytes, noted: bytes })
+    let day = if parts.len() == 4 { std.num.parse_u64(parts[2]) ?? 0 } else { 0 }
+    let day_bytes = if parts.len() == 4 { std.num.parse_u64(parts[3]) ?? 0 } else { 0 }
+    let month = if parts.len() >= 2 { std.num.parse_u64(parts[0]) ?? 0 } else { 0 }
+    let bytes = if parts.len() >= 2 { std.num.parse_u64(parts[1]) ?? 0 } else { 0 }
+    std.sync.Mutex.new(Book { visitors: std.SecureMap.new<str, Visitor>()?, month, bytes, noted: bytes, day, day_bytes })
 }
 
 priv fn this_month() -> u64 needs { std.sys.Clock } {
@@ -119,6 +134,13 @@ priv fn Book.show(mut b: Book, who: str) -> bool needs { std.sys.Clock } {
     good
 }
 
+/// A new board for this visitor, as long as there are some left for today.
+priv fn Book.begin(mut b: Book, who: str) -> bool needs { std.sys.Clock } {
+    if !b.is_open() || b.day_boards >= DAY_BOARDS || !b.take(who, 0.0, 1.0) { return false }
+    b.day_boards += 1
+    true
+}
+
 priv fn Book.count(mut b: Book, dir: str, who: str, bytes: u64, ns: u64) needs { std.sys.Fs, std.sys.Clock } {
     let v = b.visitor(who)
     v.bytes.left -= bytes.to_f64()
@@ -126,9 +148,10 @@ priv fn Book.count(mut b: Book, dir: str, who: str, bytes: u64, ns: u64) needs {
     b.put(who, move v)
     let _ = b.is_open()
     b.bytes += bytes
+    b.day_bytes += bytes
     if b.bytes - b.noted > NOTE_BYTES {
         b.noted = b.bytes
-        std.sys.Fs.write_atomic("$dir/traffic", "${b.month} ${b.bytes}") ?? ()
+        std.sys.Fs.write_atomic("$dir/traffic", "${b.month} ${b.bytes} ${b.day} ${b.day_bytes}") ?? ()
     }
 }
 
@@ -139,7 +162,13 @@ priv fn Book.is_open(mut b: Book) -> bool needs { std.sys.Clock } {
         b.bytes = 0
         b.noted = 0
     }
-    b.bytes < MONTH_BYTES
+    let day = (std.sys.Clock.wall().ns / DAY_NS).to_u64()
+    if day != b.day {
+        b.day = day
+        b.day_bytes = 0
+        b.day_boards = 0
+    }
+    b.bytes < MONTH_BYTES && b.day_bytes < DAY_BYTES
 }
 
 /// Whose limits count for a request. Fly.io says where it comes from, and does not let visitors say so themselves.
@@ -185,6 +214,33 @@ test "nothing is sent any more when the month is used up, also after a restart" 
         std.sys.write_text("data/traffic", "1 ${MONTH_BYTES}")?
         // That was another month.
         provide { Gate.Disk("data") } { assert Gate.is_open() }
+    }
+}
+
+test "one bad day does not use up the month, and is over with the day" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+        provide { Gate.Disk("data") } {
+            // Many visitors, each within its own limits.
+            for k in 0..DAY_BOARDS { assert Gate.may_create("v$k") }
+            assert !Gate.may_create("another") && Gate.may_ask("another") && Gate.is_open()
+            Gate.sent("a", DAY_BYTES, 0)
+            assert !Gate.is_open()
+        }
+        // A restart does not help, and the next day does.
+        provide { Gate.Disk("data") } { assert !Gate.is_open() }
+        let parts = std.sys.Fs.read_text("data/traffic")?.split(" ")
+        assert parts.len() == 4
+        std.sys.write_text("data/traffic", "${parts[0]} ${parts[1]} 1 ${parts[3]}")?
+        provide { Gate.Disk("data") } { assert Gate.is_open() }
+    }
+}
+
+test "one board does not take the whole server, and pointing does not stop drawing" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+        provide { Gate.Disk("data") } {
+            for _ in 0..400 { assert Gate.may_stir("point", "b") }
+            assert !Gate.may_stir("point", "b") && Gate.may_stir("draw", "b") && Gate.may_stir("point", "c")
+        }
     }
 }
 

@@ -15,6 +15,11 @@ const POLICY: str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; s
 pub layer App(site: str): bl.Web needs { std.sys.Fs, bl.Log, std.sys.Random, std.sys.Clock, Boards, Gate, Easel, bl.Live } {
     fn respond(req: bl.Req) -> bl.Resp {
         let who = visitor_of(req)
+        // Whoever asks too much is turned away before any work is done, and without a line in the log.
+        if req.path != "/health" && !(if req.path == HERE { Gate.may_show(who) } else { Gate.may_ask(who) }) {
+            Gate.sent(who, 200, 0)
+            return bl.Resp.text(429, "Too much at once. Try again in a moment.").with_header("retry-after", "5")
+        }
         let begin = std.sys.Clock.now()
         let resp = if req.path == HERE { bl.secure_headers(req) { req => bl.recover(try answer(req, who, site)) } } else { bl.trace(req) { req =>
             // The log never sees what is asked for, because it could hold a secret.
@@ -41,7 +46,6 @@ priv fn loggable(path: str) -> str {
 priv fn answer(req: bl.Req, who: str, site: str) -> bl.Resp needs { std.sys.Fs, Boards, Gate, Easel, bl.Live } fails { bl.Fail } {
     if req.path == "/health" { return bl.Resp.text(200, "ok") }
     if !Gate.is_open() { fail .ServiceUnavailable }
-    if !(if req.path == HERE { Gate.may_show(who) } else { Gate.may_ask(who) }) { fail .TooManyRequests }
     if req.path.starts_with("/api/") { return api(req, who)? }
     if wants_guide(req) { return guide(req) }
     if req.path == "/mcp" || req.path.starts_with("/mcp/") { return mcp(req, who)? }
@@ -121,6 +125,19 @@ test "the site is served, and nothing else" {
         assert bl.Web.respond(bl.Req.get("/b/../../secret")).body != "no"
         assert bl.Web.respond(bl.Req.get("/../secret")).status == 404
         assert bl.Web.respond(bl.Req.post("/", "")).status == 405
+    }
+}
+
+test "who asks too much is turned away, and others are not" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Disk("data"), App(SITE) } {
+        std.sys.Fs.make_dir_all(SITE)?
+        std.sys.write_text("site/index.html", "home")?
+        let one = bl.Req.get("/").with_header("fly-client-ip", "1.2.3.4")
+        for _ in 0..200 { assert bl.Web.respond(one.clone()).status == 200 }
+        let no = bl.Web.respond(one)
+        assert no.status == 429 && (no.header("retry-after") ?? "") == "5"
+        assert bl.Web.respond(bl.Req.get("/health").with_header("fly-client-ip", "1.2.3.4")).status == 200
+        assert bl.Web.respond(bl.Req.get("/").with_header("fly-client-ip", "1.2.3.5")).status == 200
     }
 }
 

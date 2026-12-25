@@ -212,6 +212,7 @@ priv fn call(req: bl.Req, who: str, secret: str, params: std.json.DocNode) -> st
     if key == "" { fail Sorry { why: "\"board\" is missing: give the board's link." } }
     let pass = Boards.enter(key) catch { e => fail why(e) }
     if name == "draw" || name == "arrange" {
+        if !Gate.may_stir("draw", pass.board) { fail why(.TooManyRequests) }
         let block = Boards.block(pass) catch { e => fail why(e) }
         let whole = Boards.whole(pass) catch { e => fail why(e) }
         let done = must_be_right(Easel.draw(whole, block, args.encode(), name == "arrange"))?
