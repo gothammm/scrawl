@@ -36,6 +36,15 @@ The drawing code in `app/` is written in Blood and compiles to WebAssembly. The 
 
 You need the Blood compiler. `check.sh` and `deploy.sh` also need Chrome, and `coverage.sh` needs [Bloodwork](https://github.com/gothammm/bloodwork).
 
+## The server
+
+`server/` serves the built site with [Bloodline](https://github.com/gothammm/bloodline), a web framework for Blood. It runs on Fly.io at https://scrawl-board.fly.dev/.
+
+```sh
+./build.sh && blood run server.main    # http://127.0.0.1:8080
+fly deploy --ha=false                  # publish it, with the app name in fly.toml
+```
+
 ## Licence
 
 Scrawl is under the [MIT licence](LICENSE). The icons, mostly from [Lucide](https://lucide.dev), and the fonts Shantell Sans, Nunito and JetBrains Mono have licences of their own, which are in `web/`.

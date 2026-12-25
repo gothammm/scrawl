@@ -3,3 +3,6 @@
 site/
 .DS_Store
 checks/out/
+.env*
+*.pem
+*.key

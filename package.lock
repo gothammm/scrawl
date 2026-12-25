@@ -1,6 +1,25 @@
 Lock {
   deps: [
     LockedDep {
+      name: "bl"
+      url: "https://github.com/gothammm/bloodline.git"
+      version: "0.2.0"
+      commit: "fef44c6598cae4da5704e0eeed6b7485f98d582a"
+      hash: "blake3:f18558d9ab5d4ad09afc46ea74a32305bdf085aa2f8fa13eb26e5c3905232f08"
+      path: "core"
+      caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "bl.server"
+      url: "https://github.com/gothammm/bloodline.git"
+      version: "0.2.0"
+      commit: "fef44c6598cae4da5704e0eeed6b7485f98d582a"
+      hash: "blake3:015483183bab1bdb5922e70a677bbf2e3a3166412d4e9f01ed524c5b0a9c5892"
+      path: "server"
+      deps: ["bl", "http"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
       name: "http"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

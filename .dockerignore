@@ -1,0 +1,12 @@
+.git
+.blood
+.beamline
+site
+checks/out
+docs
+Dockerfile
+fly.toml
+.env*
+*.pem
+*.key
+.github

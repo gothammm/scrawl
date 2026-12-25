@@ -1,0 +1,93 @@
+/// Serves the built site. Run it from the top of the repository, after ./build.sh:
+///
+///   server [ADDRESS] [PORT]      defaults to 127.0.0.1 8080
+namespace server
+
+const SITE: str = "site"
+
+/// The page draws its own pictures and fonts into exports, which is what `data:` and `blob:` are for.
+const POLICY: str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+pub layer App: bl.Web needs { std.sys.Fs, bl.Log, std.sys.Random } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.trace(req) { req =>
+            bl.access_log(req) { req =>
+                bl.secure_headers(req) { req =>
+                    bl.recover(try answer(req))
+                }
+            }
+        }
+    }
+}
+
+priv fn answer(req: bl.Req) -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
+    if req.method != "GET" && req.method != "HEAD" { fail .MethodNotAllowed("GET, HEAD") }
+    if req.path == "/health" { return bl.Resp.text(200, "ok") }
+    bl.serve_file(SITE, req.path[1..], req)?
+        // The browser asks each time, and gets a 304 for what it has.
+        .with_header("cache-control", "no-cache")
+        .with_header("content-security-policy", POLICY)
+        .with_header("strict-transport-security", "max-age=31536000")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let address = parse_address(args.get_cloned(0) ?? "127.0.0.1")
+        let port = std.num.parse_u64(args.get_cloned(1) ?? "8080") ?? 0
+        if address.is_none() || port == 0 || port > 65_535 {
+            std.sys.Stdio.eprintln("usage: server [ADDRESS] [PORT]")
+            return 2
+        }
+        provide { bl.Log.Stderr, App } {
+            try {
+                bl.server.serve_on(address ?? [127, 0, 0, 1], port.to_u16())?
+                0
+            } catch {
+                _ => {
+                    std.sys.Stdio.eprintln("docs: cannot listen on that address and port")
+                    1
+                }
+            }
+        }
+    }
+}
+
+priv fn parse_address(text: str) -> Option<[u8; 4]> {
+    let parts = text.split(".")
+    if parts.len() != 4 {
+        return .None
+    }
+    let out: [u8; 4] = [0, 0, 0, 0]
+    for i in 0..4 {
+        let part = std.num.parse_u64(parts[i]) ?? return .None
+        if part > 255 {
+            return .None
+        }
+        out[i] = part.to_u8()
+    }
+    .Some(out)
+}
+
+test "the site is served, and nothing else" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, bl.Log.Off, App } {
+        std.sys.Fs.make_dir_all(SITE)?
+        std.sys.write_text("site/index.html", "home")?
+        std.sys.write_text("secret", "no")?
+        std.sys.Fs.write("site/scrawl.wasm", std.slice.to_vec(b"\0asm\xff"))?
+        let home = bl.Web.respond(bl.Req.get("/"))
+        assert home.body == "home"
+        assert (home.header("content-security-policy") ?? "") == POLICY
+        assert bl.Web.respond(bl.Req.get("/scrawl.wasm")).data == b"\0asm\xff"
+        assert bl.Web.respond(bl.Req.get("/health")).body == "ok"
+        assert bl.Web.respond(bl.Req.get("/../secret")).status == 404
+        assert bl.Web.respond(bl.Req.post("/", "")).status == 405
+    }
+}
+
+test "addresses parse strictly" {
+    assert parse_address("10.0.0.7") == .Some([10, 0, 0, 7])
+    for text in ["", "1.2.3", "1.2.3.4.5", "1.2.3.256", "a.b.c.d"] {
+        assert parse_address(text).is_none()
+    }
+}

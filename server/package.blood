@@ -1,0 +1,18 @@
+/// Serves Scrawl over HTTP, on Bloodline. Fly.io runs it: see Dockerfile and fly.toml.
+Package {
+    name: "server"
+    entry: "server.main"
+    deps: [
+        Dep {
+            name: "bl"
+            source: .Git { url: "https://github.com/gothammm/bloodline.git", rev: "fef44c6598cae4da5704e0eeed6b7485f98d582a", path: "core" }
+            caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
+        }
+        Dep {
+            name: "bl.server"
+            source: .Git { url: "https://github.com/gothammm/bloodline.git", rev: "fef44c6598cae4da5704e0eeed6b7485f98d582a", path: "server" }
+            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+        }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}
