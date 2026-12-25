@@ -101,10 +101,18 @@ pub fn drawings(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Br
     p.go()?
     let there = p.get<bool>("!document.getElementById('sidebar').hidden&&!document.querySelector('#drawing-list details').open&&document.getElementById('top').getBoundingClientRect().left>270")?
     p.ok("it stays open and folded after a reload", there)
+    p.box("r", 700, 400)?
+    let all = p.shapes()?
+    let beside = last(all)?.x
+    p.ok("the drawing begins beside the list", near(beside, 424.0, 1.0))
     p.press("#drawing-list summary")?
     p.press("#sidebar [data-page=drawings]")?
     let closed = p.hidden("#sidebar")?
     p.ok("it closes", closed)
+    p.box("r", 424, 600)?
+    all = p.shapes()?
+    let alone = last(all)?.x
+    p.ok("and goes back without it", near(alone, beside, 1.0))
     p.chord("b", CTRL)?
     closed = p.hidden("#sidebar")?
     p.ok("a key opens it", !closed)

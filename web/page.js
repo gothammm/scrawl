@@ -50,6 +50,7 @@ async function start(tool) {
       c.canvas.width = Math.round(innerWidth * ratio); c.canvas.height = Math.round(innerHeight * ratio);
     }
     tool.window(innerWidth, innerHeight, ratio);
+    makeRoom();
     if (!$("words").hidden) placeWords();
     app.wake();
   }
@@ -540,10 +541,14 @@ async function start(tool) {
   const NARROW = matchMedia("(max-width: 860px)");
   /// On a phone the list lies over the drawing, and goes once something was chosen.
   function chosen() { if (NARROW.matches) openSide(false); }
+  /// The drawing begins beside the list, except where the list lies over it.
+  function makeRoom() { tool.cover(NARROW.matches ? 0 : $("sidebar").getBoundingClientRect().right); }
   function openSide(open, still = false) {
     $("sidebar").hidden = !open; $("side-button").setAttribute("aria-pressed", String(open));
     $("side-shade").hidden = !open;
     document.body.classList.toggle("side", open);
+    makeRoom();
+    app.wake();
     if (!still && !NARROW.matches) store.choices.write("side", open);
     if (open) return showDrawings();
     $("side-text").value = "";
@@ -601,6 +606,7 @@ async function start(tool) {
   if (choices.snap) tool.act("snap");
   // The address knows which drawing this was, also when another window opened one since.
   await sweepArchive();
+  if (!NARROW.matches && store.choices.read("side", false)) openSide(true, true);
   const last = history.state?.id ?? store.choices.read("last", null);
   let first = null;
   try { first = last && await store.get("drawings", last); } catch { app.ui.note("This browser does not let Scrawl keep drawings"); }
@@ -611,6 +617,6 @@ async function start(tool) {
   window.launchQueue?.setConsumer?.(async (e) => { if (e.files[0]) app.files.openFile(await e.files[0].getFile()); });
   navigator.storage?.persist?.().catch(() => {});
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("/sw.js").catch(() => {});
-  if (!NARROW.matches && store.choices.read("side", false)) openSide(true, true);
+  showDrawings();
   document.documentElement.dataset.ready = "true";
 }

@@ -47,6 +47,7 @@ export async function load() {
   blood.app_start(...w, (Math.random() * 4294967296) >>> 0);
   return {
     window: (wide, high, ratio) => blood.app_window(...w, wide, high, ratio),
+    cover: (left) => blood.app_cover(...w, left),
     down: (id, kind, x, y, press, button, mods) => blood.app_down(...w, id, kind, x, y, press, button, mods),
     drag: (id, x, y, press, mods) => blood.app_drag(...w, id, x, y, press, mods),
     up: (id, x, y) => blood.app_up(...w, id, x, y),

@@ -48,7 +48,7 @@ pub fn World.save(mut w: World, only: bool, files: str) -> str {
         out.field_str("viewBackgroundColor", colour_name(w.paper))
         out.field_bool("gridModeEnabled", w.grid)
         out.field_u64("gridSize", 20)
-        out.field_f64("scrollX", -c.x)
+        out.field_f64("scrollX", -(c.x + c.left / c.zoom))
         out.field_f64("scrollY", -c.y)
         out.key("zoom")
         out.begin_object()
@@ -501,7 +501,7 @@ priv fn World.open_with(mut w: World, text: str, keep_ids: bool) -> bool {
         w.grid = yes_in(state, "gridModeEnabled", false)
         if state.get("zoom") is .Some(z) {
             w.camera.zoom = std.f64.clamp(num_in(z, "value", 1.0), 0.1, 30.0)
-            w.camera.x = -sane(num_in(state, "scrollX", 0.0))
+            w.camera.x = -sane(num_in(state, "scrollX", 0.0)) - w.camera.left / w.camera.zoom
             w.camera.y = -sane(num_in(state, "scrollY", 0.0))
         }
     }
