@@ -69,13 +69,18 @@ The drawing code in `app/` is written in Blood and compiles to WebAssembly. The 
 ./test.sh                 # run the tests
 ./build.sh                # build the static site into site/
 ./check.sh                # try the built site in headless Chrome
-./deploy.sh               # all of the above, then publish to Fly.io
 ./coverage.sh             # show which lines the tests run
 ./check.sh pictures       # retake the pictures above
 ./release.sh 1.0.0        # publish the command-line tool
 ```
 
-You need the Blood compiler. `check.sh` and `deploy.sh` also need Chrome, and `coverage.sh` needs [Bloodwork](https://github.com/gothammm/bloodwork).
+You need the Blood compiler. `check.sh` also needs Chrome, and `coverage.sh` needs [Bloodwork](https://github.com/gothammm/bloodwork).
+
+## Contributing
+
+Fork the repository, or make a branch if you can push here, and open a pull request. GitHub runs all tests and browser checks on Linux for it. When it is merged into `main` and the checks are right there too, the same workflow puts it online at https://scrawl-board.fly.dev/. Nobody needs an account at Fly.io for that.
+
+Please keep to Blood for everything but the thin layer of JavaScript in `web/`, and add a test for what you change.
 
 ## The server
 

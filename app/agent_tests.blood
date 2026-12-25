@@ -69,8 +69,9 @@ priv fn changes_chart(mut w: World) {
     assert is.x == was.x && is.w == was.w && is.back == was.back && is.stroke == 0xffe03131
     assert done.messages[0].contains("Send it") && !done.messages[0].contains("s49152")
     done = w.draw_asked("{\"remove\":[\"s49153\"]}")
-    // The arrows stay where they were, without an end, and its words are gone with it.
-    assert done.wrong.is_empty() && w.find(49153) == MANY && w.count == count - 2
+    // Its words and the arrows that held on to it are gone with it.
+    assert done.wrong.is_empty() && w.find(49153) == MANY && w.count < count - 2 && done.report.contains("\"removed\":[\"s49153\",")
+    for i in 0..w.count { assert w.shapes[i].start.to != 49153 && w.shapes[i].end.to != 49153 && (w.shapes[i].inside == 0 || w.find(w.shapes[i].inside) < MANY) }
     assert w.fault() == ""
 }
 

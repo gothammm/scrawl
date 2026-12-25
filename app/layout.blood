@@ -21,21 +21,58 @@ priv struct Node {
 }
 
 /// Lays out these shapes. Arrows go to the right, or down. Those that were `new` go below what is there already, and
-/// others stay about where they are.
-pub fn World.lay_out(mut w: World, which: Map<u32, bool>, right: bool, new: bool) {
+/// others stay about where they are. Whatever is in one of these `frames` stays together in it, and frames are laid out
+/// among each other like shapes. Unless a direction was `asked` for, they go the other way when they would get too long.
+pub fn World.lay_out(mut w: World, which: Map<u32, bool>, frames: Map<u32, bool>, right: bool, asked: bool, new: bool) {
+    let inner: Map<u32, bool> = Map.new<u32, bool>()
+    let outer: Map<u32, bool> = Map.new<u32, bool>()
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if !which.contains(s.id) || s.kind == FRAME { continue }
+        if s.frame != 0 && frames.contains(s.frame) {
+            inner.insert(s.frame, true)
+            outer.insert(s.frame, true)
+        } else { outer.insert(s.id, true) }
+    }
+    if inner.is_empty() {
+        w.lay_flat(which, right, new)
+        return
+    }
+    let long = 0.0
+    for f in inner.keys() {
+        let some: Map<u32, bool> = Map.new<u32, bool>()
+        for i in 0..w.count { if w.shapes[i].frame == f && which.contains(w.shapes[i].id) { some.insert(w.shapes[i].id, true) } }
+        w.lay_flat(some, right, false)
+        w.fit_frame(f)
+        let b = bounds(w.shapes[w.find(f)])
+        long += if right { b.w() } else { b.h() }
+    }
+    if outer.len() == 1 && !new { return }
+    w.lay_flat(outer, if !asked && long > 1400.0 { !right } else { right }, new)
+}
+
+/// The same for shapes and whole frames, which take along what is in them.
+priv fn World.lay_flat(mut w: World, which: Map<u32, bool>, right: bool, new: bool) {
     let nodes: Vec<Node> = []
     let places: Map<u32, u64> = Map.new<u32, u64>()
     let was = Area { x0: 1.0e9, y0: 1.0e9, x1: -1.0e9, y1: -1.0e9 }
     let rest = was
     for i in 0..w.count {
         let s = w.shapes[i]
+        if !which.contains(s.id) || s.kind == ARROW || s.kind == LINE || s.inside != 0 || s.locked { continue }
         let b = bounds(s)
-        let line = s.kind == ARROW || s.kind == LINE
-        if which.contains(s.id) && !line && s.kind != FRAME && s.inside == 0 && !s.locked {
-            places.insert(s.id, nodes.len())
-            nodes.push(Node { id: s.id, long: if right { b.w() } else { b.h() }, wide: if right { b.h() } else { b.w() } })
-            was = was.with(b)
-        } else if !which.contains(s.inside) && !(line && (which.contains(s.start.to) || which.contains(s.end.to))) { rest = rest.with(b) }
+        places.insert(s.id, nodes.len())
+        nodes.push(Node { id: s.id, long: if right { b.w() } else { b.h() }, wide: if right { b.h() } else { b.w() } })
+        was = was.with(b)
+    }
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.frame != 0 && !places.contains(s.id) && places.lookup(s.frame) is .Some(k) { places.insert(s.id, k) }
+    }
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if places.contains(s.id) || places.contains(s.inside) || ((s.kind == ARROW || s.kind == LINE) && (places.contains(s.start.to) || places.contains(s.end.to))) { continue }
+        rest = rest.with(bounds(s))
     }
     if nodes.is_empty() { return }
     // Words on an arrow need room between the rows.
@@ -45,11 +82,12 @@ pub fn World.lay_out(mut w: World, which: Map<u32, bool>, right: bool, new: bool
         if s.kind != ARROW && s.kind != LINE { continue }
         let a = places.lookup(s.start.to) ?? continue
         let b = places.lookup(s.end.to) ?? continue
+        if a == b { continue }
         nodes[a].tied = true
         nodes[b].tied = true
         nodes[a].after.push(b)
         let t = w.find(s.label)
-        if t < MANY { room = std.f64.max(room, (if right { w.shapes[t].w } else { w.shapes[t].h }) + 60.0) }
+        if t < MANY { room = std.f64.max(room, (if right { w.shapes[t].w } else { w.shapes[t].h }) + 76.0) }
     }
     open_rings(mut nodes)
     let rows = into_rows(mut nodes)
@@ -91,9 +129,18 @@ pub fn World.lay_out(mut w: World, which: Map<u32, bool>, right: bool, new: bool
         let b = bounds(w.shapes[i])
         let x = x0 + (if right { n.at } else { n.side - n.wide * 0.5 - least })
         let y = y0 + (if right { n.side - n.wide * 0.5 - least } else { n.at })
-        w.shapes[i].x += std.f64.round(x) - b.x0
-        w.shapes[i].y += std.f64.round(y) - b.y0
+        let dx = std.f64.round(x) - b.x0
+        let dy = std.f64.round(y) - b.y0
+        w.shapes[i].x += dx
+        w.shapes[i].y += dy
         w.touch(i)
+        if w.shapes[i].kind != FRAME { continue }
+        for k in 0..w.count {
+            if w.shapes[k].frame != n.id { continue }
+            w.shapes[k].x += dx
+            w.shapes[k].y += dy
+            w.touch(k)
+        }
     }
     w.unbend(places)
     w.follow()
@@ -275,8 +322,17 @@ priv fn place_row(mut nodes: Vec<Node>, row: Vec<u64>, wish: Vec<f64>) {
 // ── New shapes among old ones ──
 
 /// Lays out new shapes. Those that arrows join to something that is there go beside it, and all others below everything.
-pub fn World.lay_out_new(mut w: World, which: Map<u32, bool>, right: bool) {
+/// `frames` are new too, and go around what is in them. What was put into another frame goes to a free place in that.
+pub fn World.lay_out_new(mut w: World, which: Map<u32, bool>, frames: Map<u32, bool>, right: bool, asked: bool) {
     let waiting = which.clone()
+    let old: Map<u32, bool> = Map.new<u32, bool>()
+    for i in 0..w.count { if which.contains(w.shapes[i].id) && w.shapes[i].frame != 0 && !frames.contains(w.shapes[i].frame) { old.insert(w.shapes[i].frame, true) } }
+    for f in old.keys() {
+        let some: Map<u32, bool> = Map.new<u32, bool>()
+        for i in 0..w.count { if w.shapes[i].frame == f && waiting.contains(w.shapes[i].id) { some.insert(w.shapes[i].id, true) } }
+        w.fill_frame(f, some, right)
+        for id in some.keys() { let _ = waiting.remove(id) }
+    }
     for first in which.keys() {
         if !waiting.contains(first) { continue }
         // Everything that arrows join to it, step by step.
@@ -288,6 +344,9 @@ pub fn World.lay_out_new(mut w: World, which: Map<u32, bool>, right: bool) {
             before = some.len()
             for i in 0..w.count {
                 let s = w.shapes[i]
+                if s.frame != 0 && frames.contains(s.frame) && which.contains(s.id) {
+                    if some.contains(s.id) { some.insert(s.frame, true) } else if some.contains(s.frame) { some.insert(s.id, true) }
+                }
                 if (s.kind != ARROW && s.kind != LINE) || s.start.to == 0 || s.end.to == 0 { continue }
                 for pair in [(s.start.to, s.end.to), (s.end.to, s.start.to)] {
                     if !some.contains(pair.0) { continue }
@@ -296,11 +355,37 @@ pub fn World.lay_out_new(mut w: World, which: Map<u32, bool>, right: bool) {
             }
         }
         if tie == MANY { continue }
-        w.lay_out(some, right, true)
+        w.lay_out(some, frames, right, asked, true)
         w.put_beside(some, waiting, w.shapes[tie], right)
         for id in some.keys() { let _ = waiting.remove(id) }
     }
-    if !waiting.is_empty() { w.lay_out(waiting, right, true) }
+    if !waiting.is_empty() { w.lay_out(waiting, frames, right, asked, true) }
+}
+
+/// Puts shapes into a frame that is there, below what is in it, and makes it larger when they need that.
+priv fn World.fill_frame(mut w: World, frame: u32, some: Map<u32, bool>, right: bool) {
+    w.lay_flat(some, right, false)
+    let f = bounds(w.shapes[w.find(frame)])
+    let all = Area { x0: 1.0e9, y0: 1.0e9, x1: -1.0e9, y1: -1.0e9 }
+    let y = f.y0 + 30.0
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if some.contains(s.id) { all = all.with(bounds(s)) } else if s.frame == frame && w.takes_room(s) { y = std.f64.max(y, bounds(s).y1 + BESIDE) }
+    }
+    for i in 0..w.count {
+        if !some.contains(w.shapes[i].id) { continue }
+        w.shapes[i].x += f.x0 + 30.0 - all.x0
+        w.shapes[i].y += y - all.y0
+        w.touch(i)
+    }
+    let need = f.with(Area { x0: f.x0, y0: f.y0, x1: f.x0 + all.w() + 60.0, y1: y + all.h() + 30.0 })
+    let k = w.find(frame)
+    if need.w() > f.w() || need.h() > f.h() {
+        w.shapes[k].w = need.w()
+        w.shapes[k].h = need.h()
+        w.touch(k)
+    }
+    w.follow()
 }
 
 /// Moves these shapes to the end of an arrow, or to its beginning, where nothing else is. Those that are `waiting` have
@@ -313,7 +398,7 @@ priv fn World.put_beside(mut w: World, some: Map<u32, bool>, waiting: Map<u32, b
     for i in 0..w.count { if some.contains(w.shapes[i].id) { all = all.with(bounds(w.shapes[i])) } }
     let gap = ALONG
     let t = w.find(arrow.label)
-    if t < MANY { gap = std.f64.max(gap, (if right { w.shapes[t].w } else { w.shapes[t].h }) + 60.0) }
+    if t < MANY { gap = std.f64.max(gap, (if right { w.shapes[t].w } else { w.shapes[t].h }) + 76.0) }
     let m = bounds(mine)
     let dx = if right { if after { old.x1 + gap - m.x0 } else { old.x0 - gap - m.x1 } } else { old.mx() - m.mx() }
     let dy = if right { old.my() - m.my() } else if after { old.y1 + gap - m.y0 } else { old.y0 - gap - m.y1 }
@@ -337,6 +422,34 @@ priv fn World.put_beside(mut w: World, some: Map<u32, bool>, waiting: Map<u32, b
             if !some.contains(w.shapes[i].id) { continue }
             w.shapes[i].x += std.f64.round(x)
             w.shapes[i].y += std.f64.round(y)
+            w.touch(i)
+        }
+        w.follow()
+        return
+    }
+}
+
+/// Moves shapes that were laid out among others aside, together, until they lie on none of those.
+pub fn World.find_room(mut w: World, some: Map<u32, bool>, right: bool) {
+    let all = Area { x0: 1.0e9, y0: 1.0e9, x1: -1.0e9, y1: -1.0e9 }
+    for i in 0..w.count { if some.contains(w.shapes[i].id) { all = all.with(bounds(w.shapes[i])) } }
+    for k in 0..400 {
+        let step = ((k + 1) / 2).to_f64() * 20.0 * (if k % 2 == 1 { 1.0 } else { -1.0 })
+        let x = if right { 0.0 } else { step }
+        let y = if right { step } else { 0.0 }
+        let free = true
+        for i in 0..w.count {
+            let s = w.shapes[i]
+            if some.contains(s.id) || !w.takes_room(s) || !bounds(s).meets(Area { x0: all.x0 + x, y0: all.y0 + y, x1: all.x1 + x, y1: all.y1 + y }.grown(16.0)) { continue }
+            // Something large that lies behind all of it is in nobody's way.
+            if !bounds(s).covers(all) { free = false }
+        }
+        if !free { continue }
+        if k == 0 { return }
+        for i in 0..w.count {
+            if !some.contains(w.shapes[i].id) { continue }
+            w.shapes[i].x += x
+            w.shapes[i].y += y
             w.touch(i)
         }
         w.follow()

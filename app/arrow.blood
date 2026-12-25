@@ -280,7 +280,7 @@ pub fn route(from: Point, box_a: Area, out_a: u32, to: Point, box_b: Area, out_b
     out
 }
 
-priv fn level(a: Point, b: Point, c: Point) -> bool {
+pub fn level(a: Point, b: Point, c: Point) -> bool {
     (std.f64.abs(a.x - b.x) < 0.01 && std.f64.abs(b.x - c.x) < 0.01) || (std.f64.abs(a.y - b.y) < 0.01 && std.f64.abs(b.y - c.y) < 0.01)
 }
 

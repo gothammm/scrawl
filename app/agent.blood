@@ -30,7 +30,9 @@ pub fn World.tell(mut w: World) -> str {
     let out = std.json.Writer.new()
     out.begin_object()
     out.field_str("paper", colour_name(w.paper))
-    out.field_u64("count", w.count)
+    let listed: u64 = 0
+    for i in 0..w.count { if w.shapes[i].inside == 0 || w.find(w.shapes[i].inside) == MANY { listed += 1 } }
+    out.field_u64("count", listed)
     out.key("shapes")
     out.begin_array()
     for i in 0..w.count {
@@ -47,7 +49,7 @@ pub fn World.tell(mut w: World) -> str {
 priv fn World.tell_shape(mut w: World, mut out: std.json.Writer, s: Shape) {
     out.begin_object()
     out.field_str("id", "s${s.id}")
-    out.field_str("type", KINDS[s.kind])
+    out.field_str("type", if s.kind == ARROW && s.head0 == PLAIN && s.head1 == PLAIN { "line" } else { KINDS[s.kind] })
     out.field_f64("x", std.f64.round(s.x))
     out.field_f64("y", std.f64.round(s.y))
     out.field_f64("width", std.f64.round(s.w))
@@ -58,7 +60,10 @@ priv fn World.tell_shape(mut w: World, mut out: std.json.Writer, s: Shape) {
     if words.len > 0 { out.field_str("text", words_of(w.text_of(words))) }
     if s.start.to != 0 { out.field_str("from", "s${s.start.to}") }
     if s.end.to != 0 { out.field_str("to", "s${s.end.to}") }
-    if (s.kind == ARROW || s.kind == LINE) && (s.start.to == 0 || s.end.to == 0) {
+    if s.kind == ARROW || s.kind == LINE {
+        if s.elbow { out.field_str("route", "elbow") } else if s.points.len > 2 { out.field_str("route", if s.round { "curved" } else { "straight" }) }
+    }
+    if (s.kind == ARROW || s.kind == LINE) && (s.start.to == 0 || s.end.to == 0 || (s.points.len > 2 && !s.elbow)) {
         out.key("points")
         out.begin_array()
         for p in w.points_at(s) {
@@ -86,12 +91,18 @@ priv fn World.tell_shape(mut w: World, mut out: std.json.Writer, s: Shape) {
 
 /// What is asked for, and how it was understood so far.
 priv struct Asked {
+    /// What was removed, with the arrows that held on to it.
+    gone: Vec<u32>
     /// The names that this request gives to its new shapes.
     names: Map<str, u32>
     /// New shapes without a place.
     loose: Map<u32, bool>
     /// New frames without a place, which go around what is in them.
     frames: Vec<u32>
+    /// Arrows that may go any way.
+    ways: Map<u32, bool>
+    /// Shapes that this request adds.
+    fresh: Map<u32, bool>
     /// Shapes that were added or changed.
     mine: Map<u32, bool>
     wrong: Vec<str>
@@ -113,8 +124,15 @@ priv fn World.draw_all(mut w: World, text: str) -> Drawn {
         return out
     }
     let root = doc.root()
-    let a = Asked { names: Map.new<str, u32>(), loose: Map.new<u32, bool>(), frames: [], mine: Map.new<u32, bool>(), wrong: [] }
+    if !root.is_object() {
+        out.wrong.push("the request has to be an object, like {\"shapes\":[…]}")
+        return out
+    }
+    let a = Asked { names: Map.new<str, u32>(), loose: Map.new<u32, bool>(), frames: [], ways: Map.new<u32, bool>(), gone: [], fresh: Map.new<u32, bool>(), mine: Map.new<u32, bool>(), wrong: [] }
     w.pen_asked(root, mut a.wrong)
+    if root.get("wrong") is .Some(list) { for k in 0..list.len() { if list.at(k) is .Some(n) { a.wrong.push(n.as_str() ?? "") } } }
+    if root.get("shapes").is_none() && root.get("type").is_some() { a.wrong.push("put shapes into a list: {\"shapes\":[…]}") }
+    for key in ["shapes", "remove"] { if root.get(key) is .Some(list) { if !list.is_array() { a.wrong.push("\"$key\" has to be a list") } } }
     if root.get("shapes") is .Some(list) {
         if list.len() > MOST_ASKED { a.wrong.push("at most $MOST_ASKED shapes at a time") } else {
             for k in 0..list.len() { if list.at(k) is .Some(n) { w.begin_asked(n, k, mut a) } }
@@ -130,7 +148,11 @@ priv fn World.draw_all(mut w: World, text: str) -> Drawn {
     }
     w.follow()
     let way = text_in(root, "direction")
-    if !a.loose.is_empty() { w.lay_out_new(a.loose, way != "down") }
+    let frames: Map<u32, bool> = Map.new<u32, bool>()
+    for id in a.frames { frames.insert(id, true) }
+    if !a.loose.is_empty() { w.lay_out_new(a.loose, frames, way != "down", way != "") }
+    for id in a.frames { w.fit_frame(id) }
+    w.clear_ways(a.ways)
     for id in a.frames { w.fit_frame(id) }
     w.finish_asked(mut out)
     out.report = w.report(a)
@@ -163,9 +185,20 @@ pub fn World.arrange_asked(mut w: World, text: str) -> Drawn {
         out.wrong.push("nothing is connected by arrows, so say which shapes in \"ids\"")
         return out
     }
-    w.lay_out(which, text_in(root, "direction") != "down", false)
+    let frames: Map<u32, bool> = Map.new<u32, bool>()
+    let ways: Map<u32, bool> = Map.new<u32, bool>()
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.kind == FRAME && !s.locked { frames.insert(s.id, true) }
+        if which.contains(s.start.to) || which.contains(s.end.to) { ways.insert(s.id, true) }
+    }
+    let way = text_in(root, "direction")
+    w.lay_out(which, frames, way != "down", way != "", false)
+    if root.get("ids").is_some() { w.find_room(which, way != "down") }
+    w.clear_ways(ways)
+    for i in 0..w.count { if which.contains(w.shapes[i].id) && w.shapes[i].frame != 0 { w.fit_frame(w.shapes[i].frame) } }
     w.finish_asked(mut out)
-    out.report = w.report(Asked { names: Map.new<str, u32>(), loose: Map.new<u32, bool>(), frames: [], mine: which.clone(), wrong: [] })
+    out.report = w.report(Asked { names: Map.new<str, u32>(), loose: Map.new<u32, bool>(), frames: [], ways: Map.new<u32, bool>(), gone: [], fresh: Map.new<u32, bool>(), mine: which.clone(), wrong: [] })
     out
 }
 
@@ -206,11 +239,14 @@ priv fn World.begin_asked(mut w: World, n: std.json.DocNode, k: u64, mut a: Aske
         a.wrong.push("${at_shape(k, n)}: named twice")
         return
     }
-    let s = w.new_shape(place_in(KINDS, kind), Area { x1: 160.0, y1: 80.0 })
+    let number = place_in(KINDS, kind)
+    // A line between two shapes is an arrow without heads, because only arrows hold on to shapes.
+    let bare = number == LINE && (n.get("from").is_some() || n.get("to").is_some())
+    let s = w.new_shape(if bare { ARROW } else { number }, Area { x1: 160.0, y1: 80.0 })
     if s.kind == TEXT || s.kind == ARROW || s.kind == LINE || s.kind == FRAME { s.back = 0 }
     if s.kind == FRAME { s.stroke = 0xff1e1e1e }
     if s.kind == TEXT { s.text = w.keep_text(text_in(n, "text")) }
-    if s.kind == ARROW && s.head1 == PLAIN { s.head1 = POINTED }
+    if s.kind == ARROW { s.head1 = if bare { PLAIN } else if s.head1 == PLAIN { POINTED } else { s.head1 } }
     if s.kind == FRAME { s.z = if w.count > 0 { w.shapes[0].z - 1.0 } else { 1.0 } }
     let i = w.add(s)
     if i == MANY {
@@ -220,6 +256,7 @@ priv fn World.begin_asked(mut w: World, n: std.json.DocNode, k: u64, mut a: Aske
     let new = w.shapes[i].id
     if s.kind == ARROW || s.kind == LINE { w.set_points(i, [pt(0.0, 0.0), pt(160.0, 0.0)]) }
     a.mine.insert(new, true)
+    a.fresh.insert(new, true)
     a.names.insert(if id == "" { "shapes[$k]" } else { id.clone() }, new)
     let line = s.kind == ARROW || s.kind == LINE
     if s.kind == FRAME && n.get("x").is_none() { a.frames.push(new) }
@@ -232,9 +269,9 @@ priv fn is_in(list: [str], word: str) -> bool {
 }
 
 /// A colour by its number or by its name.
-priv fn colour_word(text: str, names: [(str, u32)]) -> Option<u32> {
+fn colour_word(text: str, names: [(str, u32)]) -> Option<u32> {
     if text == "transparent" || text == "none" { return .Some(0) }
-    for one in names { if one.0 == text || (text == "grey" && one.0 == "gray") { return .Some(one.1) } }
+    for one in names { if one.0 == std.text.lower(text) || (text == "grey" && one.0 == "gray") { return .Some(one.1) } }
     let c = colour_of(text)
     if c == 0 { .None } else { .Some(c) }
 }
@@ -265,18 +302,21 @@ priv fn World.dress_asked(mut w: World, n: std.json.DocNode, k: u64, mut a: Aske
     if id == 0 || i == MANY { return }
     let s = w.shapes[i]
     let line = s.kind == ARROW || s.kind == LINE
-    let new = id >= w.share_by * BLOCK
+    let new = a.fresh.contains(id)
+    for key in ["x", "y", "width", "height", "strokeWidth", "roughness", "opacity", "angle", "fontSize"] {
+        if n.get(key) is .Some(v) { if v.as_f64().is_none() { a.wrong.push("${at_shape(k, n)}: \"$key\" has to be a number") } else if (key == "width" || key == "height") && (v.as_f64() ?? 1.0) <= 0.0 { a.wrong.push("${at_shape(k, n)}: \"$key\" has to be more than 0") } }
+    }
     let old = (s.x, s.y)
     if !line {
         s.x = sane(num_in(n, "x", s.x))
         s.y = sane(num_in(n, "y", s.y))
     }
-    if text_in(n, "color") != "" { if colour_word(text_in(n, "color"), STROKES) is .Some(c) { s.stroke = c } else { a.wrong.push("${at_shape(k, n)}: \"color\" has to be like \"#1971c2\" or \"blue\"") } }
+    if text_in(n, "color") != "" { if colour_word(text_in(n, "color"), STROKES) is .Some(c) { s.stroke = c } else { a.wrong.push("${at_shape(k, n)}: \"color\" has to be like \"#1971c2\", or one of ${colour_names()}") } }
     if text_in(n, "background") != "" {
         if colour_word(text_in(n, "background"), BACKS) is .Some(c) {
-            if !seen(s.back) && new { s.fill = SOLID }
+            if !seen(s.back) { s.fill = SOLID }
             s.back = c
-        } else { a.wrong.push("${at_shape(k, n)}: \"background\" has to be like \"#a5d8ff\" or \"blue\"") }
+        } else { a.wrong.push("${at_shape(k, n)}: \"background\" has to be like \"#a5d8ff\", or one of ${colour_names()}") }
     }
     if choice(n, "fill", FILLS, k, mut a) is .Some(v) { s.fill = v }
     if choice(n, "dash", DASHES, k, mut a) is .Some(v) { s.dash = v }
@@ -307,7 +347,25 @@ priv fn World.dress_asked(mut w: World, n: std.json.DocNode, k: u64, mut a: Aske
     if line {
         if choice(n, "startHead", HEAD_WORDS, k, mut a) is .Some(v) { s.head0 = v }
         if choice(n, "endHead", HEAD_WORDS, k, mut a) is .Some(v) { s.head1 = v }
+        let free = n.get("route").is_none() && n.get("points").is_none()
+        if free && (new || n.get("from").is_some() || n.get("to").is_some()) { a.ways.insert(id, true) }
         if choice(n, "route", ["straight", "curved", "elbow"], k, mut a) is .Some(v) {
+            if !new && s.points.len > 2 {
+                // The corners of the way it had are no part of the new one.
+                let points = w.points_at(s)
+                w.set_points_at(i, [points[0], points[points.len() - 1]])
+                let bare = w.shapes[i]
+                bare.stroke = s.stroke
+                bare.dash = s.dash
+                bare.thick = s.thick
+                bare.rough = s.rough
+                bare.opacity = s.opacity
+                bare.link = s.link
+                bare.frame = s.frame
+                bare.head0 = s.head0
+                bare.head1 = s.head1
+                s = bare
+            }
             s.elbow = v == 2 && s.kind == ARROW
             s.round = v == 1
         }
@@ -319,7 +377,7 @@ priv fn World.dress_asked(mut w: World, n: std.json.DocNode, k: u64, mut a: Aske
     if s.kind == TEXT { w.fit_text(w.find(id)) }
 }
 
-priv fn World.fit_frame(mut w: World, id: u32) {
+pub fn World.fit_frame(mut w: World, id: u32) {
     let marked: Vec<bool> = []
     let any = false
     for i in 0..w.count {
@@ -329,6 +387,18 @@ priv fn World.fit_frame(mut w: World, id: u32) {
     let f = w.find(id)
     if !any || f == MANY { return }
     let a = w.area_of(marked).grown(30.0)
+    // Arrows between its shapes can go around the outside of them.
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.kind != ARROW && s.kind != LINE { continue }
+        let from = w.find(s.start.to)
+        let to = w.find(s.end.to)
+        if from < MANY && to < MANY && w.shapes[from].frame == id && w.shapes[to].frame == id {
+            a = a.with(bounds(s).grown(16.0))
+            let t = w.find(s.label)
+            if t < MANY { a = a.with(bounds(w.shapes[t]).grown(8.0)) }
+        }
+    }
     w.shapes[f].x = a.x0
     w.shapes[f].y = a.y0
     w.shapes[f].w = a.w()
@@ -462,6 +532,15 @@ priv fn World.remove_asked(mut w: World, list: std.json.DocNode, mut a: Asked) {
         if w.shapes[i].label != 0 { gone.insert(w.shapes[i].label, true) }
         let _ = a.mine.remove(id)
     }
+    // Arrows that held on to it go too, unless this request gave them another end.
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.kind != ARROW || gone.contains(s.id) || !(gone.contains(s.start.to) || gone.contains(s.end.to)) { continue }
+        gone.insert(s.id, true)
+        if s.label != 0 { gone.insert(s.label, true) }
+        let _ = a.mine.remove(s.id)
+    }
+    for i in 0..w.count { if gone.contains(w.shapes[i].id) && w.shapes[i].inside == 0 { a.gone.push(w.shapes[i].id) } }
     let marked: Vec<bool> = []
     for i in 0..w.count { marked.push(gone.contains(w.shapes[i].id)) }
     w.drop(marked)
@@ -475,6 +554,12 @@ priv fn World.report(mut w: World, a: Asked) -> str {
     out.begin_object()
     for name in a.names.keys() { out.field_str(name, "s${a.names.lookup(name) ?? 0}") }
     out.end_object()
+    if a.gone.len() > 0 {
+        out.key("removed")
+        out.begin_array()
+        for id in a.gone { out.str("s$id") }
+        out.end_array()
+    }
     out.key("overlaps")
     out.begin_array()
     let told: u64 = 0
@@ -493,6 +578,29 @@ priv fn World.report(mut w: World, a: Asked) -> str {
         }
     }
     out.end_array()
+    out.key("crossings")
+    out.begin_array()
+    told = 0
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if (s.kind != ARROW && s.kind != LINE) || told >= 12 || !(a.mine.contains(s.id) || a.mine.contains(s.start.to) || a.mine.contains(s.end.to)) { continue }
+        for id in w.run_through(i) {
+            out.str("s${s.id} runs through s$id")
+            told += 1
+        }
+    }
+    out.end_array()
+    out.key("outside")
+    out.begin_array()
+    told = 0
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        let f = w.find(s.frame)
+        if s.frame == 0 || f == MANY || told >= 12 || !w.takes_room(s) || !(a.mine.contains(s.id) || a.mine.contains(s.frame)) || bounds(w.shapes[f]).covers(bounds(s)) { continue }
+        out.str("s${s.id} is not wholly in s${s.frame}, so it is cut off")
+        told += 1
+    }
+    out.end_array()
     let all = w.everything()
     out.key("bounds")
     out.begin_object()
@@ -505,4 +613,4 @@ priv fn World.report(mut w: World, a: Asked) -> str {
     out.finish()
 }
 
-priv fn World.takes_room(w: World, s: Shape) -> bool { s.kind != ARROW && s.kind != LINE && s.kind != DRAW && s.kind != FRAME && s.inside == 0 }
+pub fn World.takes_room(w: World, s: Shape) -> bool { s.kind != ARROW && s.kind != LINE && s.kind != DRAW && s.kind != FRAME && s.inside == 0 }

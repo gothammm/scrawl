@@ -117,7 +117,7 @@ pub fn World.key(mut w: World, key: str) -> bool {
 }
 
 /// Whether a command changes the drawing, so that it is no use while it is only looked at.
-priv fn for_looking(id: str) -> bool {
+fn for_looking(id: str) -> bool {
     id == "hand" || id == "laser" || id == "select-all" || id == "copy" || id == "escape" || id == "grid" || id == "dark" || id == "zen" || id == "view" || id.starts_with("zoom")
 }
 

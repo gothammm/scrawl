@@ -13,7 +13,7 @@ pub fn serve_agents(site: str, mut w: scrawl.World, fonts: server.Fonts) needs {
     }
 }
 
-priv fn answer_agent(site: str, mut w: scrawl.World, fonts: server.Fonts, line: str) -> str needs { Here } {
+priv fn answer_agent(site: str, mut w: scrawl.World, fonts: server.Fonts, line: str) -> str needs { Here, std.sys.Stdio } {
     let parsed = try jsonrpc.parse_message(line)
     let .Ok(message) = parsed else { return encoded(jsonrpc.Response.err(jsonrpc.Id.null(), jsonrpc.RpcError.invalid_request())) }
     let .Request { request } = message else { return "" }
@@ -36,7 +36,7 @@ priv fn answer_agent(site: str, mut w: scrawl.World, fonts: server.Fonts, line: 
 
 priv fn encoded(r: jsonrpc.Response) -> str { jsonrpc.encode_response(r) ?? "" }
 
-priv fn use_tool(site: str, mut w: scrawl.World, fonts: server.Fonts, params: std.json.DocNode) -> str needs { Here } fails { Oops } {
+priv fn use_tool(site: str, mut w: scrawl.World, fonts: server.Fonts, params: std.json.DocNode) -> str needs { Here, std.sys.Stdio } fails { Oops } {
     let name = server.word_in(params, "name")
     let none = std.json.Doc.parse("{}") ?? fail oops("")
     let given = params.get("arguments")
@@ -49,14 +49,15 @@ priv fn use_tool(site: str, mut w: scrawl.World, fonts: server.Fonts, params: st
         return server.text_part("{\"edit_link\":\"${links.0}\",\"view_link\":\"${links.1}\",\"drawn\":$report}")
     }
     let target = server.word_in(args, "board")
+    if !is_one_of(name, ["draw", "arrange", "read_board", "look", "export"]) { fail oops("There is no tool \"$name\".") }
     if target == "" { fail oops("\"board\" is missing: give a file, such as plan.scrawl, or a board's link.") }
     match name {
         "draw" | "arrange" => {
-            let p = find(mut w, target, true)?
-            let done = if name == "draw" { w.draw_asked(themed(args.encode(), "")?) } else { w.arrange_asked(args.encode()) }
-            let messages = done.messages.clone()
-            let report = right(move done)?
-            p.keep(mut w, messages)?
+            let lock = lock_of(target)?
+            let report: str = try { std.sys.Fs.with_lock(lock, .Exclusive) { change(mut w, name, target, args)? }? } catch {
+                Oops { why } => fail oops(why),
+                _ => fail oops("The file $lock cannot be used.")
+            }
             server.text_part(report)
         }
         "read_board" => {
@@ -84,4 +85,13 @@ priv fn use_tool(site: str, mut w: scrawl.World, fonts: server.Fonts, params: st
         }
         _ => fail oops("There is no tool \"$name\".")
     }
+}
+
+priv fn change(mut w: scrawl.World, name: str, target: str, args: std.json.DocNode) -> str needs { Here } fails { Oops } {
+    let p = find(mut w, target, true)?
+    let done = if name == "draw" { w.draw_asked(themed(args.encode(), "")?) } else { w.arrange_asked(args.encode()) }
+    let messages = done.messages.clone()
+    let report = right(move done)?
+    p.keep(mut w, messages)?
+    report
 }

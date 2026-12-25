@@ -63,3 +63,57 @@ test "what is joined to an old shape is put beside it, and square arrows go stra
         }
     }
 }
+
+test "lines say colours at any time, lead both ways, and keep what is in quotes" {
+    let w = World {}
+    w.begin(1)
+    assert w.open_named("{\"elements\":[]}")
+    assert w.draw_asked(w.read_lines("A -> B: hi @red\nA @Blue\n\"M, N\" <- B\nX->Y\nC -- {D}\n(long, text) --> C", false)).wrong.is_empty()
+    let told = w.tell()
+    assert w.shapes[w.find(w.with_words("A"))].back == 0xffa5d8ff && told.contains("#e03131") && !told.contains("@")
+    assert w.with_words("M, N") != 0 && w.with_words("X") != 0 && w.with_words("Y") != 0
+    assert w.shapes[w.find(w.with_words("long, text"))].kind == ELLIPSE
+    let bare = false
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.kind != ARROW { continue }
+        if s.end.to == w.with_words("M, N") { assert s.start.to == w.with_words("B") }
+        // A line stops at the edges as well.
+        if s.head1 == PLAIN { bare = bounds(s).w() < 160.0 }
+    }
+    assert bare
+    for wrong in ["A @nocolour", "A -> A", "A ->"] { assert w.draw_asked(w.read_lines(wrong, false)).wrong.len() == 1 }
+}
+
+const LOGIN: str = r#"{"theme":"simple","shapes":[{"id":"login","type":"frame","text":"Log in"},{"id":"reset","type":"frame","text":"Reset"},{"id":"form","type":"rectangle","text":"Enter email and password","frame":"login"},{"id":"check","type":"diamond","text":"Do they match?","frame":"login"},{"id":"in","type":"ellipse","text":"Logged in","frame":"login"},{"id":"fail","type":"rectangle","text":"Wrong email or password","frame":"login"},{"id":"ask","type":"rectangle","text":"Enter your email","frame":"reset"},{"id":"mail","type":"rectangle","text":"Get an email","frame":"reset"},{"id":"new","type":"rectangle","text":"Choose a new password","frame":"reset"},{"type":"arrow","from":"form","to":"check","text":"send"},{"type":"arrow","from":"check","to":"in","text":"yes"},{"type":"arrow","from":"check","to":"fail","text":"no"},{"type":"arrow","from":"fail","to":"form","text":"try again"},{"type":"arrow","from":"fail","to":"ask","text":"forgot password"},{"type":"arrow","from":"ask","to":"mail"},{"type":"arrow","from":"mail","to":"new","text":"open link"},{"type":"arrow","from":"new","to":"form","text":"log in again"}]}"#
+
+test "arrows that lead back go around shapes, and frames keep what is in them" {
+    let w = World {}
+    w.begin(1)
+    assert w.open_named("{\"elements\":[]}")
+    let clear = "\"overlaps\":[],\"crossings\":[],\"outside\":[]"
+    let done = w.draw_asked(LOGIN)
+    assert done.wrong.is_empty() && done.report.contains(clear)
+    for way in ["down", "right"] {
+        done = w.arrange_asked("{\"direction\":\"$way\"}")
+        assert done.wrong.is_empty() && done.report.contains(clear)
+        let a = bounds(w.shapes[w.find(w.with_words("Log in"))])
+        assert !a.meets(bounds(w.shapes[w.find(w.with_words("Reset"))]))
+    }
+    // What is put into a frame that is there makes room for itself.
+    done = w.draw_asked("{\"shapes\":[{\"type\":\"rectangle\",\"text\":\"Late\",\"frame\":\"s${w.with_words("Reset")}\"}]}")
+    assert done.wrong.is_empty() && done.report.contains("\"overlaps\":[]") && done.report.contains("\"outside\":[]")
+    // An arrow gets another way when it is told to.
+    let k: u64 = 0
+    for i in 0..w.count { if w.shapes[i].kind == ARROW && w.shapes[i].points.len > 2 && !w.shapes[i].elbow { k = i } }
+    let id = w.shapes[k].id
+    done = w.draw_asked("{\"shapes\":[{\"id\":\"s$id\",\"route\":\"straight\"}]}")
+    assert done.wrong.is_empty()
+    assert w.shapes[w.find(id)].points.len == 2
+    // A frame that moves takes along what is in it.
+    let f = w.find(w.with_words("Reset"))
+    let inside = w.find(w.with_words("Late"))
+    let was = w.shapes[inside].x
+    done = w.draw_asked("{\"shapes\":[{\"id\":\"s${w.shapes[f].id}\",\"x\":${w.shapes[f].x + 500.0}}]}")
+    assert done.wrong.is_empty() && std.f64.abs(w.shapes[w.find(w.with_words("Late"))].x - was - 500.0) < 0.1
+}

@@ -36,7 +36,7 @@ pub fn ask(home: str, secret: str, method: http.Method, path: str, body: str) ->
     let req = http.ClientRequest.new(method, "$home$path").with_max_response_bytes(80_000_000)
     if secret != "" { req = req.with_bearer(secret) catch { _ => fail oops("This is not the link of a board.") } }
     if body != "" { req = if path.starts_with("/api/board/images/") { req.with_text_body(body) } else { req.with_json_body(body) } }
-    let r = http.Client.execute(req) catch { _ => fail oops("$home does not answer. Is there a connection to the internet?") }
+    let r = http.Client.execute(req) catch { _ => fail oops(if home.starts_with("http://") { "$home does not answer. Is it still running?" } else { "$home does not answer. Is there a connection to the internet?" }) }
     Said { status: r.status, body: std.text.from_utf8(r.body.clone()) ?? "" }
 }
 
@@ -102,6 +102,14 @@ pub fn open_link(path: str) -> Option<(str, str)> needs { Here } fails { Oops } 
 
 const NOTHING: str = "{\"elements\":[]}"
 
+/// The file that a command locks while it changes a board, so that a second one waits until the first is through.
+pub fn lock_of(target: str) -> str needs { Here } fails { Oops } {
+    let own = make_folder()?
+    std.sys.Fs.make_dir_all("$own/locks") catch { _ => fail oops("The folder $own cannot be used.") }
+    let which = if target.starts_with("http") { target.clone() } else { full_path(target)? }
+    "$own/locks/${std.text.to_hex(std.slice.to_vec(std.crypto.sha256(which)))}"
+}
+
 /// Opens a board as the drawing. With `draw` it can be changed, and a file that is not there is an empty one.
 pub fn find(mut w: scrawl.World, target: str, draw: bool) -> Place needs { Here } fails { Oops } {
     let link = link_in(target)
@@ -112,7 +120,7 @@ pub fn find(mut w: scrawl.World, target: str, draw: bool) -> Place needs { Here 
     let text = NOTHING.clone()
     if std.sys.Fs.exists(target) ?? false {
         let file = std.sys.Fs.read(target) catch { _ => fail oops("$target cannot be read.") }
-        if draw && (file.len() > 0 && file[0] != '{') { fail oops("$target is a picture. Export it to a .scrawl file first, and draw on that.") }
+        if draw && file.len() > 4 && (file[1..4] == b"PNG" || file[0] == '<') { fail oops("$target is a picture. Export it to a .scrawl file first, and draw on that.") }
         if file.len() > 0 { text = drawing_in(file) ?? fail oops("There is no drawing in $target.") }
     } else if !draw { fail oops("There is no file $target.") } else if !is_one_of(ending(target), ["scrawl", "excalidraw", "json"]) { fail oops("A new drawing needs a name that ends in .scrawl, such as ${title_of(target)}.scrawl.") }
     if !w.open_named(text) { fail oops("$target is not a drawing.") }
@@ -147,6 +155,9 @@ pub fn Place.keep(p: Place, mut w: scrawl.World, messages: [str]) needs { Here }
 }
 
 pub fn write(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Oops } {
+    // A new file takes the place of the old one, so nothing else would mind that it must not be changed.
+    let may = try { std.sys.Fs.stat(path)?.mode & 128 != 0 } catch { _ => true }
+    if !may { fail oops("$path is read-only.") }
     std.sys.Fs.write_atomic(path, bytes) catch { _ => fail oops("$path cannot be written.") }
 }
 

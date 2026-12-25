@@ -186,4 +186,19 @@ pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
     let picked = p.get<bool>("document.querySelector(\"[data-do='theme:simple']\").getAttribute('aria-pressed')==='true'")?
     p.ok("the chosen theme is marked", picked)
     p.shot("t3_themes_dark")?
+
+    // What would change the drawing is dimmed while it is only looked at.
+    p.key("Escape")?
+    p.act("view")?
+    p.press("#menu-button")?
+    wait(200)
+    let off = p.get<bool>("[...document.querySelectorAll('.themes button,[data-do^=\"paper:\"],[data-do=clear],[data-colour=paper]')].every(b=>b.disabled)&&!document.querySelector('[data-do=dark]').disabled")?
+    p.ok("themes and background are off when viewing", off)
+    p.shot("t3_viewing")?
+    p.key("Escape")?
+    p.act("view")?
+    p.press("#menu-button")?
+    wait(200)
+    let back = p.get<bool>("[...document.querySelectorAll('.themes button,[data-do^=\"paper:\"]')].every(b=>!b.disabled)")?
+    p.ok("and come back", back)
 }
