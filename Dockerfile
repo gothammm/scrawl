@@ -17,10 +17,11 @@ COPY . .
 RUN blood pkg fetch && ./build.sh && blood build server.main --release -o /server
 
 FROM debian:trixie-slim
-RUN useradd --system app
+# A new volume takes over who owns the folder that it covers.
+RUN useradd --system app && mkdir /data && chown app /data
 WORKDIR /app
 COPY --from=build /server ./
 COPY --from=build /src/site ./site
 USER app
 EXPOSE 8080
-CMD ["./server", "0.0.0.0", "8080"]
+CMD ["./server", "0.0.0.0", "8080", "/data"]

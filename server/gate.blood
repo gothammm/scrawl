@@ -5,6 +5,8 @@ namespace server
 const MONTH_BYTES: u64 = 60_000_000_000
 /// How often the count is written down: after so many bytes.
 const NOTE_BYTES: u64 = 20_000_000
+/// How many requests a second of work counts as. With this, one visitor gets an eighth of the server's time.
+const SECOND_ASKS: f64 = 120.0
 /// How many visitors are remembered.
 const MOST_KNOWN: u64 = 20_000
 
@@ -34,10 +36,9 @@ pub service Gate {
     /// Whether this visitor may ask for something now.
     fn may_ask(who: str) -> bool
     fn may_create(who: str) -> bool
-    /// Whether this visitor may ask for something that takes a while, such as a picture. It counts as many requests.
-    fn may_work(who: str) -> bool
-    /// Notes what was sent to a visitor.
-    fn sent(who: str, bytes: u64)
+    /// Notes what was sent to a visitor, and how long the server worked on it. That counts as more requests, because
+    /// the server does one thing at a time.
+    fn sent(who: str, bytes: u64, ns: u64)
     /// Whether anything is left for this month.
     fn is_open() -> bool
 }
@@ -47,8 +48,7 @@ pub layer Gate.Disk(move dir: str): Gate needs { std.sys.Fs, std.sys.Clock, std.
 
     fn may_ask(who: str) -> bool { book.with() { mut b => b.take(who, 1.0, 0.0) } }
     fn may_create(who: str) -> bool { book.with() { mut b => b.take(who, 0.0, 1.0) } }
-    fn may_work(who: str) -> bool { book.with() { mut b => b.take(who, 12.0, 0.0) } }
-    fn sent(who: str, bytes: u64) { book.with() { mut b => b.count(dir, who, bytes) } }
+    fn sent(who: str, bytes: u64, ns: u64) { book.with() { mut b => b.count(dir, who, bytes, ns) } }
     fn is_open() -> bool { book.with() { mut b => b.is_open() } }
 }
 
@@ -56,8 +56,7 @@ pub layer Gate.Disk(move dir: str): Gate needs { std.sys.Fs, std.sys.Clock, std.
 pub layer Gate.Open: Gate {
     fn may_ask(_who: str) -> bool { true }
     fn may_create(_who: str) -> bool { true }
-    fn may_work(_who: str) -> bool { true }
-    fn sent(_who: str, _bytes: u64) {}
+    fn sent(_who: str, _bytes: u64, _ns: u64) {}
     fn is_open() -> bool { true }
 }
 
@@ -105,9 +104,10 @@ priv fn Book.take(mut b: Book, who: str, asks: f64, boards: f64) -> bool needs {
     good
 }
 
-priv fn Book.count(mut b: Book, dir: str, who: str, bytes: u64) needs { std.sys.Fs, std.sys.Clock } {
+priv fn Book.count(mut b: Book, dir: str, who: str, bytes: u64, ns: u64) needs { std.sys.Fs, std.sys.Clock } {
     let v = b.visitor(who)
     v.bytes.left -= bytes.to_f64()
+    v.asks.left -= ns.to_f64() / 1_000_000_000.0 * SECOND_ASKS
     b.put(who, move v)
     let _ = b.is_open()
     b.bytes += bytes
@@ -149,8 +149,10 @@ test "whoever asks too much has to wait" {
             assert !Gate.may_ask("a") && Gate.may_ask("b")
             for _ in 0..30 { assert Gate.may_create("b") }
             assert !Gate.may_create("b") && Gate.may_ask("b")
-            Gate.sent("c", 90_000_000)
+            Gate.sent("c", 90_000_000, 0)
             assert !Gate.may_ask("c")
+            Gate.sent("d", 0, 2_000_000_000)
+            assert !Gate.may_ask("d")
         }
     }
 }
@@ -159,7 +161,7 @@ test "nothing is sent any more when the month is used up, also after a restart" 
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
         provide { Gate.Disk("data") } {
             assert Gate.is_open()
-            Gate.sent("a", MONTH_BYTES)
+            Gate.sent("a", MONTH_BYTES, 0)
             assert !Gate.is_open()
         }
         provide { Gate.Disk("data") } { assert !Gate.is_open() }

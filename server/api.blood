@@ -6,6 +6,10 @@ namespace server
 pub const MOST_BODY: u64 = 3_000_000
 /// How many people can have a board open.
 const MOST_LISTENERS: u64 = 60
+/// How many boards one visitor can have open, and how many are open for everybody. The rest of the connections stays
+/// free for requests, so that nobody can take them all.
+const MOST_OWN: u64 = 20
+const MOST_OPEN: u64 = 300
 
 @derive(std.Json)
 priv struct NewBoard {
@@ -32,17 +36,17 @@ priv fn need_json(req: bl.Req) fails { bl.Fail } {
     if !(req.header("content-type") ?? "").starts_with("application/json") { fail .UnsupportedMediaType }
 }
 
-pub fn api(req: bl.Req) -> bl.Resp needs { Boards, Gate, bl.Live } fails { bl.Fail } {
-    let resp = answer_api(req)?
+pub fn api(req: bl.Req, who: str) -> bl.Resp needs { Boards, Gate, bl.Live } fails { bl.Fail } {
+    let resp = answer_api(req, who)?
     resp.with_default_header("cache-control", "no-store")
 }
 
-priv fn answer_api(req: bl.Req) -> bl.Resp needs { Boards, Gate, bl.Live } fails { bl.Fail } {
+priv fn answer_api(req: bl.Req, who: str) -> bl.Resp needs { Boards, Gate, bl.Live } fails { bl.Fail } {
     if req.path == "/api/boards" {
         if req.method != "POST" { fail .MethodNotAllowed("POST") }
         need_json(req)?
         let want = req.json<NewBoard>()?
-        if !Gate.may_create(visitor_of(req)) { fail .TooManyRequests }
+        if !Gate.may_create(who) { fail .TooManyRequests }
         let links = Boards.create(want.name, want.first)?
         return bl.Resp.json(201, LinksText { edit: links.edit, view: links.view })
     }
@@ -67,8 +71,10 @@ priv fn answer_api(req: bl.Req) -> bl.Resp needs { Boards, Gate, bl.Live } fails
             bl.Resp.empty(204)
         }
         ("GET", "/api/board/events") => {
-            if bl.Live.listeners(pass.topic) >= MOST_LISTENERS { fail .TooManyRequests }
-            bl.Resp.live(pass.topic)
+            let own = "visitor $who"
+            if bl.Live.listeners(pass.topic) >= MOST_LISTENERS || bl.Live.listeners(own) >= MOST_OWN { fail .TooManyRequests }
+            if bl.Live.listeners("all") >= MOST_OPEN { fail .ServiceUnavailable }
+            bl.Resp.live(pass.topic).counted_in(own).counted_in("all")
         }
         ("POST", "/api/board/changes") => bl.Resp.json(200, Number { n: Boards.change(pass, req.body)? })
         ("POST", "/api/board/block") => bl.Resp.json(200, Number { n: Boards.block(pass)?.to_u64() })

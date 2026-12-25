@@ -137,7 +137,6 @@ priv fn call(req: bl.Req, who: str, secret: str, params: std.json.DocNode) -> st
     let none = std.json.Doc.parse("{}") ?? fail Sorry { why: "" }
     let given = params.get("arguments")
     let args = if given is .Some(v) { v } else { none.root() }
-    if !Gate.may_work(who) { fail why(.TooManyRequests) }
     if name == "create_board" && secret == "" {
         if !Gate.may_create(who) { fail why(.TooManyRequests) }
         let links = Boards.create(word_in(args, "name"), 0) catch { e => fail why(e) }
@@ -169,7 +168,10 @@ priv fn call(req: bl.Req, who: str, secret: str, params: std.json.DocNode) -> st
     let wide = number_in(args, "width")
     let high = number_in(args, "height")
     if wide > 0.0 && high > 0.0 { part = .Some(scrawl.Area { x0: number_in(args, "x"), y0: number_in(args, "y"), x1: number_in(args, "x") + wide, y1: number_in(args, "y") + high }) }
-    let png = Easel.look(whole, part, LOOK_SIZE) catch { e => fail why(e) }
+    let png = Easel.look(whole, part, LOOK_SIZE) catch {
+        bl.Fail.PayloadTooLarge => fail Sorry { why: "There is too much on the board for one picture. Give x, y, width and height to look at a part." }
+        e => fail why(e)
+    }
     "{\"type\":\"image\",\"data\":\"${std.enc.base64_str(png, .Standard)}\",\"mimeType\":\"image/png\"}"
 }
 

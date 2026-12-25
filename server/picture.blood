@@ -25,6 +25,18 @@ pub fn Fonts.teach(f: Fonts, mut w: scrawl.World) {
         w.set_width(f.files[k].0, 0, font.standing())
         for c in font.letters.keys() { w.set_width(f.files[k].0, c, font.width_of(c) ?? 0.55) }
     }
+    for part in WIDE { for c in part.0..part.1 { for font in 0..3 { w.set_width(font.to_u8(), c, part.2) } } }
+}
+
+/// Letters that the fonts here do not have, but the visitor's computer does, and about how wide they are there:
+/// Chinese, Japanese and Korean, and pictures.
+const WIDE: [(u32, u32, f64); 7] = [(0x1100, 0x1160, 1.0), (0x2600, 0x27c0, 1.25), (0x2e80, 0xa4d0, 1.0), (0xac00, 0xd7a4, 1.0), (0xf900, 0xfb00, 1.0), (0xff00, 0xff61, 1.0), (0x1f000, 0x1fb00, 1.25)]
+
+priv fn width_elsewhere(c: u32) -> f64 {
+    // This only joins pictures.
+    if c == 0x200d || (c >= 0xfe00 && c < 0xfe10) { return 0.0 }
+    for part in WIDE { if c >= part.0 && c < part.1 { return part.2 } }
+    0.55
 }
 
 priv struct Painter {
@@ -36,14 +48,20 @@ priv struct Painter {
     broken: svg.PathBuf
     raster: svg.RasterScratch
     pen: svg.StrokeScratch
+    /// When it has to be done.
+    until: u64
 }
 
 /// What a part of the canvas can be drawn on, in its own points: left, top, right and bottom.
 @derive(Copy)
 priv struct Within { x0: f64, y0: f64, x1: f64, y1: f64 }
 
-/// The picture as a PNG, no wider or higher than `most`. It shows everything, or only what is in `part`.
-pub fn paint(mut w: scrawl.World, fonts: Fonts, part: Option<scrawl.Area>, most: f64) -> Vec<u8> fails { bl.Fail } {
+/// How long a picture may take. The server does nothing else meanwhile.
+const MOST_NS: u64 = 1_500_000_000
+
+/// The picture as a PNG, no wider or higher than `most`. It shows everything, or only what is in `part`. One that takes
+/// too long to draw is `PayloadTooLarge`.
+pub fn paint(mut w: scrawl.World, fonts: Fonts, part: Option<scrawl.Area>, most: f64) -> Vec<u8> needs { std.sys.Clock } fails { bl.Fail } {
     let what = w.for_picture(false)
     let area = part ?? what.1
     let scale = std.f64.min(most / std.f64.max(std.f64.max(area.w(), area.h()), 1.0), 2.0)
@@ -59,8 +77,9 @@ pub fn paint(mut w: scrawl.World, fonts: Fonts, part: Option<scrawl.Area>, most:
         broken: svg.path_buf_new(256)
         raster: svg.raster_scratch_new(wide, high)
         pen: svg.stroke_scratch_new()
+        until: std.sys.Clock.now() + MOST_NS
     }
-    p.follow(mut w, fonts, ink.words)
+    if !p.follow(mut w, fonts, ink.words) { fail .PayloadTooLarge }
     let pixels: Vec<u8> = []
     svg.canvas_to_rgba8(p.canvas, mut pixels)
     image.png_encode(image.Image { w: wide.to_u32(), h: high.to_u32(), pixels }) catch { _ => fail .Internal }
@@ -78,8 +97,8 @@ priv fn length_of(op: u32) -> u64 {
     else if op == scrawl.PICTURE || op == scrawl.PLAY { 7 } else if op == scrawl.HOLE || op == scrawl.CLIP { 4 } else if op == scrawl.CAMERA { 3 } else { 0 }
 }
 
-/// The whole picture: the paper, and then one shape after the other.
-priv fn Painter.follow(mut p: Painter, mut w: scrawl.World, fonts: Fonts, words: [u32]) {
+/// The whole picture: the paper, and then one shape after the other. Says whether there was enough time.
+priv fn Painter.follow(mut p: Painter, mut w: scrawl.World, fonts: Fonts, words: [u32]) -> bool needs { std.sys.Clock } {
     let tf = svg.tf_identity()
     let clip: Option<Within> = .None
     let i: u64 = 0
@@ -93,6 +112,7 @@ priv fn Painter.follow(mut p: Painter, mut w: scrawl.World, fonts: Fonts, words:
             let b = tf.apply(number(words[i]) + number(words[i + 2]), number(words[i + 1]) + number(words[i + 3]))
             clip = .Some(Within { x0: a.x, y0: a.y, x1: b.x, y1: b.y })
         } else if op == scrawl.UNCLIP { clip = .None } else if op == scrawl.PLAY {
+            if std.sys.Clock.now() > p.until { return false }
             let ink = scrawl.Ink {}
             let s = w.shapes[words[i].to_u64()]
             w.ink_shape(mut ink, s, false)
@@ -104,6 +124,7 @@ priv fn Painter.follow(mut p: Painter, mut w: scrawl.World, fonts: Fonts, words:
         }
         i += length_of(op)
     }
+    true
 }
 
 /// Draws one shape. One that is see-through, or cut off by a frame or by words on an arrow, is drawn aside first.
@@ -224,14 +245,30 @@ priv fn Painter.write(mut p: Painter, fonts: Fonts, tf: svg.Transform, font: u8,
             wide = fonts.files[k].1.width_of(letter)
             if wide.is_some() { fonts.files[k].1.trace(mut p.path, letter, pen, y, size) }
         }
-        if wide.is_none() && letter > ' ' {
-            // A letter that no font here has, such as an emoji, is a box.
-            svg.build_rect_path(mut p.path, pen + size * 0.05, y - size * 0.6, size * 0.45, size * 0.6, size * 0.1, size * 0.1)
+        let long = (wide ?? width_elsewhere(letter)) * size
+        if wide.is_none() && letter > ' ' && long > 0.0 {
+            // A letter that no font here has, such as an emoji, is an empty box.
+            let line = size * 0.06
+            p.frame(pen + line, y - size * 0.7, pen + long - line, y + size * 0.05, line)
         }
-        pen += (wide ?? 0.55) * size
+        pen += long
     }
     p.fill(tf, c, aside)
     p.path.clear()
+}
+
+/// Adds the outline of a box to the path: one way around outside, and the other way inside.
+priv fn Painter.frame(mut p: Painter, x0: f64, y0: f64, x1: f64, y1: f64, line: f64) {
+    p.path.move_to(x0, y0)
+    p.path.line_to(x1, y0)
+    p.path.line_to(x1, y1)
+    p.path.line_to(x0, y1)
+    p.path.close()
+    p.path.move_to(x0 + line, y0 + line)
+    p.path.line_to(x0 + line, y1 - line)
+    p.path.line_to(x1 - line, y1 - line)
+    p.path.line_to(x1 - line, y0 + line)
+    p.path.close()
 }
 
 /// Draws the path with a round pen.

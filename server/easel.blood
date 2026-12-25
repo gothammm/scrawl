@@ -14,7 +14,7 @@ pub service Easel {
 
 /// One drawing in memory for all boards, because each takes 8 MB. Whoever uses it begins with an empty one.
 /// `fonts` is the folder with the letters.
-pub layer Easel.One(fonts: str): Easel needs { std.sys.Fs } {
+pub layer Easel.One(fonts: str): Easel needs { std.sys.Fs, std.sys.Clock } {
     let letters: Fonts = read_fonts(fonts)
     let world: std.sync.Mutex<Vec<scrawl.World>> = new_world(letters)
 
@@ -38,7 +38,7 @@ priv fn draw_board(mut w: scrawl.World, whole: str, block: u32, request: str, ar
     if arrange { w.arrange_asked(request) } else { w.draw_asked(request) }
 }
 
-priv fn look_at(mut w: scrawl.World, fonts: Fonts, whole: str, part: Option<scrawl.Area>, most: f64) -> Vec<u8> fails { bl.Fail } {
+priv fn look_at(mut w: scrawl.World, fonts: Fonts, whole: str, part: Option<scrawl.Area>, most: f64) -> Vec<u8> needs { std.sys.Clock } fails { bl.Fail } {
     if !w.open_board(whole, 1) { fail .Internal }
     paint(mut w, fonts, part, most)?
 }

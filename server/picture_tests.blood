@@ -26,7 +26,7 @@ test "a board becomes a picture with all its letters" {
     }
 }
 
-priv fn paint_sample(mut w: scrawl.World, fonts: Fonts) needs { std.sys.Fs } fails { bl.Fail, std.sys.IoError } {
+priv fn paint_sample(mut w: scrawl.World, fonts: Fonts) needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail, std.sys.IoError } {
     w.begin(1)
     fonts.teach(mut w)
     assert w.open(SAMPLE)
@@ -35,4 +35,29 @@ priv fn paint_sample(mut w: scrawl.World, fonts: Fonts) needs { std.sys.Fs } fai
     let png = paint(mut w, fonts, .None, 1200.0)?
     assert png[1..4] == b"PNG" && png.len() > 10000
     std.sys.Fs.write("checks/out/t11_look.png", png)?
+}
+
+test "words with an emoji in them are drawn as a whole" {
+    let one = one_world()
+    provide { std.sys.Host } {
+        let fonts = read_fonts("web/fonts")
+        paint_emoji(mut one[0], fonts)?
+    }
+}
+
+/// How dark a part of a picture of some words is.
+priv fn ink_of(mut w: scrawl.World, fonts: Fonts, words: str, part: scrawl.Area) -> u64 needs { std.sys.Clock } fails { bl.Fail } {
+    assert w.open("{\"elements\":[{\"id\":\"a\",\"type\":\"text\",\"x\":0,\"y\":0,\"width\":300,\"height\":25,\"strokeColor\":\"#1e1e1e\",\"fontSize\":20,\"fontFamily\":5,\"originalText\":\"$words\",\"autoResize\":true}]}")
+    paint(mut w, fonts, .Some(part), 400.0)?.len()
+}
+
+priv fn paint_emoji(mut w: scrawl.World, fonts: Fonts) needs { std.sys.Clock } fails { bl.Fail } {
+    w.begin(1)
+    fonts.teach(mut w)
+    let start = scrawl.Area { x1: 50.0, y1: 25.0 }
+    let nothing = ink_of(mut w, fonts, " ", start)?
+    let word = ink_of(mut w, fonts, "Hello", start)?
+    assert word > nothing + 200
+    // What comes after a word does not change it.
+    assert ink_of(mut w, fonts, "Hello   \u{1f680}", start)? == word
 }

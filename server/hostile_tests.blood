@@ -1,0 +1,102 @@
+/// What someone might send to stop the server or to wear it out. A trap would end the server for everyone, so these
+/// tests only have to live through it, answer sensibly, and still work afterwards.
+namespace server
+
+priv const DEEP: u64 = 100_000
+
+/// Text that is no message, or an odd one.
+priv fn odd_texts() -> Vec<str> {
+    let shape = "\"id\":\"s16390\",\"type\":\"rectangle\",\"x\":0,\"y\":0,\"width\":10,\"height\":10"
+    let out: Vec<str> = [
+        "", " ", "null", "0", "[]", "\"\"", "{", "}", "{\"put\":7}", "{\"put\":[7,null,[],\"s1\",{}]}", "{\"put\":{\"a\":1}}", "{\"gone\":[7,null,\"s\",\"s-1\",\"s99999999999999999999\",\"x1\"]}",
+        "{\"by\":-1,\"batch\":-7}", "{\"by\":1e300,\"batch\":1e999}", "{\"by\":4294967296,\"batch\":1.5}", "{\"by\":\"x\",\"batch\":null,\"more\":3}", "{\"paper\":\"#zzzzzz\"}", "{\"paper\":\"\\u0000\\ud800\"}",
+        "{\"put\":[{\"id\":\"s0\",\"type\":\"rectangle\"},{\"id\":\"s4294967295\",\"type\":\"rectangle\"},{\"id\":\"s4294967296\",\"type\":\"rectangle\"}]}",
+        "{\"shapes\":7}", "{\"shapes\":[7,null,{}]}", "{\"remove\":[7,\"s1\"]}", "{\"ids\":[null]}", "{\"x\":1e308,\"y\":-1e308,\"width\":1e308,\"height\":1e-308}", "{\"width\":-5,\"height\":-5}",
+    ]
+    for value in ["1e999", "-1e999", "1e308", "-1e308", "1e-308", "4294967296", "-1", "18446744073709551616", "null", "true", "\"\"", "\"x\"", "[]", "{}"] {
+        let all = ""
+        for key in ["angle", "strokeWidth", "roughness", "opacity", "fontSize", "z", "seed", "version", "lineHeight", "groupIds", "frameId", "containerId", "label", "startBinding", "endBinding", "roundness", "points", "text", "originalText", "link", "strokeColor", "backgroundColor", "fillStyle", "strokeStyle", "fontFamily", "textAlign", "startArrowhead", "fileId", "scale", "locked", "fixedSegments", "pressures"] {
+            all = "$all,\"$key\":$value"
+        }
+        for kind in ["rectangle", "ellipse", "diamond", "arrow", "line", "freedraw", "text", "image", "frame"] {
+            out.push("{\"by\":3,\"batch\":1,\"put\":[{\"id\":\"s16390\",\"type\":\"$kind\",\"x\":$value,\"y\":$value,\"width\":$value,\"height\":$value$all}]}")
+        }
+        for kind in ["arrow", "line", "freedraw"] {
+            out.push("{\"by\":3,\"put\":[{\"id\":\"s16391\",\"type\":\"$kind\",\"points\":[[$value,$value],[0,$value],[3],[],[1,2,3]],\"startBinding\":{\"elementId\":\"s16391\",\"focus\":$value,\"gap\":$value,\"fixedPoint\":[$value,$value]}}]}")
+        }
+    }
+    // Shapes that hold each other, or themselves.
+    out.push("{\"by\":3,\"put\":[{$shape,\"frameId\":\"s16390\",\"containerId\":\"s16390\",\"label\":\"s16390\"}]}")
+    out.push("{\"by\":3,\"put\":[{\"id\":\"s16392\",\"type\":\"text\",\"text\":\"a\",\"containerId\":\"s16393\",\"label\":\"s16393\"},{\"id\":\"s16393\",\"type\":\"text\",\"text\":\"b\",\"containerId\":\"s16392\",\"label\":\"s16392\"}]}")
+    out.push("{\"by\":3,\"put\":[{\"id\":\"s16394\",\"type\":\"arrow\",\"points\":[[0,0],[9,9]],\"startBinding\":{\"elementId\":\"s16395\"}},{\"id\":\"s16395\",\"type\":\"arrow\",\"points\":[[0,0],[9,9]],\"endBinding\":{\"elementId\":\"s16394\"}}]}")
+    out
+}
+
+/// The same few characters many times.
+priv fn many(text: str, n: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() * n)
+    for _ in 0..n { out.push_str(text) }
+    out.to_str() ?? ""
+}
+
+test "odd messages neither stop the server nor spoil a board" {
+    provide { Bench } {
+        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+            let links = begin_board()?
+            let own = "/mcp/${links.edit}"
+            for text in odd_texts() {
+                let status = ask("POST", "/api/board/changes", links.edit, text).status
+                assert status == 200 || status == 400
+                let _ = ask("POST", "/api/board/name", links.edit, text)
+                let _ = ask("POST", "/api/boards", "", text)
+                let _ = bl.Web.respond(bl.Req.post("/mcp", text.clone()).with_header("content-type", "application/json"))
+                for tool in ["draw", "arrange", "look", "read_board", "create_board"] {
+                    let r = rpc_ask(own, "tools/call", "{\"name\":\"$tool\",\"arguments\":${if text == "" { "0" } else { text }}}")
+                    assert r.status == 200 || r.status == 400
+                }
+                assert rpc_ask(own, "initialize", if text == "" { "0" } else { text }).status < 500
+                assert std.json.Doc.parse(ask("GET", "/api/board", links.view, "").body)?.root().get("put").is_some()
+            }
+            assert use_tool(own, "look", "{}")?.starts_with("iVBORw0KGgo")
+            assert !use_tool(own, "draw", "{\"shapes\":[{\"type\":\"rectangle\",\"text\":\"still here\"}]}")?.starts_with("!")
+        }
+    }
+}
+
+test "what is nested very deep does not use up the stack" {
+    provide { Bench } {
+        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+            let links = begin_board()?
+            for text in [many("[", DEEP), "${many("[", DEEP)}${many("]", DEEP)}", many("{\"put\":", DEEP), "{\"put\":${many("[", DEEP)}${many("]", DEEP)}}"] {
+                assert ask("POST", "/api/board/changes", links.edit, text).status < 500
+                assert ask("POST", "/api/boards", "", text).status < 500
+                assert bl.Web.respond(bl.Req.post("/mcp", text.clone()).with_header("content-type", "application/json")).status < 500
+                assert rpc_ask("/mcp/${links.edit}", "tools/call", "{\"name\":\"draw\",\"arguments\":$text}").status < 500
+            }
+        }
+    }
+}
+
+test "odd agent requests are refused in words, or carried out" {
+    provide { Bench } {
+        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+            let links = begin_board()?
+            let own = "/mcp/${links.edit}"
+            for value in ["1e999", "-1e308", "1e-308", "-1", "18446744073709551616", "null", "true", "\"\"", "\"s1\"", "[]", "{}", "[[]]", "[[1],[2]]"] {
+                let all = ""
+                for key in ["x", "y", "width", "height", "angle", "color", "background", "fill", "dash", "strokeWidth", "roughness", "opacity", "font", "fontSize", "align", "textColor", "startHead", "endHead", "route", "link", "frame", "from", "to", "points", "text"] {
+                    all = "$all,\"$key\":$value"
+                    for kind in ["rectangle", "text", "arrow", "frame"] {
+                        let said = use_tool(own, "draw", "{\"shapes\":[{\"type\":\"$kind\",\"$key\":$value}]}")?
+                        assert said.starts_with("!") || said.starts_with("{")
+                    }
+                }
+                let _ = use_tool(own, "draw", "{\"shapes\":[{\"type\":\"rectangle\"$all}],\"paper\":$value,\"direction\":$value,\"remove\":$value}")?
+                let _ = use_tool(own, "arrange", "{\"direction\":$value}")?
+                let _ = use_tool(own, "look", "{\"x\":$value,\"y\":$value,\"width\":$value,\"height\":$value}")?
+            }
+            assert use_tool(own, "look", "{\"x\":0,\"y\":0,\"width\":0.000001,\"height\":9000000}")?.len() > 0
+            assert use_tool(own, "look", "{}")?.starts_with("iVBORw0KGgo")
+        }
+    }
+}
