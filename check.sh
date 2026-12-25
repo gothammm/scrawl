@@ -1,6 +1,6 @@
 #!/bin/sh
 # Checks the built site in a headless Chrome, which CHROME can name.
-# Other runs: ./check.sh speed (times each frame), ./check.sh pictures (takes the pictures in README.md again).
+# Other runs: ./check.sh live (sharing, with the server that is online), ./check.sh speed (times each frame), ./check.sh pictures (takes the pictures in README.md again).
 set -eu
 cd "$(dirname "$0")"
 mkdir -p checks/out

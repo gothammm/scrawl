@@ -20,6 +20,7 @@ priv fn play(mut p: Page, name: str, switch: Switch) needs { Machine } fails { B
         "keeping" => keeping(mut p)?,
         "drawings" => drawings(mut p)?,
         "sharing" => sharing(mut p)?,
+        "live" => live_site(mut p)?,
         "tool" => tool(mut p)?,
         "breaks" => breaks(mut p)?,
         "speed" => speed(mut p)?,

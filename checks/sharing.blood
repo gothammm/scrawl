@@ -117,7 +117,19 @@ pub fn sharing(mut p: Page) needs { Room } fails { Broken } {
     defer std.test.TempDir.close_quiet(move data)
     let server = start_server(port, data.path())?
     defer server.abort()
-    p.url = "http://127.0.0.1:$port/"
+    share_at(mut p, "http://127.0.0.1:$port/")?
+}
+
+/// The same with the real server: ./check.sh live. It makes one board there, and deletes it.
+pub fn live_site(mut p: Page) needs { Room } fails { Broken } {
+    let r = try share_at(mut p, "https://scrawl-board.fly.dev/")
+    // Nothing is left there, also when something went wrong.
+    p.run("location.pathname.startsWith('/b/')&&fetch('/api/board',{method:'DELETE',headers:{authorization:'Bearer '+location.pathname.slice(3)}}).then(r=>r.status)") ?? ()
+    if r is .Err(e) { fail e }
+}
+
+priv fn share_at(mut p: Page, url: str) needs { Room } fails { Broken } {
+    p.url = url.clone()
     p.go()?
     p.box("r", 500, 300)?
     p.box("d", 700, 300)?
