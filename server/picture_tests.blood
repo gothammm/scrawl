@@ -34,6 +34,8 @@ priv fn paint_sample(mut w: scrawl.World, fonts: Fonts) needs { std.sys.Clock, s
     assert w.wanted_len == 0
     // Letters stand as Chrome puts them.
     assert std.f64.abs(w.standing(1) - 0.329) < 0.002
+    // The fonts that stand in for others do not change that.
+    for n in 0..3 { for file in fonts.files { if file.0 == n.to_u8() { assert std.f64.abs(w.standing(file.0) - file.1.standing()) < 0.002 } } }
     let png = paint(mut w, fonts, Wish {})?
     assert png[1..4] == b"PNG" && png.len() > 10000
     std.sys.Fs.write("checks/out/t11_look.png", png)?

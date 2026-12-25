@@ -77,9 +77,10 @@ pub fn Fonts.teach(f: Fonts, mut w: scrawl.World) {
     for k in 0..f.files.len() {
         let font: view Font = f.files[k].1
         for c in font.letters.keys() {
+            if c == 0 { continue }
             for n in 0..3 { if f.with(n.to_u8(), c) is .Some(from) { if from == k { w.set_width(n.to_u8(), c, font.width_of(c) ?? 0.55) } } }
         }
-        // In place of letter 0, which some fonts have.
+        // How high letters stand is kept in the place of letter 0, which some fonts have.
         if f.files[k].0 != ANY { w.set_width(f.files[k].0, 0, font.standing()) }
     }
 }
