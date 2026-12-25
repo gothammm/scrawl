@@ -22,11 +22,12 @@ pub fn app_size() -> u32 { std.mem.size_of<World>().to_u32() }
 @export("app_start")
 pub fn app_start(mut world: [World], luck: u32) { world[0].begin(luck) }
 
-/// How large the window is.
+/// How large the window is, and how many pixels there are to a point.
 @export("app_window")
-pub fn app_window(mut world: [World], wide: f64, high: f64) {
+pub fn app_window(mut world: [World], wide: f64, high: f64, ratio: f64) {
     world[0].camera.w = wide
     world[0].camera.h = high
+    world[0].glide.ratio = ratio
     world[0].redraw()
 }
 
@@ -81,11 +82,17 @@ pub fn app_ask(mut world: [World]) -> u32 {
 @export("app_pass")
 pub fn app_pass(mut world: [World], now: f64) -> u32 { world[0].pass(now) }
 
+/// The next picture, from the one on the page if it still helps. With `whole` it does not.
 @export("app_scene")
-pub fn app_scene(mut world: [World], mut out: [u32]) -> u32 {
+pub fn app_scene(mut world: [World], whole: u32, mut out: [u32]) -> u32 {
     let ink = Ink {}
-    world[0].ink_scene(mut ink)
-    world[0].stale = ink.words.len() > out.len()
+    let before = world[0].glide
+    if whole == 1 { world[0].stale = true }
+    world[0].ink_next(mut ink)
+    if ink.words.len() > out.len() { world[0].glide = before } else {
+        world[0].stale = false
+        world[0].moved = false
+    }
     give_words(mut out, ink.words)
 }
 

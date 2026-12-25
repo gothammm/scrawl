@@ -1,0 +1,128 @@
+/// Moving about without drawing everything again for each frame.
+///
+/// While only the window moves, most of the picture is there already. It is shifted, and only the strips that came into
+/// sight are drawn. While someone zooms, a copy of the last sharp picture is shown larger or smaller. A moment after the
+/// last move everything is drawn anew, so that what stays on the page is always exact.
+namespace scrawl
+
+/// Drawings with fewer shapes in sight are always drawn whole: that is quick enough, and sharp all the time.
+const FEW: u64 = 40
+/// How long after the last move everything is drawn anew, in milliseconds.
+const REST: f64 = 120.0
+/// How much larger or smaller the copy may be shown.
+const MOST_ZOOM: f64 = 2.5
+
+@repr(C)
+@derive(Copy)
+pub struct Glide {
+    /// Pixels to a point of the window.
+    pub ratio: f64 = 1.0
+    /// Where the window was for the picture that is on the page, and for the copy.
+    pub shown: Camera = Camera {}
+    pub copied: Camera = Camera {}
+    pub has_copy: bool = false
+    /// Whether the picture is only good enough until the next one.
+    pub rough: bool = false
+    /// How many shapes were in sight when all was drawn last.
+    pub many: u64 = 0
+    /// When the window last moved, and when it last zoomed.
+    pub moved_at: f64 = 0.0
+    pub zoomed_at: f64 = 0.0
+}
+
+/// Only the window has moved.
+pub fn World.moves(mut w: World) {
+    w.moved = true
+    w.stale_over = true
+}
+
+/// Lets the rough picture give way to an exact one once nothing moves any more. Says whether that is still to come.
+pub fn World.comes_to_rest(mut w: World) -> bool {
+    if w.moved { w.glide.moved_at = w.now } else if w.glide.rough && w.now - w.glide.moved_at > REST { w.stale = true }
+    w.glide.rough && !w.stale || w.moved
+}
+
+/// What to draw for the next picture, given the one that is on the page.
+pub fn World.ink_next(mut w: World, mut ink: Ink) {
+    let zooming = w.now - w.glide.zoomed_at < REST
+    let zooms = w.camera.zoom != w.glide.shown.zoom
+    if zooms { w.glide.zoomed_at = w.now }
+    // The lines of the grid stay on whole points, so they do not move along with the rest.
+    if !w.stale && !w.grid && w.glide.many > FEW {
+        if !zooms && w.ink_shifted(mut ink) { return }
+        // The first step is drawn whole, because it is often the only one.
+        if (zooms && zooming || w.glide.has_copy) && w.ink_scaled(mut ink) { return }
+    }
+    w.glide.many = w.ink_scene(mut ink)
+    w.glide.shown = w.camera
+    w.glide.has_copy = false
+    w.glide.rough = false
+}
+
+/// The picture shifted by whole pixels, and what came into sight.
+priv fn World.ink_shifted(mut w: World, mut ink: Ink) -> bool {
+    let c = w.camera
+    let g = w.glide
+    let wide = std.f64.round(c.w * g.ratio)
+    let high = std.f64.round(c.h * g.ratio)
+    let x = std.f64.round((c.x - g.shown.x) * c.zoom * g.ratio)
+    let y = std.f64.round((c.y - g.shown.y) * c.zoom * g.ratio)
+    if std.f64.abs(x) > wide * 0.6 || std.f64.abs(y) > high * 0.6 { return false }
+    let to = Camera { x: g.shown.x + x / (c.zoom * g.ratio), y: g.shown.y + y / (c.zoom * g.ratio), ..c }
+    ink.words.push(SLIDE)
+    ink.num(-x)
+    ink.num(-y)
+    w.ink_edges(mut ink, to, Area { x0: -x, y0: -y, x1: wide - x, y1: high - y }, wide, high)
+    w.glide.shown = to
+    w.glide.rough = true
+    true
+}
+
+/// The copy of the last whole picture, in another size.
+priv fn World.ink_scaled(mut w: World, mut ink: Ink) -> bool {
+    let c = w.camera
+    if !w.glide.has_copy && w.glide.rough { return false }
+    let from = if w.glide.has_copy { w.glide.copied } else { w.glide.shown }
+    let k = c.zoom / from.zoom
+    if k > MOST_ZOOM || k < 1.0 / MOST_ZOOM { return false }
+    let r = w.glide.ratio
+    let wide = std.f64.round(c.w * r)
+    let high = std.f64.round(c.h * r)
+    let x = (from.x - c.x) * c.zoom * r
+    let y = (from.y - c.y) * c.zoom * r
+    // Hardly anything of it is left in sight.
+    if x > wide * 0.6 || y > high * 0.6 || x + wide * k < wide * 0.4 || y + high * k < high * 0.4 { return false }
+    if !w.glide.has_copy {
+        ink.words.push(KEEP)
+        w.glide.copied = from
+        w.glide.has_copy = true
+    }
+    ink.nums3(COPY, k, x, y)
+    // Its outermost pixels are mixed with nothing, so they are drawn over.
+    w.ink_edges(mut ink, c, Area { x0: x + 2.0, y0: y + 2.0, x1: x + wide * k - 2.0, y1: y + high * k - 2.0 }, wide, high)
+    w.glide.shown = c
+    w.glide.rough = true
+    true
+}
+
+/// Draws what is around the part of the page that has its picture. All in pixels.
+priv fn World.ink_edges(mut w: World, mut ink: Ink, c: Camera, there: Area, wide: f64, high: f64) {
+    let r = w.glide.ratio
+    let x0 = std.f64.clamp(std.f64.ceil(there.x0), 0.0, wide)
+    let x1 = std.f64.clamp(std.f64.floor(there.x1), 0.0, wide)
+    let y0 = std.f64.clamp(std.f64.ceil(there.y0), 0.0, high)
+    let y1 = std.f64.clamp(std.f64.floor(there.y1), 0.0, high)
+    let strips: [Area; 4] = [
+        Area { x0: 0.0, y0: 0.0, x1: wide, y1: y0 }
+        Area { x0: 0.0, y0: y1, x1: wide, y1: high }
+        Area { x0: 0.0, y0, x1: x0, y1 }
+        Area { x0: x1, y0, x1: wide, y1 }
+    ]
+    for a in strips {
+        if a.x1 - a.x0 < 0.5 || a.y1 - a.y0 < 0.5 { continue }
+        let part = Area { x0: a.x0 / r, y0: a.y0 / r, x1: a.x1 / r, y1: a.y1 / r }
+        ink.area(CLIP, part)
+        let _ = w.ink_part(mut ink, c, part)
+        ink.words.push(UNCLIP)
+    }
+}

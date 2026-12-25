@@ -46,7 +46,7 @@ export async function load() {
 
   blood.app_start(...w, (Math.random() * 4294967296) >>> 0);
   return {
-    window: (wide, high) => blood.app_window(...w, wide, high),
+    window: (wide, high, ratio) => blood.app_window(...w, wide, high, ratio),
     down: (id, kind, x, y, press, button, mods) => blood.app_down(...w, id, kind, x, y, press, button, mods),
     drag: (id, x, y, press, mods) => blood.app_drag(...w, id, x, y, press, mods),
     up: (id, x, y) => blood.app_up(...w, id, x, y),
@@ -57,7 +57,7 @@ export async function load() {
     menu: (x, y) => blood.app_menu(...w, x, y) === 1,
     ask: () => blood.app_ask(...w),
     pass: (now) => blood.app_pass(...w, now),
-    scene: () => words((at, long) => blood.app_scene(...w, at, long)),
+    scene: (whole) => words((at, long) => blood.app_scene(...w, whole ? 1 : 0, at, long)),
     over: () => words((at, long) => blood.app_over(...w, at, long)),
     shape: (i) => words((at, long) => blood.app_shape(...w, i, at, long)),
     panel: () => JSON.parse(bytes((at, long) => blood.app_panel(...w, at, long))),

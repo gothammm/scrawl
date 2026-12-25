@@ -187,7 +187,7 @@ test "a menu chooses what is under it, and keeps what was chosen" {
 test "a call gives the length, and writes only when there is room" {
     let world: Vec<World> = [World {}]
     app_start(mut world, 7)
-    app_window(mut world, 1200.0, 800.0)
+    app_window(mut world, 1200.0, 800.0, 1.0)
     app_act(mut world, "rectangle")
     app_down(mut world, 1, 0, 100.0, 100.0, 0.5, 0, 0)
     let _ = app_drag(mut world, 1, 200.0, 180.0, 0.5, 0)
@@ -206,10 +206,10 @@ test "a call gives the length, and writes only when there is room" {
 
     let few: [u32; 2] = [9; 2]
     // What did not fit has to be asked for again.
-    assert app_scene(mut world, mut few) > 2 && few == [9; 2] && world[0].stale
+    assert app_scene(mut world, 0, mut few) > 2 && few == [9; 2] && world[0].stale
     assert app_over(mut world, mut few) > 2 && world[0].stale_over
     let many: [u32; 4000] = [0; 4000]
-    assert app_scene(mut world, mut many) > 2 && !world[0].stale && many[0] == MOVE
+    assert app_scene(mut world, 0, mut many) > 2 && !world[0].stale && many[0] == MOVE
     assert app_over(mut world, mut many) > 2 && !world[0].stale_over
     assert app_shape(mut world, 0, mut many) > 10 && many[0] == MOVE
     assert app_panel(mut world, mut tiny) > 100 && world[0].stale_panel
@@ -223,7 +223,7 @@ test "a call gives the length, and writes only when there is room" {
 test "a dark picture leaves the page as it was" {
     let world: Vec<World> = [World {}]
     app_start(mut world, 7)
-    app_window(mut world, 1200.0, 800.0)
+    app_window(mut world, 1200.0, 800.0, 1.0)
     app_act(mut world, "rectangle")
     app_down(mut world, 1, 0, 100.0, 100.0, 0.5, 0, 0)
     let _ = app_drag(mut world, 1, 200.0, 180.0, 0.5, 0)
@@ -246,7 +246,7 @@ test "a dark picture leaves the page as it was" {
 test "the page passes on keys and words" {
     let world: Vec<World> = [World {}]
     app_start(mut world, 7)
-    app_window(mut world, 1200.0, 800.0)
+    app_window(mut world, 1200.0, 800.0, 1.0)
     assert app_key(mut world, "t") == 1 && world[0].tool == TOOL_TEXT && app_key(mut world, "ctrl+alt+shift+q") == 0
     app_down(mut world, 1, 0, 300.0, 300.0, 0.5, 0, 0)
     app_up(mut world, 1, 300.0, 300.0)
@@ -270,7 +270,7 @@ test "the page passes on keys and words" {
 test "the page passes on images, the wheel and what is pasted" {
     let world: Vec<World> = [World {}]
     app_start(mut world, 7)
-    app_window(mut world, 1200.0, 800.0)
+    app_window(mut world, 1200.0, 800.0, 1.0)
     assert app_paste(mut world, "nonsense", 10.0, 10.0) == 0
     app_paste_text(mut world, "words", 300.0, 300.0)
     assert world[0].count == 1 && world[0].shapes[0].kind == TEXT
@@ -297,7 +297,7 @@ test "the page is told of every command, and the drawing fits its memory" {
 test "a hand that is lost half way leaves nothing behind" {
     let world: Vec<World> = [World {}]
     app_start(mut world, 7)
-    app_window(mut world, 1200.0, 800.0)
+    app_window(mut world, 1200.0, 800.0, 1.0)
     app_act(mut world, "rectangle")
     app_down(mut world, 1, 0, 100.0, 100.0, 0.5, 0, 0)
     let _ = app_drag(mut world, 1, 200.0, 180.0, 0.5, 0)

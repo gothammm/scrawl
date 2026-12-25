@@ -1,0 +1,92 @@
+namespace scrawl
+
+/// A drawing with many small boxes in rows, seen at the time `now`.
+priv fn full_of_boxes(mut w: World) {
+    w.begin(7)
+    w.camera.w = 1000.0
+    w.camera.h = 700.0
+    w.glide.ratio = 2.0
+    for i in 0..200 { let _ = w.add(Shape { id: 0, kind: RECT, x: (i % 20).to_f64() * 100.0 - 500.0, y: (i / 20).to_f64() * 100.0 - 200.0, w: 60.0, h: 50.0, seed: i.to_u32() + 1 }) }
+    let _ = frame(mut w, 1000.0)
+}
+
+/// What the page does for one frame.
+priv fn frame(mut w: World, now: f64) -> Ink {
+    let ink = Ink {}
+    let news = w.pass(now)
+    if news & 1 != 0 { w.ink_next(mut ink) }
+    w.stale = false
+    w.moved = false
+    ink
+}
+
+priv fn plays(ink: Ink) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    // Each order is followed by as many words as `paint.js` reads.
+    while i < ink.words.len() {
+        let op = ink.words[i]
+        if op == PLAY { n += 1 }
+        i += 1 + (if op == MOVE || op == LINE_TO || op == SLIDE { 2 } else if op == CURVE { 6 } else if op == FILL { 1 } else if op == STROKE || op == HOLE || op == CLIP { 4 } else if op == PLAY { 7 } else if op == CAMERA || op == COPY { 3 } else { 0 })
+    }
+    n
+}
+
+test "a window that moves a little shows few shapes anew, and all of them once it rests" {
+    let w = World {}
+    full_of_boxes(mut w)
+    assert w.glide.many > 60
+    w.pan(30.25, 0.0)
+    let ink = frame(mut w, 1016.0)
+    assert ink.words[0] == SLIDE && f32.from_bits(ink.words[1]) == -61.0 && f32.from_bits(ink.words[2]) == 0.0
+    let some = plays(ink)
+    assert some > 0 && some < 20
+    // Nothing happens for a while, then comes the exact picture, and then nothing more.
+    assert w.pass(1100.0) & 9 == 8
+    let last = frame(mut w, 1200.0)
+    assert last.words[0] == MOVE && plays(last) == w.glide.many && w.glide.shown.x == w.camera.x
+    assert w.pass(1300.0) & 9 == 0
+}
+
+test "zooming draws once, then shows a copy, and then draws again" {
+    let w = World {}
+    full_of_boxes(mut w)
+    w.zoom_to(1.1, 500.0, 350.0)
+    assert frame(mut w, 1016.0).words[0] == MOVE
+    w.zoom_to(1.2, 500.0, 350.0)
+    let ink = frame(mut w, 1032.0)
+    assert ink.words[0] == KEEP && ink.words[1] == COPY && plays(ink) == 0
+    // Out of the copy's sight, the rest is drawn.
+    w.zoom_to(1.0, 500.0, 350.0)
+    let ink = frame(mut w, 1048.0)
+    assert ink.words[0] == COPY && plays(ink) > 0
+    // Too far away from it, everything is.
+    w.zoom_to(0.3, 500.0, 350.0)
+    assert frame(mut w, 1064.0).words[0] == MOVE
+    w.zoom_to(0.31, 500.0, 350.0)
+    assert frame(mut w, 1080.0).words[0] == KEEP
+    assert frame(mut w, 1300.0).words[0] == MOVE && !w.glide.rough
+}
+
+test "a change, a grid, a leap and a small drawing are drawn whole" {
+    let w = World {}
+    full_of_boxes(mut w)
+    w.pan(5.0, 0.0)
+    w.touch(0)
+    assert frame(mut w, 1016.0).words[0] == MOVE
+    w.pan(900.0, 0.0)
+    assert frame(mut w, 1032.0).words[0] == MOVE
+    w.pan(-900.0, 0.0)
+    let _ = frame(mut w, 1048.0)
+    w.grid = true
+    w.pan(5.0, 0.0)
+    assert frame(mut w, 1064.0).words[0] == MOVE
+    w.grid = false
+    let gone: Vec<bool> = []
+    for i in 0..w.count { gone.push(i >= 10) }
+    w.remove(gone)
+    w.redraw()
+    let _ = frame(mut w, 1080.0)
+    w.pan(5.0, 0.0)
+    assert frame(mut w, 1096.0).words[0] == MOVE
+}

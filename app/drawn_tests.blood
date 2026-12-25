@@ -66,7 +66,7 @@ priv fn over(mut w: World) -> Ink {
 
 priv fn scene(mut w: World) -> Ink {
     let ink = Ink {}
-    w.ink_scene(mut ink)
+    let _ = w.ink_scene(mut ink)
     ink
 }
 

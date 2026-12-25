@@ -24,6 +24,12 @@ pub const CLIP: u32 = 11
 pub const UNCLIP: u32 = 12
 /// What follows is in the drawing's own measure: zoom, and the corner of the window.
 pub const CAMERA: u32 = 13
+/// Moves the picture that is on the page by so many pixels, right and down.
+pub const SLIDE: u32 = 14
+/// Keeps a copy of the picture that is on the page.
+pub const KEEP: u32 = 15
+/// Shows that copy: how much larger, and the pixel where its corner is.
+pub const COPY: u32 = 16
 
 pub struct Ink {
     pub words: Vec<u32> = []

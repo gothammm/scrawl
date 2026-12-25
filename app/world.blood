@@ -336,6 +336,9 @@ pub struct World {
 
     /// Whether the picture, the marks over it, the panels, or the saved copy are out of date.
     pub stale: bool = true
+    /// Whether nothing but the window has moved since the last picture. See `glide.blood`.
+    pub moved: bool = false
+    pub glide: Glide = Glide {}
     pub stale_over: bool = true
     pub stale_panel: bool = true
     pub unsaved: bool = false
@@ -385,6 +388,7 @@ pub fn World.begin(mut w: World, luck: u32) {
     w.next_group = 1
     w.pen = Shape {}
     w.camera = Camera {}
+    w.glide = Glide {}
     w.paper = 0xffffffff
     w.hand = Hand {}
     w.redraw()

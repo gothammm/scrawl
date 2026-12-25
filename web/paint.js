@@ -1,5 +1,5 @@
 // Follows drawing orders on a canvas. What they mean is written in `app/ink.blood`.
-const MOVE = 1, LINE = 2, CURVE = 3, CLOSE = 4, FILL = 5, STROKE = 6, WRITE = 7, PICTURE = 8, HOLE = 9, PLAY = 10, CLIP = 11, UNCLIP = 12, CAMERA = 13;
+const MOVE = 1, LINE = 2, CURVE = 3, CLOSE = 4, FILL = 5, STROKE = 6, WRITE = 7, PICTURE = 8, HOLE = 9, PLAY = 10, CLIP = 11, UNCLIP = 12, CAMERA = 13, SLIDE = 14, KEEP = 15, COPY = 16;
 
 export const FAMILIES = ['"Shantell Sans", cursive', "Nunito, sans-serif", '"JetBrains Mono", monospace'];
 const decoder = new TextDecoder();
@@ -51,13 +51,16 @@ export function prepare(words) {
       i += 7;
     } else if (op === UNCLIP) steps.push({ op });
     else if (op === CAMERA) { steps.push({ op, zoom: f[i], x: f[i + 1], y: f[i + 2] }); i += 3; }
+    else if (op === SLIDE) { steps.push({ op, k: 1, x: f[i], y: f[i + 1] }); i += 2; }
+    else if (op === KEEP) steps.push({ op });
+    else if (op === COPY) { steps.push({ op, k: f[i], x: f[i + 1], y: f[i + 2] }); i += 3; }
     else throw new Error(`unknown order ${op}`);
   }
   steps.box = box;
   return steps;
 }
 
-let layer;
+let layer, copy;
 /// Draws steps. `shape` gives the steps of a shape, and `image` the picture with a number, or nothing while it loads.
 export function play(ctx, steps, shape, image) {
   for (const s of steps) {
@@ -82,7 +85,20 @@ export function play(ctx, steps, shape, image) {
       ctx.beginPath(); ctx.rect(-1e6, -1e6, 2e6, 2e6); ctx.rect(s.x, s.y, s.w, s.h); ctx.clip("evenodd");
     } else if (s.op === CLIP) { ctx.save(); ctx.beginPath(); ctx.rect(s.x, s.y, s.w, s.h); ctx.clip(); }
     else if (s.op === UNCLIP) ctx.restore();
-    else if (s.op === CAMERA) { ctx.scale(s.zoom, s.zoom); ctx.translate(-s.x, -s.y); }
+    else if (s.op === KEEP) {
+      const { width, height } = ctx.canvas;
+      copy ??= document.createElement("canvas").getContext("2d", { alpha: false });
+      if (copy.canvas.width !== width || copy.canvas.height !== height) { copy.canvas.width = width; copy.canvas.height = height; }
+      copy.drawImage(ctx.canvas, 0, 0);
+    } else if (s.op === SLIDE || s.op === COPY) {
+      // Both are in pixels.
+      const from = s.op === SLIDE ? ctx.canvas : copy.canvas;
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.imageSmoothingEnabled = s.op === COPY;
+      ctx.drawImage(from, s.x, s.y, from.width * s.k, from.height * s.k);
+      ctx.restore();
+    } else if (s.op === CAMERA) { ctx.scale(s.zoom, s.zoom); ctx.translate(-s.x, -s.y); }
   }
 }
 

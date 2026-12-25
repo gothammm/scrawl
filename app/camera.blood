@@ -14,8 +14,7 @@ pub fn World.view(w: World) -> Area {
 pub fn World.pan(mut w: World, dx: f64, dy: f64) {
     w.camera.x += dx / w.camera.zoom
     w.camera.y += dy / w.camera.zoom
-    w.stale = true
-    w.stale_over = true
+    w.moves()
 }
 
 /// Zooms, and keeps the place under this spot of the window where it is.
@@ -25,7 +24,8 @@ pub fn World.zoom_to(mut w: World, zoom: f64, sx: f64, sy: f64) {
     w.camera.zoom = z
     w.camera.x = p.x - sx / z
     w.camera.y = p.y - sy / z
-    w.redraw()
+    w.moves()
+    w.stale_panel = true
 }
 
 /// Makes this area fill the window, as far as that is at most as large as `most`.

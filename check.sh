@@ -9,7 +9,7 @@ blood --db .blood/server build server --release -o checks/out/server & two=$!
 wait $one
 wait $two
 case ${1:-all} in
-  all) set -- editing arranging tying files modes touch touch-pad formats keeping drawings sharing breaks ;;
+  all) set -- editing arranging tying gliding files modes touch touch-pad formats keeping drawings sharing breaks ;;
   pictures) set -- board dark phone ;;
   speed) exec checks/out/checks speed ;;
 esac

@@ -4,11 +4,17 @@ namespace scrawl
 /// The colour of handles and everything else that is not part of the drawing.
 priv fn accent(dark: bool) -> u32 { if dark { 0xff5fd6c8 } else { 0xff0b8a7d } }
 
-/// The drawing itself, as far as the window shows it.
-pub fn World.ink_scene(mut w: World, mut ink: Ink) {
+/// The drawing itself, as far as the window shows it. Gives how many shapes that are.
+pub fn World.ink_scene(mut w: World, mut ink: Ink) -> u64 {
     let c = w.camera
-    let view = w.view()
-    ink.box(Area { x1: c.w, y1: c.h }, 0.0)
+    w.ink_part(mut ink, c, Area { x1: c.w, y1: c.h })
+}
+
+/// One part of the window, when it is at `c`.
+pub fn World.ink_part(mut w: World, mut ink: Ink, c: Camera, part: Area) -> u64 {
+    let view = Area { x0: c.x + part.x0 / c.zoom, y0: c.y + part.y0 / c.zoom, x1: c.x + part.x1 / c.zoom, y1: c.y + part.y1 / c.zoom }
+    let many: u64 = 0
+    ink.box(part, 0.0)
     ink.fill(shade(w.paper, w.dark))
     if w.grid { w.ink_grid(mut ink) }
     ink.nums3(CAMERA, c.zoom, c.x, c.y)
@@ -19,6 +25,7 @@ pub fn World.ink_scene(mut w: World, mut ink: Ink) {
         if !w.extent(s).grown(s.thick * 2.0 + 24.0).meets(view) { continue }
         clip = w.clip_to(mut ink, clip, s.frame)
         w.play(mut ink, i, if s.doomed { 0.2 } else { 1.0 })
+        many += 1
     }
     if clip != 0 { ink.words.push(UNCLIP) }
     for i in 0..w.count {
@@ -28,6 +35,7 @@ pub fn World.ink_scene(mut w: World, mut ink: Ink) {
         ink.stroke(faint(if w.dark { 0xffaaaaaa } else { 0xff999999 }, if s.doomed { 0.3 } else { 1.0 }), 1.5 / c.zoom, 0.0, 0.0)
         ink.write(PLAIN_FONT.to_u32(), 14.0 / c.zoom, if w.dark { 0xffaaaaaa } else { 0xff888888 }, s.x, s.y - 7.0 / c.zoom, w.text_of(s.text))
     }
+    many
 }
 
 pub fn Ink.nums3(mut k: Ink, op: u32, a: f64, b: f64, c: f64) {
@@ -291,7 +299,8 @@ pub fn World.pass(mut w: World, now: f64) -> u32 {
         w.stale_over = true
         out += 8
     }
-    if w.stale { out += 1 }
+    if w.comes_to_rest() { out = out | 8 }
+    if w.stale || w.moved { out += 1 }
     if w.stale || w.stale_over { out += 2 }
     if w.stale_panel { out += 4 }
     if w.unsaved { out += 16 }

@@ -49,7 +49,7 @@ async function start(tool) {
     for (const c of [scene, over]) {
       c.canvas.width = Math.round(innerWidth * ratio); c.canvas.height = Math.round(innerHeight * ratio);
     }
-    tool.window(innerWidth, innerHeight);
+    tool.window(innerWidth, innerHeight, ratio);
     if (!$("words").hidden) placeWords();
     app.wake();
   }
@@ -75,8 +75,9 @@ async function start(tool) {
     if (app.busy) return;
     const news = tool.pass(now);
     if (news & 1 || changed) {
+      const orders = tool.scene(changed);
       changed = false; turn++;
-      draw(scene, tool.scene());
+      draw(scene, orders);
       if (shapes.size > 4000) for (const [key, s] of shapes) if (s.turn < turn - 60) shapes.delete(key);
     }
     if (news & 2) {

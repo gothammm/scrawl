@@ -11,6 +11,7 @@ priv fn play(mut p: Page, name: str, switch: Switch) needs { Machine } fails { B
         "editing" => editing(mut p)?,
         "arranging" => arranging(mut p)?,
         "tying" => tying(mut p)?,
+        "gliding" => gliding(mut p)?,
         "files" => files(mut p)?,
         "modes" => modes(mut p)?,
         "touch" => touch(mut p, true)?,
