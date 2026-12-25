@@ -3,13 +3,14 @@
 #
 #   ./test.sh -k arrow
 #
-# A whole drawing lives in one record of several megabytes, so they need a larger stack.
+# Each has a store of its own, because two runs in one store stop each other. A whole drawing lives in one record of
+# several megabytes, so they need a larger stack.
 set -eu
 cd "$(dirname "$0")"
 ulimit -s 65520
 mkdir -p checks/out
 blood test app --release "$@" > checks/out/test-app.txt 2>&1 & app=$!
-blood test server --release "$@" > checks/out/test-server.txt 2>&1 & server=$!
+blood --db .blood/server test server --release "$@" > checks/out/test-server.txt 2>&1 & server=$!
 bad=0
 wait $app || bad=1
 wait $server || bad=1

@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")"
 mkdir -p checks/out
 blood build checks --release -o checks/out/checks & one=$!
-blood build server --release -o checks/out/server & two=$!
+blood --db .blood/server build server --release -o checks/out/server & two=$!
 wait $one
 wait $two
 case ${1:-all} in
