@@ -133,6 +133,8 @@ priv fn share_at(mut p: Page, url: str) needs { Room } fails { Broken } {
     p.go()?
     p.box("r", 500, 300)?
     p.box("d", 700, 300)?
+    let alone = p.hidden("#me")?
+    p.ok("nobody needs a name alone", alone)
     let (edit, view) = p.share()?
     p.state_is("a", "Shared")?
     p.shot("t10_share")?
@@ -202,6 +204,26 @@ priv fn together(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     a.press("#share-dialog [data-close]")?
     b.meets("Ada can edit")?
     a.key("Escape")?
+    // One's own name is there too, and can be changed where it is.
+    let mine = b.get<bool>("document.getElementById('me').textContent==='BBen'&&!document.getElementById('me').hidden")?
+    b.ok("b sees its own name", mine)
+    b.press("#me")?
+    b.until("b is asked for another name", "document.getElementById('question').open&&document.getElementById('question-input').value==='Ben'")?
+    b.write("Bob")?
+    b.shot("t18_name")?
+    b.key("Enter")?
+    a.meets("Bob can edit")?
+    b.until("b has the new name", "document.getElementById('me').title.startsWith('You are Bob.')")?
+    b.press("#me")?
+    b.write("Nobody")?
+    b.press("#question-no")?
+    b.calm()?
+    let same = b.get<bool>("document.getElementById('me').title.startsWith('You are Bob.')")?
+    b.ok("calling it off changes nothing", same)
+    b.press("#me")?
+    b.write("Ben")?
+    b.key("Enter")?
+    a.meets("Ben can edit")?
     b.move_to((900, 640))?
     a.until("a sees where b points", "$DOTS('over')>150")?
     b.key("r")?
