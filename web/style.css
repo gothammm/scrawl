@@ -115,7 +115,7 @@ html:not([data-ready]) .chrome { visibility: hidden; }
 #leave-view { top: calc(max(12px, env(safe-area-inset-top)) + 4px); bottom: auto; right: calc(var(--gap) + 54px); background: var(--main); color: var(--main-ink); font-weight: 700; }
 .zen .chrome { opacity: 0; pointer-events: none !important; }
 .zen .chrome * { pointer-events: none !important; }
-.view #tools, .view:not(.guest) #share > :not(#menu-button), .view #panel, .view #library, .guest #library-button { display: none; }
+.view #tools, .view:not(.guest) #share > :not(#menu-button, #people), .view #panel, .view #library, .guest #library-button { display: none; }
 .guest #share { grid-column: -2; }
 .guest #steps, .view #style-group { display: none !important; }
 
@@ -203,6 +203,19 @@ dialog .row.end { justify-content: flex-end; }
 #palette-list li small { color: var(--soft); }
 #palette-list li kbd { margin-left: auto; }
 #palette-list li[aria-selected="true"] { background: var(--on); color: var(--on-ink); }
+#people { display: flex; margin: 0 4px 0 2px; }
+#people[hidden] { display: none; }
+.face { display: grid; place-items: center; width: 30px; height: 30px; min-width: 0; min-height: 0; padding: 0; margin-left: -6px; border: 2px solid var(--card); border-radius: 50%; background: var(--soft); color: #fff; font-size: 13px; font-weight: 700; line-height: 1; }
+.face:first-child { margin-left: 0; }
+.face svg { width: 16px; height: 16px; }
+.face.draws { animation: draws 1s ease-in-out infinite alternate; }
+@keyframes draws { to { transform: translateY(-3px); } }
+@media (hover: hover) { button.face:not(:disabled):hover { filter: brightness(1.15); } }
+#join-dialog { width: 380px; }
+#join-dialog p { margin: 8px 0 0; color: var(--soft); }
+#join-dialog label { display: block; margin-top: 14px; font-weight: 700; }
+#join-dialog input { width: 100%; height: 40px; margin-top: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; background: none; -webkit-user-select: text; user-select: text; }
+#join-dialog .row { margin-top: 16px; }
 #share-dialog { width: 460px; }
 #share-dialog p { margin: 10px 0 0; color: var(--soft); }
 #share-dialog .row { margin-top: 16px; }
@@ -278,4 +291,4 @@ dialog .row.end { justify-content: flex-end; }
 @media (max-height: 500px) and (max-width: 960px) {
   #welcome h1 { font-size: 36px; } #welcome ul { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

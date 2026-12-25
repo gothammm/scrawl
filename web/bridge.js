@@ -85,6 +85,12 @@ export async function load() {
     unsent: () => blood.app_unsent(...w) === 1,
     shareOut: () => bytes((at, long) => blood.app_share_out(...w, at, long)),
     shareIn: (text, forget) => blood.app_share_in(...w, ...put(input, text), forget ? 1 : 0),
+    me: (id, name) => blood.app_me(...w, id, ...put(input, name)),
+    away: () => blood.app_away(...w),
+    greet: () => blood.app_greet(...w),
+    hereOut: () => bytes((at, long) => blood.app_here_out(...w, at, long)),
+    hereIn: (text) => blood.app_here_in(...w, ...put(input, text)),
+    people: () => JSON.parse(bytes((at, long) => blood.app_people(...w, at, long))),
     save(only, files) {
       const text = put(more, files);
       return bytes((at, long) => blood.app_save(...w, only ? 1 : 0, ...text, at, long));

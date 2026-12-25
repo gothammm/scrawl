@@ -222,6 +222,7 @@ pub fn World.drag(mut w: World, id: u32, sx: f64, sy: f64, press: f64, mods: u32
         return 0
     }
     if w.hand.down && id != w.hand.finger0 { return 0 }
+    w.hand_away = false
     let p = w.to_drawing(sx, sy)
     let dx = sx - w.hand.sx
     let dy = sy - w.hand.sy

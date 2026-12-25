@@ -3,6 +3,7 @@
 //
 // A board is opened by its link, /b/ and a secret. It stays in the address while the board is open, so that it can be
 // opened again, kept as a bookmark and gone back to. The server's log leaves it out.
+import { el, icon } from "./ui.js";
 import * as store from "./store.js";
 
 const $ = (id) => document.getElementById(id);
@@ -32,19 +33,73 @@ export function buildLive(app) {
     if (!answer.ok) throw new Refused(answer.status);
     return answer;
   }
+  // ── Who is here ──
+  // Who has the board open tell each other what they are called, where they point, and what they are drawing before it
+  // is finished. See `app/here.blood`.
+  const me = 1 + Math.floor(Math.random() * 4294967294);
+  let name = store.choices.read("me", null);
+  /// A file of one's own that the command-line tool shows, where nobody needs to ask.
+  const own = new URLSearchParams(location.search).has("own");
+  if (name !== null || own) tool.me(me, name ?? "");
+  function call(text) { name = text.trim(); store.choices.write("me", name); tool.me(me, name); app.wake(); say(); }
+  /// Tells the others what is new, when it is time for that.
+  function say() {
+    const b = now;
+    if (!b?.joined || b.saying || Date.now() < (b.silent ?? 0)) return;
+    const text = tool.hereOut();
+    if (!text) return;
+    b.saying = true;
+    ask(b.c.secret, "POST", "/here", { body: text, type: JSON_TYPE, signal: AbortSignal.timeout(10000) })
+      .catch(() => { b.silent = Date.now() + 3000; }).finally(() => { b.saying = false; if (b === now) app.wake(); });
+  }
+  function hear(text) { tool.pass(performance.now()); tool.hereIn(text); app.wake(); }
+  // While nothing is drawn there are no frames, and time still passes.
+  setInterval(() => { if (now?.joined) { if (tool.pass(performance.now())) app.wake(); say(); } }, 1000);
+  function bye(b) {
+    if (b?.joined) ask(b.c.secret, "POST", "/here", { body: JSON.stringify({ id: me, gone: true }), type: JSON_TYPE, keepalive: true }).catch(() => {});
+  }
+  addEventListener("pagehide", () => bye(now));
+  addEventListener("pageshow", (e) => { if (e.persisted) tool.greet(); });
+  function showPeople() {
+    const all = tool.people(), most = matchMedia("(max-width: 860px)").matches ? 2 : 5, some = all.length > most ? all.slice(0, most - 1) : all, rest = all.slice(some.length);
+    const about = (p) => `${p.name} ${p.about}`;
+    $("people").replaceChildren(
+      ...some.map((p) => {
+        const face = el("button", { class: `face${p.draws ? " draws" : ""}`, title: p.points ? `${about(p)}. Click to go there.` : about(p), "aria-label": about(p), onclick: () => app.act(`visit:${p.id}`) }, p.agent ? icon("bot") : [...p.name][0].toUpperCase());
+        face.style.background = p.colour;
+        return face;
+      }),
+      ...(rest.length ? [el("span", { class: "face", title: rest.map(about).join("\n") }, `+${rest.length}`)] : []));
+    $("people").hidden = !all.length;
+  }
+  /// Whoever comes to a board of somebody else says what they are called, once.
+  function askName() {
+    if (name !== null || own || $("join-dialog").open) return;
+    $("join-name").value = "";
+    $("join-dialog").showModal();
+    $("join-name").focus();
+  }
+  $("join-form").addEventListener("submit", () => call($("join-name").value));
+  // Without an answer it is a guest, and is asked again next time.
+  $("join-dialog").addEventListener("close", () => { if (name === null) { name = ""; tool.me(me, ""); say(); } });
+  $("share-name").addEventListener("change", () => call($("share-name").value));
+
   const pause = (b, time) => new Promise((done) => { b.wake = done; setTimeout(done, time); });
   const nameOf = (text) => [...text.matchAll(/"fileId":"([^"]+)"/g)].map((m) => m[1]);
 
   // ── The connection ──
   function join(c, first) {
-    leave();
+    leave(now?.moved);
     now = { c, first, fresh: first !== undefined, joined: false, edit: false, ready: false, seq: -1, inbox: [], sent: new Set(), tries: 0, since: 0 };
     keepUp(now);
+    if (now.fresh) { if (name === null) tool.me(me, ""); } else askName();
     app.state();
   }
-  function leave() {
+  /// With `gone`, the server knows nothing of the board any more, so nobody is told.
+  function leave(gone) {
     const b = now;
     now = null;
+    if (!gone) bye(b);
     if (b) { b.line?.abort(); clearTimeout(b.later); clearTimeout(b.soon); b.wake?.(); }
   }
   /// Stays connected until the board is left.
@@ -91,6 +146,8 @@ export function buildLive(app) {
       if (b !== now) return;
       b.forget = false;
       for (const name of nameOf(text)) b.sent.add(name);
+      // Some may have come or gone meanwhile.
+      tool.greet();
       b.inbox.unshift({ seq: whole.seq, name: whole.name, text, all: true, forget });
     }
     drain(b);
@@ -110,6 +167,7 @@ export function buildLive(app) {
         for (let end; (end = text.indexOf("\n\n")) >= 0; text = text.slice(end + 2)) {
           const lines = text.slice(0, end).split("\n"), of = (key) => lines.find((l) => l.startsWith(`${key}: `))?.slice(key.length + 2);
           if (of("event") === "over") { if (!b.moving) over(b); return; }
+          if (of("event") === "here") { if (b.joined) hear(of("data")); continue; }
           if (of("event") !== "change") continue;
           const data = of("data"), { seq, name } = JSON.parse(data);
           b.inbox.push({ seq, name, text: data });
@@ -234,7 +292,7 @@ export function buildLive(app) {
   function closeDialogs() { $("share-dialog").close(); $("agent-dialog").close(); }
   async function over(b) {
     if (b !== now) return;
-    leave();
+    leave(true);
     tool.unshare();
     closeDialogs();
     await forget(b.c);
@@ -288,6 +346,7 @@ export function buildLive(app) {
     try { return await (await ask(b.c.secret, "GET", "/links")).json(); } catch (e) { if (e.status !== 403) throw e; return { view: b.c.secret }; }
   }
   async function openDialog() {
+    $("share-name").value = name ?? "";
     if (!now) { showParts(false); $("share-dialog").showModal(); return; }
     const b = now;
     let links;
@@ -360,7 +419,7 @@ export function buildLive(app) {
     let links;
     try { links = await (await ask(b.c.secret, "POST", "/links")).json(); } finally { b.moving = false; }
     if (b !== now) return;
-    b.c.secret = links.edit;
+    b.c.secret = links.edit; b.moved = true;
     join(b.c);
     now.edit = true;
     app.address(true);
@@ -374,7 +433,7 @@ export function buildLive(app) {
     for (const name of nameOf(tool.save(false, "{}"))) await app.files.imageFile(name);
     b.moving = true;
     try { await ask(b.c.secret, "DELETE", "").catch((e) => { if (e.status !== 404) throw e; }); } catch (e) { b.moving = false; throw e; }
-    if (b === now) { leave(); tool.unshare(); await forget(b.c); }
+    if (b === now) { leave(true); tool.unshare(); await forget(b.c); }
     $("share-dialog").close();
     ui.note("Sharing stopped. The drawing is now only on this device.", 6000);
   }));
@@ -427,5 +486,5 @@ export function buildLive(app) {
 
   /// What to say about it next to the name.
   const state = () => (!now ? "" : now.ready ? (now.edit ? "Shared" : "View only") : now.tries ? "Offline" : "Connecting");
-  return { join, leave, changed, image, rename, openLink, explain, openDialog, openAgent, unsent, flush, state };
+  return { say, showPeople, join, leave, changed, image, rename, openLink, explain, openDialog, openAgent, unsent, flush, state };
 }

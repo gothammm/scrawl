@@ -20,6 +20,8 @@ priv struct Visitor {
     seen: u64
     /// Requests, new boards and loaded bytes.
     asks: Pail = Pail { left: 200.0, most: 200.0, per_second: 15.0 }
+    /// Where they point, which comes many times a second. An office can be one visitor.
+    shows: Pail = Pail { left: 400.0, most: 400.0, per_second: 120.0 }
     boards: Pail = Pail { left: 30.0, most: 30.0, per_second: 0.01 }
     bytes: Pail = Pail { left: 80_000_000.0, most: 80_000_000.0, per_second: 500_000.0 }
 }
@@ -36,6 +38,8 @@ pub service Gate {
     /// Whether this visitor may ask for something now.
     fn may_ask(who: str) -> bool
     fn may_create(who: str) -> bool
+    /// Whether this visitor may tell others where they point now.
+    fn may_show(who: str) -> bool
     /// Notes what was sent to a visitor, and how long the server worked on it. That counts as more requests, because
     /// the server does one thing at a time.
     fn sent(who: str, bytes: u64, ns: u64)
@@ -48,6 +52,7 @@ pub layer Gate.Disk(move dir: str): Gate needs { std.sys.Fs, std.sys.Clock, std.
 
     fn may_ask(who: str) -> bool { book.with() { mut b => b.take(who, 1.0, 0.0) } }
     fn may_create(who: str) -> bool { book.with() { mut b => b.take(who, 0.0, 1.0) } }
+    fn may_show(who: str) -> bool { book.with() { mut b => b.show(who) } }
     fn sent(who: str, bytes: u64, ns: u64) { book.with() { mut b => b.count(dir, who, bytes, ns) } }
     fn is_open() -> bool { book.with() { mut b => b.is_open() } }
 }
@@ -56,6 +61,7 @@ pub layer Gate.Disk(move dir: str): Gate needs { std.sys.Fs, std.sys.Clock, std.
 pub layer Gate.Open: Gate {
     fn may_ask(_who: str) -> bool { true }
     fn may_create(_who: str) -> bool { true }
+    fn may_show(_who: str) -> bool { true }
     fn sent(_who: str, _bytes: u64, _ns: u64) {}
     fn is_open() -> bool { true }
 }
@@ -81,6 +87,7 @@ priv fn Book.visitor(mut b: Book, who: str) -> Visitor needs { std.sys.Clock } {
     let seconds = now.saturating_sub(v.seen).to_f64() / 1_000_000_000.0
     v.asks.fill(seconds)
     v.boards.fill(seconds)
+    v.shows.fill(seconds)
     v.bytes.fill(seconds)
     v.seen = now
     v
@@ -100,6 +107,14 @@ priv fn Book.take(mut b: Book, who: str, asks: f64, boards: f64) -> bool needs {
         v.asks.left -= asks
         v.boards.left -= boards
     }
+    b.put(who, move v)
+    good
+}
+
+priv fn Book.show(mut b: Book, who: str) -> bool needs { std.sys.Clock } {
+    let v = b.visitor(who)
+    let good = v.shows.left >= 1.0 && v.bytes.left > 0.0
+    if good { v.shows.left -= 1.0 }
     b.put(who, move v)
     good
 }
@@ -149,6 +164,8 @@ test "whoever asks too much has to wait" {
             assert !Gate.may_ask("a") && Gate.may_ask("b")
             for _ in 0..30 { assert Gate.may_create("b") }
             assert !Gate.may_create("b") && Gate.may_ask("b")
+            for _ in 0..400 { assert Gate.may_show("b") }
+            assert !Gate.may_show("b") && Gate.may_ask("b")
             Gate.sent("c", 90_000_000, 0)
             assert !Gate.may_ask("c")
             Gate.sent("d", 0, 2_000_000_000)

@@ -80,6 +80,7 @@ pub fn tool(mut p: Page) needs { Desk } fails { Broken } {
     let _ = s.run(["draw", edit.clone(), "Server -> Accounts"])?
     let more = p.more_than(n)?
     p.ok("what the tool draws shows up: $n, then $more", n > 0 && more > n)
+    p.until("and who it was", "!!document.querySelector('#people [title^=\"Command line\"]')")?
     let no = s.run(["draw", view.clone(), "A -> B"])?
     p.ok("a link for viewing is not for drawing: $no", no.contains("only for viewing"))
     let _ = s.run(["export", view.clone(), "-o", "${s.dir}/seen.svg"])?
@@ -87,7 +88,8 @@ pub fn tool(mut p: Page) needs { Desk } fails { Broken } {
 }
 
 priv fn live(mut p: Page, s: Set, plan: str, address: str) needs { Desk } fails { Broken } {
-    p.url = address.clone()
+    // As the tool opens it itself, so that nobody is asked for a name.
+    p.url = "$address?own"
     p.go()?
     p.until("an open file is a live board", "document.getElementById('state').textContent==='Shared'")?
     let n = p.shapes()?.len()

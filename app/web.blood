@@ -111,7 +111,8 @@ pub fn app_over(mut world: [World], mut out: [u32]) -> u32 {
 @export("app_shape")
 pub fn app_shape(mut world: [World], i: u32, mut out: [u32]) -> u32 {
     let ink = Ink {}
-    let s = world[0].shapes[i]
+    let n = i.to_u64()
+    let s = if n < MANY { world[0].shapes[n] } else { world[0].drafts[n - MANY].shape }
     let dark = world[0].dark
     world[0].ink_shape(mut ink, s, dark)
     give_words(mut out, ink.words)
@@ -213,6 +214,35 @@ pub fn app_share_out(mut world: [World], mut out: [u8]) -> u32 {
 
 @export("app_share_in")
 pub fn app_share_in(mut world: [World], text: [u8], forget: u32) -> u32 { world[0].share_in(read(text), forget == 1) }
+
+/// Who this is, for the others. See `here.blood`.
+@export("app_me")
+pub fn app_me(mut world: [World], id: u32, name: [u8]) { world[0].call_me(id, read(name)) }
+
+@export("app_away")
+pub fn app_away(mut world: [World]) { world[0].away() }
+
+@export("app_greet")
+pub fn app_greet(mut world: [World]) { world[0].greet_all() }
+
+/// What to tell the others now, or nothing. It is told only once.
+@export("app_here_out")
+pub fn app_here_out(mut world: [World], mut out: [u8]) -> u32 {
+    let told = world[0].told
+    let text = world[0].here_out()
+    if text.len() > out.len() { world[0].told = told }
+    give(mut out, text)
+}
+
+@export("app_here_in")
+pub fn app_here_in(mut world: [World], text: [u8]) { world[0].here_in(read(text)) }
+
+@export("app_people")
+pub fn app_people(mut world: [World], mut out: [u8]) -> u32 {
+    let text = world[0].people_text()
+    world[0].stale_people = text.len() > out.len()
+    give(mut out, text)
+}
 
 // ── Files, the clipboard and pictures ──
 

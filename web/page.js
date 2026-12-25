@@ -87,8 +87,10 @@ async function start(tool) {
       draw(over, tool.over());
       if (!$("words").hidden) placeWords();
     }
+    if (news & 32) app.live.showPeople();
     if (news & 4) refresh();
     if (news & 16) { keepSoon(); app.live.changed(); }
+    app.live.say();
     measure();
     if (news & 8) app.wake();
   }
@@ -199,6 +201,8 @@ async function start(tool) {
     tool.up(id(e), e.clientX, e.clientY);
     after();
   });
+  // Others see where the mouse is, until it leaves the window. A finger stays where it was last.
+  document.documentElement.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && !pressed) { tool.away(); app.wake(); } });
   board.addEventListener("wheel", (e) => {
     e.preventDefault();
     const by = e.deltaMode === 1 ? 20 : e.deltaMode === 2 ? innerHeight : 1;

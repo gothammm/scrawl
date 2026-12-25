@@ -49,6 +49,8 @@ pub service Boards {
     fn whole(pass: Pass) -> str from {} fails { bl.Fail }
     /// Makes changes, and tells everyone who has the board open. Gives their number in the order of all changes.
     fn change(pass: Pass, message: str) -> u64 fails { bl.Fail }
+    /// Tells everyone who has the board open where somebody points and what they are drawing. It is not kept.
+    fn here(pass: Pass, message: str) -> u64 fails { bl.Fail }
     fn rename(pass: Pass, name: str) fails { bl.Fail }
     /// A block of ids that nobody else gets.
     fn block(pass: Pass) -> u32 fails { bl.Fail }
@@ -110,6 +112,11 @@ pub layer Boards.Disk(move dir: str, days: i64): Boards needs { Machine } fails 
     fn change(pass: Pass, message: str) -> u64 fails { bl.Fail } {
         let r: Result<u64, bl.Fail> = shelf.with({ mut s => try s.change(dir, pass, message) })
         r?
+    }
+    fn here(pass: Pass, message: str) -> u64 fails { bl.Fail } {
+        let text = Easel.sort_here(message, pass.edit) ?? fail .BadRequest
+        let _ = bl.Live.send(pass.topic, "here", text)
+        text.len()
     }
     fn rename(pass: Pass, name: str) fails { bl.Fail } {
         let r: Result<(), bl.Fail> = shelf.with({ mut s => try s.rename(dir, pass, name) })

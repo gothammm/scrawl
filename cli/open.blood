@@ -11,6 +11,7 @@ pub layer Saving(board: str, path: str): server.Boards needs { server.Boards, se
         if pass.board == board { save(pass, path) }
         n
     }
+    fn here(pass: server.Pass, message: str) -> u64 fails { bl.Fail } { server.Boards.here(pass, message)? }
     fn rename(pass: server.Pass, name: str) fails { bl.Fail } { server.Boards.rename(pass, name)? }
     fn block(pass: server.Pass) -> u32 fails { bl.Fail } { server.Boards.block(pass)? }
     fn image(pass: server.Pass, name: str) -> str fails { bl.Fail } { server.Boards.image(pass, name)? }
@@ -119,8 +120,10 @@ pub fn open(args: Args, site: str, mut w: scrawl.World) needs { std.sys.Host, ht
                 std.sys.Fs.make_dir_all("$own/saved")?
                 std.sys.Fs.write_atomic(last_of(target), sum_of(std.sys.Fs.read_text(target)?))?
                 std.sys.Fs.write_durable(note, address, .Ordered)?
-                std.sys.Stdio.eprintln("$target is open at $address\nIt is saved as you draw. Stop with Ctrl+C.")
-                if !quiet { browse(address) }
+                // Whoever opens it here is not asked for a name.
+                let own_address = "$address?own"
+                std.sys.Stdio.eprintln("$target is open at $own_address\nIt is saved as you draw. Stop with Ctrl+C.")
+                if !quiet { browse(own_address) }
                 let ended: Option<()> = try { provide { Saving(pass.board.clone(), path) } { provide { server.App(site) } { serve(port)? } } }
                 std.sys.Fs.remove(note) ?? ()
                 server.Boards.remove(pass) ?? ()

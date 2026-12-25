@@ -1,0 +1,118 @@
+namespace scrawl
+
+/// Lets one see what the other has to say. Gives the message.
+priv fn meet(mut a: World, mut b: World, now: f64) -> str {
+    let _ = a.pass(now)
+    let _ = b.pass(now)
+    let text = a.here_out()
+    if text != "" { b.here_in(text) }
+    text
+}
+
+/// Two people with the same empty board open.
+priv fn both(mut a: World, mut b: World) {
+    let d = desk()
+    joined(mut a, d, 1)
+    joined(mut b, d, 2)
+    a.call_me(5, "Ada")
+    b.call_me(6, "  Ben\n")
+}
+
+test "people see each other's names and pointers" {
+    let a = someone()
+    let b = someone()
+    names(mut a[0], mut b[0])
+}
+
+priv fn names(mut a: World, mut b: World) {
+    both(mut a, mut b)
+    assert meet(mut a, mut b, 1000.0).contains("\"hello\":true")
+    assert b.people_text().contains("\"name\":\"Ada\"") && b.people_text().contains("\"points\":false")
+    // Whoever is greeted answers in a moment, and nobody goes on for ever.
+    assert meet(mut b, mut a, 2000.0) != ""
+    assert a.people_text().contains("\"name\":\"Ben\"")
+    assert meet(mut a, mut b, 4000.0) != ""
+    assert meet(mut b, mut a, 6000.0) == "" && meet(mut a, mut b, 6000.0) == ""
+    let _ = a.drag(1, 300.0, 200.0, 0.0, 0)
+    assert meet(mut a, mut b, 7000.0).contains("\"x\":")
+    let p = b.people[0]
+    assert p.points && p.id == 5 && b.pass(7010.0) & 2 != 0
+    // Not more often than others can use.
+    let _ = a.drag(1, 301.0, 200.0, 0.0, 0)
+    assert meet(mut a, mut b, 7010.0) == ""
+    let _ = a.drag(1, 400.0, 200.0, 0.0, 0)
+    assert meet(mut a, mut b, 7500.0) != ""
+    // The pointer moves there, and does not jump.
+    let first = b.pointer_of(b.people[0]).x
+    let _ = b.pass(7550.0)
+    let then = b.pointer_of(b.people[0]).x
+    let _ = b.pass(7700.0)
+    assert first < then && then < b.pointer_of(b.people[0]).x
+    a.away()
+    assert meet(mut a, mut b, 8000.0) != "" && !b.people[0].points
+    b.here_in("{\"id\":5,\"gone\":true}")
+    assert b.people_text() == "[]"
+    // Those who are not heard of any more go too.
+    b.here_in("{\"id\":9,\"name\":\"Cleo\"}")
+    let _ = b.pass(8000.0 + GONE_AFTER + 1.0)
+    assert b.people_len == 0
+}
+
+test "what somebody draws is seen before it is finished" {
+    let a = someone()
+    let b = someone()
+    drafts(mut a[0], mut b[0])
+}
+
+priv fn drafts(mut a: World, mut b: World) {
+    both(mut a, mut b)
+    let _ = meet(mut a, mut b, 1000.0)
+    let _ = meet(mut b, mut a, 2000.0)
+    let _ = meet(mut a, mut b, 3000.0)
+    a.act("rectangle")
+    a.down(1, 0, 300.0, 300.0, 0.5, 0, 0)
+    let _ = a.drag(1, 400.0, 380.0, 0.5, 0)
+    assert meet(mut a, mut b, 4000.0).contains("\"put\":[{")
+    assert b.drafts_len == 1 && b.count == 0 && b.people_text().contains("is drawing")
+    let id = b.drafts[0].shape.id
+    let wide = b.drafts[0].shape.w
+    let _ = a.drag(1, 500.0, 380.0, 0.5, 0)
+    let _ = meet(mut a, mut b, 5000.0)
+    assert b.drafts_len == 1 && b.drafts[0].shape.w > wide
+    // As long as it stays as it is, it is only told again now and then.
+    assert !meet(mut a, mut b, 5500.0).contains("put")
+    assert meet(mut a, mut b, 5000.0 + DRAFT_BEAT + 10.0).contains("put")
+    a.up(1, 500.0, 380.0)
+    // It stays until the change itself is there.
+    assert !meet(mut a, mut b, 9000.0).contains("put") && b.drafts_len == 1
+    let text = a.share_out()
+    assert b.share_in(text, false) == 1 && b.drafts_len == 0 && b.find(id) < MANY
+    let _ = a.share_in(text, false)
+    assert meet(mut a, mut b, 9500.0).contains("\"put\":[]")
+
+    // Words lie in a place of their own, and what is dropped makes room.
+    let words = "{\"id\":\"s99\",\"type\":\"text\",\"x\":1,\"y\":1,\"text\":\"Half a wo\"}"
+    let line = "{\"id\":\"s98\",\"type\":\"freedraw\",\"points\":[[0,0],[5,5],[9,2]]}"
+    let letters = b.letters_len
+    b.here_in("{\"id\":7,\"name\":\"C\",\"put\":[$line]}")
+    b.here_in("{\"id\":8,\"name\":\"D\",\"put\":[$words]}")
+    assert b.drafts_len == 2 && b.letters_len == letters && b.draft_points == 3 && b.draft_letters == 9
+    b.here_in("{\"id\":7,\"name\":\"C\",\"put\":[]}")
+    assert b.drafts_len == 1 && b.draft_points == 0 && std.text.from_utf8_lossy(b.text_of(b.drafts[0].shape.text)) == "Half a wo"
+    // One that is not heard of again does not stay.
+    let _ = b.pass(9500.0 + DRAFT_LASTS + 10.0)
+    for _ in 0..500 { b.here_in("{\"id\":8,\"name\":\"D\",\"put\":[$words,$words,$words]}") }
+    assert b.drafts_len == 3 && b.draft_letters == 27
+    b.unshare()
+    assert b.drafts_len == 0 && b.people_len == 0
+}
+
+test "names are short and on one line" {
+    assert good_name("  A\n\tb ") == "A  b" && good_name("") == ""
+    assert good_name("ééééééééééééééééééééééééééééééééééé").len() <= LONG_NAME
+    let one = agent_here("Claude", "x", ["{\"put\":[{\"x\":10,\"y\":20,\"width\":100,\"height\":50},{\"x\":-90,\"y\":900,\"width\":10,\"height\":10}]}"])
+    assert one.contains("\"agent\":true") && one.contains("\"x\":124") && one.contains("\"y\":45")
+    let none: Vec<str> = []
+    assert agent_here("Claude", "x", none) != agent_here("Claude", "y", none) && !agent_here("Claude", "x", none).contains("\"x\"")
+    assert !agent_here("Claude", "x", ["", "{\"put\":7}", "{\"put\":[]}"]).contains("\"x\"")
+}

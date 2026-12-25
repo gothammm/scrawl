@@ -24,11 +24,15 @@ const open=IDBFactory.prototype.open;IDBFactory.prototype.open=function(...a){co
 const begin=IDBDatabase.prototype.transaction;IDBDatabase.prototype.transaction=function(...a){const t=begin.apply(this,a);until(t,['complete','abort','error']);return t};
 for(const name of ['readAsText','readAsDataURL','readAsArrayBuffer']){const was=FileReader.prototype[name];FileReader.prototype[name]=function(...a){until(this,['loadend']);return was.apply(this,a)}}
 const blob=HTMLCanvasElement.prototype.toBlob;HTMLCanvasElement.prototype.toBlob=function(f,...a){during(new Promise(r=>blob.call(this,b=>{try{f(b)}finally{r()}},...a)))};
+// A dialog tells the page a moment after it was closed.
+const shown=new Set(),show=HTMLDialogElement.prototype.showModal;
+HTMLDialogElement.prototype.showModal=function(){show.call(this);if(!shown.has(this)){shown.add(this);this.addEventListener('close',()=>timer(()=>{if(!this.open)shown.delete(this)}))}};
+const closing=()=>[...shown].some(d=>!d.open&&d.isConnected);
 window.CALM={
  hold(yes){held=yes?now():null},
  // A page in the background gets no frames, so nothing waits for them there.
  left:()=>`${timers.size} timers, ${document.hidden?0:frames.size} frames, ${busy} others`,
- async wait(most){const end=clock()+most;for(let quiet=0;quiet<3&&clock()<end;){await new Promise(r=>timer(r,4));quiet=timers.size||busy||(!document.hidden&&frames.size)?0:quiet+1}more+=600;return clock()<end}
+ async wait(most){const end=clock()+most;for(let quiet=0;quiet<3&&clock()<end;){await new Promise(r=>timer(r,4));quiet=timers.size||busy||closing()||(!document.hidden&&frames.size)?0:quiet+1}more+=600;return clock()<end}
 }})()"#
 
 /// The longest that anything here may take. Only a page that is stuck gets there.

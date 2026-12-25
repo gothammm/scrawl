@@ -149,6 +149,13 @@ pub fn Place.load_pictures(mut p: Place, mut w: scrawl.World) needs { http.Clien
     }
 }
 
+/// Shows whoever has the board open who draws on it, and where. Nothing depends on it, and older servers do not know it.
+pub fn Place.announce(p: Place, by: str, changes: [str]) needs { std.sys.Env, http.Client } {
+    if p.home == "" { return }
+    let own = std.sys.Env.var_non_empty("SCRAWL_NAME") ?? by.clone()
+    let _ = try ask(p.home, p.secret, .Post, "/api/board/here", scrawl.agent_here(own, p.secret, changes))
+}
+
 /// Keeps what was drawn.
 pub fn Place.keep(p: Place, mut w: scrawl.World, messages: [str]) needs { Here } fails { Oops } {
     if p.home != "" { p.send(messages)? } else { write(p.path, std.bytes.of_str(w.save(false, server.files_json(p.pictures))))? }

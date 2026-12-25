@@ -4,6 +4,8 @@ namespace server
 pub service Easel {
     /// Takes a message apart. `.None` when it is none.
     fn sort_out(text: str) -> Option<scrawl.Message> from {}
+    /// Reads what somebody with a board open says about themselves, and leaves out what does not belong there.
+    fn sort_here(text: str, edit: bool) -> Option<str> from {}
     /// What is on a board, in words for an agent.
     fn tell(whole: str) -> str from {}
     /// Draws on a board what an agent asks for, or lays out what is there. `block` is a block of ids of its own.
@@ -21,6 +23,11 @@ pub layer Easel.One(fonts: str): Easel needs { std.sys.Fs, std.sys.Clock } {
     let world: std.sync.Mutex<Vec<scrawl.World>> = new_world(letters)
 
     fn sort_out(text: str) -> Option<scrawl.Message> { world.with() { mut w => w[0].sort_out(text) } }
+    fn sort_here(text: str, edit: bool) -> Option<str> {
+        let out: Option<str> = .None
+        world.with() { mut w => out = w[0].sort_here(text, edit) }
+        out
+    }
     fn tell(whole: str) -> str {
         let out = ""
         world.with() { mut w => out = tell_board(mut w[0], whole) }

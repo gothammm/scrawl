@@ -19,13 +19,29 @@ pub fn World.ink_part(mut w: World, mut ink: Ink, c: Camera, part: Area) -> u64 
     if w.grid { w.ink_grid(mut ink) }
     ink.nums3(CAMERA, c.zoom, c.x, c.y)
     let clip: u32 = 0
-    for i in 0..w.count {
+    // What somebody else is changing is shown as they have it.
+    let drafts = w.draft_places()
+    let all = w.count
+    for i in 0..all {
         let s = w.shapes[i]
+        let k = i
+        if drafts.lookup(s.id) is .Some(d) {
+            s = w.drafts[d].shape
+            k = MANY + d
+            let _ = drafts.remove(s.id)
+        }
         if s.id == w.writing || s.kind == FRAME { continue }
         if !w.extent(s).grown(s.thick * 2.0 + 24.0).meets(view) { continue }
         clip = w.clip_to(mut ink, clip, s.frame)
-        w.play(mut ink, i, if s.doomed { 0.2 } else { 1.0 })
+        w.play(mut ink, k, if s.doomed { 0.2 } else { 1.0 })
         many += 1
+    }
+    // New ones lie on top until they are finished.
+    for d in 0..w.drafts_len {
+        let s = w.drafts[d].shape
+        if !drafts.contains(s.id) || s.kind == FRAME { continue }
+        clip = w.clip_to(mut ink, clip, s.frame)
+        w.play(mut ink, MANY + d, 1.0)
     }
     if clip != 0 { ink.words.push(UNCLIP) }
     for i in 0..w.count {
@@ -57,7 +73,7 @@ priv fn World.clip_to(mut w: World, mut ink: Ink, clip: u32, frame: u32) -> u32 
 
 /// Tells the page to draw a shape, which it asks for by its place when its look is new to it.
 priv fn World.play(mut w: World, mut ink: Ink, i: u64, share: f64) {
-    let s = w.shapes[i]
+    let s = if i < MANY { w.shapes[i] } else { w.drafts[i - MANY].shape }
     let look = w.look_of(s)
     ink.words.push(PLAY)
     ink.words.push(i.to_u32())
@@ -137,6 +153,7 @@ pub fn World.ink_over(mut w: World, mut ink: Ink) {
         ink.stroke(if w.dark { 0xffcccccc } else { 0xff666666 }, 1.5, 0.0, 0.0)
     }
     w.ink_sparks(mut ink, main)
+    w.ink_people(mut ink)
 }
 
 /// Adds a corner of a path that is given in the drawing's measure.
@@ -300,6 +317,8 @@ pub fn World.pass(mut w: World, now: f64) -> u32 {
         out += 8
     }
     if w.comes_to_rest() { out = out | 8 }
+    if w.pass_here() { out = out | 8 }
+    if w.stale_people { out += 32 }
     if w.stale || w.moved { out += 1 }
     if w.stale || w.stale_over { out += 2 }
     if w.stale_panel { out += 4 }

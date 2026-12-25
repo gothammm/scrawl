@@ -48,6 +48,8 @@ test "odd messages neither stop the server nor spoil a board" {
                 let status = ask("POST", "/api/board/changes", links.edit, text).status
                 assert status == 200 || status == 400
                 let _ = ask("POST", "/api/board/name", links.edit, text)
+                let shown = ask("POST", HERE, links.edit, text.replace("\"by\":3", "\"id\":3,\"x\":1e999,\"y\":null")).status
+                assert shown == 204 || shown == 400
                 let _ = ask("POST", "/api/boards", "", text)
                 let _ = bl.Web.respond(bl.Req.post("/mcp", text.clone()).with_header("content-type", "application/json"))
                 for tool in ["draw", "arrange", "look", "read_board", "create_board"] {

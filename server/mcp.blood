@@ -12,6 +12,7 @@ pub const LOOK_SIZE: f64 = 1200.0
 const GUIDE: str = "Scrawl is a whiteboard for hand-drawn diagrams that people and agents share live. Describe a diagram with `draw`: shapes with text, and arrows that name what they connect with \"from\" and \"to\". Leave out x, y, width and height, and Scrawl sizes and lays out new shapes by their arrows. Give x and y only when places matter; y goes down. Then use `look` to see how it turned out, and fix what overlaps. To begin, use `create_board` with the shapes, and give the edit link to the person you work for. To work on a board that is there, you need its link from a person: there is no list of boards."
 
 const BOARD_ABOUT: str = "The board's link, as you got it from a person or from create_board, or only the secret at its end."
+const BY: str = r#""by":{"type":"string","description":"Your own name, such as Claude or Codex. People who have the board open see who draws."}"#
 const FILE_ABOUT: str = "A drawing on this computer, such as plans/login.scrawl, which draw makes if it is not there yet. Or the link of a shared board."
 
 /// A board with nothing on it.
@@ -98,6 +99,7 @@ pub fn greet(params: std.json.DocNode) -> str {
 priv fn tool(name: str, title: str, about: str, reads: bool, any: bool, fields: str, needed: str) -> str {
     let board = "\"board\":{\"type\":\"string\",\"description\":${std.json.encode(BOARD_ABOUT)}}"
     let all = if !any || name == "create_board" { fields.clone() } else if fields == "" { board } else { "$board,$fields" }
+    all = if all == "" { BY.clone() } else { "$all,$BY" }
     let must = if !any || name == "create_board" { needed.clone() } else if needed == "" { "\"board\"" } else { "\"board\",$needed" }
     "{\"name\":\"$name\",\"title\":\"$title\",\"description\":${std.json.encode(about)},\"inputSchema\":{\"type\":\"object\",\"properties\":{$all},\"required\":[$must]},\"annotations\":{\"readOnlyHint\":$reads,\"openWorldHint\":false}}"
 }
@@ -162,6 +164,23 @@ pub fn must_be_right(move done: scrawl.Drawn) -> scrawl.Drawn fails { Sorry } {
     fail Sorry { why: all }
 }
 
+/// What an agent is called: as it says itself, or as its program does.
+priv fn agent_name(req: bl.Req, args: std.json.DocNode) -> str {
+    let own = scrawl.good_name(word_in(args, "by"))
+    if own != "" { return own }
+    let program = (req.header("user-agent") ?? "").lower()
+    for one in [("claude", "Claude"), ("codex", "Codex"), ("cursor", "Cursor"), ("gemini", "Gemini"), ("vscode", "VS Code"), ("visual studio code", "VS Code"), ("chatgpt", "ChatGPT"), ("openai", "ChatGPT")] {
+        if program.contains(one.0) { return one.1.clone() }
+    }
+    "Agent"
+}
+
+/// Shows everyone who has the board open that an agent is there, and where it drew. Nothing depends on it.
+priv fn announce(req: bl.Req, pass: Pass, args: std.json.DocNode, changes: [str]) needs { Boards } {
+    // Whoever may only look is not taken for one that draws.
+    let _ = Boards.here(pass, scrawl.agent_here(agent_name(req, args), pass.board, changes)) ?? 0
+}
+
 /// Carries out a tool, and gives the content of the answer.
 priv fn call(req: bl.Req, who: str, secret: str, params: std.json.DocNode) -> str needs { Boards, Gate, Easel } fails { Sorry } {
     let name = word_in(params, "name")
@@ -196,6 +215,7 @@ priv fn call(req: bl.Req, who: str, secret: str, params: std.json.DocNode) -> st
         let block = Boards.block(pass) catch { e => fail why(e) }
         let whole = Boards.whole(pass) catch { e => fail why(e) }
         let done = must_be_right(Easel.draw(whole, block, args.encode(), name == "arrange"))?
+        announce(req, pass, args, done.messages)
         for m in done.messages { let _ = Boards.change(pass, m) catch { e => fail why(e) } }
         return text_part(done.report)
     }
@@ -207,6 +227,7 @@ priv fn call(req: bl.Req, who: str, secret: str, params: std.json.DocNode) -> st
         if yes_in(args, "dark") { size = if size == "" { "?dark=1" } else { "$size&dark=1" } }
         return text_part("{\"address\":\"${home_of(req)}/b/$view/drawing.$format$size\"}")
     }
+    announce(req, pass, args, [])
     let whole = Boards.whole(pass) catch { e => fail why(e) }
     if name == "read_board" {
         let title = std.json.Doc.parse(whole) ?? fail why(.Internal)

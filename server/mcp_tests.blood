@@ -122,6 +122,15 @@ test "one request makes a board with a drawing on it" {
     }
 }
 
+test "an agent has a name" {
+    let none = std.json.Doc.parse("{}")?
+    let named = std.json.Doc.parse("{\"by\":\" Robin \"}")?
+    let plain = bl.Req.post("/mcp", "")
+    assert agent_name(plain, none.root()) == "Agent" && agent_name(plain, named.root()) == "Robin"
+    let own = plain.with_header("user-agent", "claude-code/2.1 (cli)")
+    assert agent_name(own, none.root()) == "Claude" && agent_name(own, named.root()) == "Robin"
+}
+
 test "a wrong drawing makes no board, and nothing tells which boards there are" {
     provide { Bench } {
         provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {

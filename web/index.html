@@ -45,6 +45,7 @@
   </div>
   <div class="group" id="tools" role="toolbar" aria-label="Tools"></div>
   <div class="group" id="share">
+    <div id="people" role="group" aria-label="Also here" hidden></div>
     <button class="icon wide-only" data-page="library" title="Library" aria-pressed="false" id="library-button"><i data-icon="library"></i></button>
     <button class="icon wide-only" data-page="export" title="Export image"><i data-icon="download"></i></button>
     <button class="icon wide-only" data-page="agent" title="Connect an AI agent"><i data-icon="bot"></i></button>
@@ -134,6 +135,8 @@
     </div>
     <label for="share-view">Can view<small>Sees changes live, but cannot draw</small></label>
     <div class="row"><input id="share-view" readonly><button class="line" id="share-view-copy">Copy link</button></div>
+    <label for="share-name">Your name<small>Others see it at your pointer</small></label>
+    <div class="row"><input id="share-name" maxlength="40" placeholder="Guest" autocomplete="nickname"></div>
     <ul id="share-more">
       <li><span><b>AI agent</b><small>Lets an agent such as Claude see this board and draw on it.</small></span><button class="line" data-page="agent">Connect an agent</button></li>
       <li><span><b>Private copy</b><small>Opens a copy that only you see. The board stays as it is.</small></span><button class="line" id="share-copy">Make a copy</button></li>
@@ -145,6 +148,16 @@
       <div class="row end"><button class="line" id="share-sure-no">Cancel</button><button class="danger" id="share-sure-yes"></button></div>
     </div>
   </div>
+</dialog>
+
+<dialog id="join-dialog" aria-labelledby="join-title">
+  <form method="dialog" id="join-form">
+    <h2 id="join-title">Join this board</h2>
+    <p>Others who have it open see your name and where you point.</p>
+    <label for="join-name">Your name</label>
+    <input id="join-name" maxlength="40" placeholder="Guest" autocomplete="nickname">
+    <div class="row end"><button class="main" id="join-yes">Join</button></div>
+  </form>
 </dialog>
 
 <dialog id="agent-dialog" aria-labelledby="agent-title">
@@ -178,6 +191,7 @@
       <section>
         <h3>Draw with others</h3>
         <p>Share gives a drawing a link. With the link for editing, others draw on it with you. With the one for viewing, they only watch. Nobody needs an account.</p>
+        <p>You see the name and the pointer of everyone who has the board open, and what they draw while they draw it. Click a face at the top to go where that person is.</p>
         <p>The address of a shared board is the link that you opened it with, so whoever gets it from you can do the same as you.</p>
         <button class="line" data-page="share"><i data-icon="share-2"></i>Share</button>
       </section>

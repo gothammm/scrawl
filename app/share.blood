@@ -50,6 +50,7 @@ priv fn World.may_draw(mut w: World) {
 pub fn World.share(mut w: World, n: u32) {
     if n > 0 { w.may_draw() }
     w.shared = true
+    w.alone()
     w.share_by = n
     w.batch = 0
     w.marks_len = 0
@@ -62,6 +63,7 @@ pub fn World.share(mut w: World, n: u32) {
 
 /// Ends sharing. The drawing stays as it is.
 pub fn World.unshare(mut w: World) {
+    w.alone()
     w.shared = false
     w.marks_len = 0
     w.may_draw()
@@ -301,6 +303,7 @@ pub fn World.share_in(mut w: World, text: str, forget: bool) -> u32 {
     }
     w.marks_len = kept
     w.take_away(leaves)
+    w.drafts_done(named, gone, all)
     if root.get("paper") is .Some(p) {
         let paper = colour_of(p.as_str() ?? "")
         if w.paper == w.share_paper || forget || w.share_paper == 0 { w.paper = paper }

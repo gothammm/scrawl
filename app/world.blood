@@ -264,9 +264,10 @@ pub struct World {
     /// Where shapes were last seen, by id.
     pub seen: [u32; 32768] = [0; 32768]
 
-    pub points: [Dot; 200000] = [Dot {}; 200000]
+    /// The last places in both pools are for drafts. See `here.blood`.
+    pub points: [Dot; 204000] = [Dot {}; 204000]
     pub points_len: u64 = 0
-    pub letters: [u8; 400000] = [0; 400000]
+    pub letters: [u8; 416000] = [0; 416000]
     pub letters_len: u64 = 0
     /// How much of the pools finished steps use. Beyond it, things may still be written over.
     pub points_kept: u64 = 0
@@ -360,6 +361,18 @@ pub struct World {
     /// Where our ids end, and where they go on after that, or 0.
     pub ids_end: u32 = 0
     pub ids_spare: u32 = 0
+
+    /// Who else is here, and what they are drawing now. See `here.blood`.
+    pub me: Person = Person {}
+    pub told: Told = Told {}
+    pub hand_away: bool = false
+    pub people: [Person; 64] = [Person {}; 64]
+    pub people_len: u64 = 0
+    pub stale_people: bool = false
+    pub drafts: [Draft; 200] = [Draft {}; 200]
+    pub drafts_len: u64 = 0
+    pub draft_points: u64 = 0
+    pub draft_letters: u64 = 0
 }
 
 /// Chance that can be repeated.
@@ -396,6 +409,8 @@ pub fn World.begin(mut w: World, luck: u32) {
     w.glide = Glide {}
     w.paper = 0xffffffff
     w.hand = Hand {}
+    w.hand_away = true
+    w.told = Told {}
     w.redraw()
 }
 

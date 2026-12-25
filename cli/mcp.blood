@@ -92,6 +92,7 @@ priv fn change(mut w: scrawl.World, name: str, target: str, args: std.json.DocNo
     let done = if name == "draw" { w.draw_asked(themed(args.encode(), "")?) } else { w.arrange_asked(args.encode()) }
     let messages = done.messages.clone()
     let report = right(move done)?
+    p.announce(if server.word_in(args, "by") != "" { server.word_in(args, "by") } else { "Agent" }, messages)
     p.keep(mut w, messages)?
     report
 }

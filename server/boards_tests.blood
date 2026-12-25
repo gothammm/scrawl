@@ -55,6 +55,27 @@ test "a board is made, changed, and read again after a restart" {
     }
 }
 
+test "who is there is told to the others, and nothing else gets through" {
+    provide { Bench } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+            let links = begin_board()?
+            let before = ask("GET", "/api/board", links.view, "").body
+            let mine = "{\"id\":7,\"name\":\"Ada\",\"x\":1,\"y\":2,\"put\":[${box_text(7, 10)}]}"
+            assert ask("POST", HERE, links.edit, mine).status == 204
+            assert ask("POST", HERE, links.view, mine).status == 204
+            for bad in ["", "7", "{}", "{\"id\":0}", "{\"id\":-4}", "{\"id\":99999999999}", "{\"id\":\"x\"}"] { assert ask("POST", HERE, links.edit, bad).status == 400 }
+            assert ask("POST", HERE, "nobody", mine).status == 404
+            assert ask("POST", HERE, links.edit, "{\"id\":7,\"name\":\"${many("x", 50_000)}\"}").status == 413
+            // None of it is kept.
+            assert ask("GET", "/api/board", links.view, "").body == before
+            let told = Easel.sort_here("{\"id\":7,\"name\":\" A\\nda ${many("x", 90)}\",\"edit\":true,\"evil\":1,\"x\":1e999,\"put\":[${box_text(7, 10)}]}", false) ?? ""
+            assert told.contains("\"name\":\"A da xxx") && told.contains("\"edit\":false") && !told.contains("evil") && !told.contains("put") && told.len() < 120
+            told = Easel.sort_here(mine, true) ?? ""
+            assert told.contains("\"s7\"") && told.contains("\"edit\":true") && !told.contains("script")
+        }
+    }
+}
+
 test "a link opens its own board, and allows only what it is for" {
     provide { Bench } {
         provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {

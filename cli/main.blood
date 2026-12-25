@@ -169,6 +169,7 @@ priv fn arrange(args: Args, mut w: scrawl.World) needs { std.sys.Host, http.Clie
     let done = w.arrange_asked("{$which\"direction\":\"${if args.has("down") { "down" } else { "right" }}\"}")
     let messages = done.messages.clone()
     let report = right(move done)?
+    p.announce("Command line", messages)
     p.keep(mut w, messages)?
     tell_report(args, report)
 }
@@ -192,6 +193,7 @@ priv fn draw(args: Args, text: str, mut w: scrawl.World) needs { std.sys.Host, h
     let done = w.draw_asked(request)
     let messages = done.messages.clone()
     let report = right(move done)?
+    p.announce("Command line", messages)
     p.keep(mut w, messages)?
     tell_report(args, report)
 }

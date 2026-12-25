@@ -159,10 +159,55 @@ priv fn third(mut a: Page, mut b: Page, view: str) needs { Room } fails { Broken
     if r is .Err(e) { fail e }
 }
 
+/// Answers the question for a name, which everybody gets who comes to a board for the first time.
+priv fn Page.join(mut p: Page, name: str) needs { Web, std.sys.Stdio, std.sys.Fs } fails { Broken } {
+    p.until("$name is asked for a name", "document.getElementById('join-dialog').open")?
+    p.shot("t15_join")?
+    if name != "" { p.write(name)? }
+    p.key("Enter")?
+    p.until("$name has answered", "!document.getElementById('join-dialog').open")?
+}
+
+/// Waits until somebody is among the faces at the top.
+priv fn Page.meets(mut p: Page, about: str) needs { Web, std.sys.Stdio } fails { Broken } {
+    p.until("sees that $about", "[...document.querySelectorAll('#people .face')].some(f=>f.title.startsWith(${quote(about)}))")?
+}
+
+/// How many dots of a canvas are drawn on, right of the middle and below it. Each looks at another part of the board.
+priv const DOTS: str = "(id=>{const c=document.getElementById(id),w=c.width>>1,h=c.height>>1,d=c.getContext('2d').getImageData(w,h,w,h).data;let n=0;for(let i=0;i<d.length;i+=4)if(d[i+3]>0&&d[i]<250)n++;return n})"
+
+/// Each sees who else is there, where they point, and what they draw before it is finished.
+priv fn together(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
+    a.meets("Ben can edit")?
+    b.meets("Guest can edit")?
+    a.press("[data-page=share]")?
+    a.until("the share dialog", "document.getElementById('share-dialog').open")?
+    a.run("(i=>{i.value='Ada';i.dispatchEvent(new Event('change'))})(document.getElementById('share-name'))")?
+    a.press("#share-dialog [data-close]")?
+    b.meets("Ada can edit")?
+    a.key("Escape")?
+    b.move_to((900, 640))?
+    a.until("a sees where b points", "$DOTS('over')>150")?
+    b.key("r")?
+    b.down((900, 640))?
+    b.move_to((980, 700))?
+    a.meets("Ben is drawing")?
+    a.until("a sees a shape that is not finished", "$DOTS('scene')>150")?
+    a.shot("t16_together")?
+    let before = a.shapes()?.len()
+    a.ok("it is not kept before it is finished", before == 2)
+    b.up((980, 700))?
+    a.has("then it is there", 3)?
+    b.act("undo")?
+    a.has("and away again", 2)?
+}
+
 priv fn two(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     b.state_is("b", "Shared")?
     b.until("b is told that others see it", "document.getElementById('note').textContent.includes('shared board')")?
+    b.join("Ben")?
     b.has("b sees what was there", 2)?
+    together(mut a, mut b)?
     b.key("o")?
     b.drag([(500, 550), (600, 620)])?
     a.has("a sees what b draws", 3)?
@@ -230,10 +275,14 @@ priv fn connecting(mut a: Page) needs { Room } fails { Broken } {
 priv fn agent(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     connecting(mut a)?
     let before = a.shapes()?.len()
-    let drawn = a.tool("draw", "{shapes:[{id:'x',type:'rectangle',text:'By an agent'},{id:'y',type:'ellipse',text:'Next'},{type:'arrow',from:'x',to:'y'}]}")?
+    let drawn = a.tool("draw", "{by:'Robin',shapes:[{id:'x',type:'rectangle',text:'By an agent'},{id:'y',type:'ellipse',text:'Next'},{type:'arrow',from:'x',to:'y'}]}")?
     a.ok("an agent draws: $drawn", drawn.contains("\\\"ids") || drawn.contains("\"ids"))
     // Two shapes, their words and an arrow.
     a.has("a sees what the agent draws", before + 5)?
+    a.meets("Robin")?
+    b.meets("Robin")?
+    b.press("#people [title^=Robin]")?
+    b.shot("t17_agent")?
     b.has("b sees what the agent draws", before + 5)?
     alike(mut a, mut b, "the same after an agent")?
     let read = a.tool("read_board", "{}")?
@@ -251,6 +300,8 @@ priv fn agent(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
 
 priv fn onlooker(mut a: Page, mut b: Page, mut c: Page) needs { Room } fails { Broken } {
     c.state_is("c", "View only")?
+    c.join("")?
+    a.meets("Guest is looking")?
     c.until("c is told that it can only look", "document.getElementById('note').textContent.includes('not change it')&&!!document.querySelector('#note button')")?
     alike(mut a, mut c, "c sees the board")?
     c.shot("t10_view")?
@@ -370,7 +421,7 @@ pub fn breaks(mut p: Page) needs { Room } fails { Broken } {
     let made = try {
         let b = p.someone_else(edit)?
         // Without the board, there would be nothing to go on with.
-        let r = try b.state_is("b has it", "Shared")
+        let r = try { b.state_is("b has it", "Shared")?; b.join("Ben")? }
         if r is .Err(e) {
             b.leave()
             fail e

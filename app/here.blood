@@ -1,0 +1,530 @@
+/// Who else has the board open: their names, where they point, and what they are drawing before it is finished.
+///
+/// None of it is kept anywhere. Each page tells the others about itself, and forgets those it has not heard of for a while.
+/// What somebody is drawing is only shown, and is no part of the drawing until it comes as a change. See `share.blood`.
+namespace scrawl
+
+const MOST_PEOPLE: u64 = 64
+const MOST_DRAFTS: u64 = 200
+/// Where points and letters of drafts are kept: behind those of the drawing.
+const DRAFT_POINTS: u64 = 4000
+const DRAFT_LETTERS: u64 = 16000
+/// The longest message about what is being drawn. More than that is only shown when it is finished.
+const LONG_DRAFT: u64 = 16000
+pub const LONG_NAME: u64 = 40
+/// In milliseconds: how often a page says that it is still there, and how long others believe it.
+const BEAT: f64 = 20000.0
+const GONE_AFTER: f64 = 90000.0
+/// How often a draft is told again while it stays as it is, and how long others show it without hearing of it.
+const DRAFT_BEAT: f64 = 3000.0
+const DRAFT_LASTS: f64 = 9000.0
+/// How long the pointer of an agent stays where it drew.
+const AGENT_POINTS: f64 = 20000.0
+/// How long a pointer takes to get to its new place, so that it moves and does not jump.
+const EASE: f64 = 110.0
+/// Dark enough for white letters, in both modes.
+const COLOURS: [u32; 8] = [0xffe03131, 0xff1971c2, 0xff2b8a3e, 0xffd9480f, 0xff9c36b5, 0xff0b7285, 0xffc2255c, 0xff5f3dc4]
+
+@repr(C)
+@derive(Copy)
+pub struct Person {
+    pub id: u32 = 0
+    pub colour: u32 = 0
+    pub name: [u8; 48] = [0; 48]
+    pub name_len: u32 = 0
+    pub agent: bool = false
+    pub edits: bool = false
+    pub points: bool = false
+    /// Where the pointer goes, where it came from, and when it was told.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub from_x: f64 = 0.0
+    pub from_y: f64 = 0.0
+    pub moved: f64 = 0.0
+    pub heard: f64 = 0.0
+    /// When this one last drew something.
+    pub drew: f64 = -1000000.0
+}
+
+/// A shape as somebody is changing it now.
+@repr(C)
+@derive(Copy)
+pub struct Draft {
+    pub shape: Shape = Shape {}
+    pub by: u32 = 0
+}
+
+/// What this page has told the others.
+@repr(C)
+@derive(Copy)
+pub struct Told {
+    pub at: f64 = -1000000.0
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub points: bool = false
+    /// The changes that were in the last draft, or 0 when nothing was being drawn, when it was told, and how long that was.
+    pub rev: u64 = 0
+    pub drew: f64 = 0.0
+    pub long: f64 = 0.0
+    /// Whether to ask who is there, whether somebody asked, and whether something about this one is new.
+    pub hello: bool = true
+    pub asked_at: f64 = 0.0
+    pub news: bool = true
+}
+
+// ── Oneself ──
+
+/// Says who this is. The number is made up anew each time the page is opened.
+pub fn World.call_me(mut w: World, id: u32, name: str) {
+    w.me.id = id
+    set_name(mut w.me, name)
+    w.told.news = true
+}
+
+/// A name that is safe to show: one line, and not too long.
+pub fn good_name(name: str) -> str {
+    let out = ""
+    let b: Vec<u8> = []
+    for c in std.bytes.of_str(name) { b.push(if c < ' ' || c == 127 { ' ' } else { c }) }
+    out = std.text.from_utf8_lossy(b).trim().clone()
+    out[0..out.floor_char_boundary(LONG_NAME)].trim().clone()
+}
+
+priv fn set_name(mut p: Person, name: str) {
+    let good = std.bytes.of_str(good_name(name))
+    let n = std.num.min(good.len(), 48)
+    for k in 0..n { p.name[k] = good[k] }
+    p.name_len = n.to_u32()
+}
+
+priv fn name_of(p: Person) -> str {
+    let out: Vec<u8> = []
+    for k in 0..p.name_len.to_u64() { out.push(p.name[k]) }
+    if out.is_empty() { if p.agent { "Agent" } else { "Guest" } } else { std.text.from_utf8_lossy(out) }
+}
+
+/// The pointer has left the window, or comes back with the next move.
+pub fn World.away(mut w: World) { w.hand_away = true }
+
+/// Nobody is here any more, such as when another drawing is opened.
+pub fn World.alone(mut w: World) {
+    if w.people_len > 0 || w.drafts_len > 0 { w.redraw() }
+    w.people_len = 0
+    w.stale_people = true
+    w.drafts_len = 0
+    w.draft_points = 0
+    w.draft_letters = 0
+    w.told = Told {}
+}
+
+/// Asks everybody to say who they are, as after a break.
+pub fn World.greet_all(mut w: World) { w.told.hello = true }
+
+// ── Going out ──
+
+/// Whether a shape is being drawn, moved or written now.
+priv fn World.is_drawing(w: World) -> bool { !w.guest && (w.writing != 0 || w.hand.mode == PLACING || (w.hand.down && w.hand.moved)) }
+
+/// How long to wait between two messages. The more people, and the longer the messages, the longer that is.
+priv fn World.gap(w: World) -> f64 { 80.0 + w.people_len.to_f64() * 12.0 + w.told.long / 60.0 }
+
+/// Whether there is something that others do not know yet.
+priv fn World.has_news(w: World) -> bool {
+    if w.told.hello { return true }
+    if w.told.asked_at != 0.0 && w.now >= w.told.asked_at { return true }
+    if w.people_len == 0 { return false }
+    let p = w.to_drawing(w.hand.sx, w.hand.sy)
+    let points = !w.hand_away
+    if w.told.news || w.told.points != points || (points && std.f64.hypot(p.x - w.told.x, p.y - w.told.y) * w.camera.zoom > 0.5) { return true }
+    let rev = if w.is_drawing() { w.unfinished().0 } else { 0 }
+    if rev != 0 { rev != w.told.rev || w.now - w.told.drew > DRAFT_BEAT } else { w.told.rev != 0 && !w.unsent() }
+}
+
+/// What to tell the others now, or "" when there is nothing or it is too soon.
+pub fn World.here_out(mut w: World) -> str {
+    if !w.shared || w.me.id == 0 { return "" }
+    let since = w.now - w.told.at
+    let beat = since > BEAT
+    if !beat && !w.has_news() { return "" }
+    if !beat && !w.told.hello && since < w.gap() { return "" }
+    let p = w.to_drawing(w.hand.sx, w.hand.sy)
+    let points = !w.hand_away
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_u64("id", w.me.id.to_u64())
+    out.field_str("name", name_of(w.me))
+    if points {
+        out.field_f64("x", std.f64.round(p.x * 10.0) / 10.0)
+        out.field_f64("y", std.f64.round(p.y * 10.0) / 10.0)
+    }
+    if w.told.hello { out.field_bool("hello", true) }
+    let long = 0.0
+    let list: (u64, Vec<u64>) = if w.is_drawing() { w.unfinished() } else { (0, []) }
+    if list.0 != 0 && (list.0 != w.told.rev || w.now - w.told.drew > DRAFT_BEAT || w.told.asked_at != 0.0) {
+        w.told.rev = list.0
+        w.told.drew = w.now
+        out.field_bool("draws", true)
+        let shapes = std.json.Writer.new()
+        shapes.begin_array()
+        for i in list.1 { if shapes.len() <= LONG_DRAFT { w.write_shape(mut shapes, w.shapes[i], true) } }
+        shapes.end_array()
+        if shapes.len() <= LONG_DRAFT && list.1.len() <= MOST_DRAFTS / 2 {
+            long = shapes.len().to_f64()
+            out.key("put")
+            out.raw(shapes.finish()) ?? ()
+        }
+    } else if list.0 == 0 && w.told.rev != 0 && !w.unsent() {
+        // What it became has arrived, or it was given up.
+        out.key("put")
+        out.begin_array()
+        out.end_array()
+        w.told.rev = 0
+    }
+    out.end_object()
+    w.told.at = w.now
+    w.told.x = p.x
+    w.told.y = p.y
+    w.told.points = points
+    w.told.hello = false
+    w.told.news = false
+    w.told.asked_at = 0.0
+    w.told.long = long
+    out.finish()
+}
+
+/// The places of all shapes that are not as they were after the last finished step, and a number for how they are.
+priv fn World.unfinished(w: World) -> (u64, Vec<u64>) {
+    let olds: Map<u32, u32> = Map.with_capacity<u32, u32>(w.old_count)
+    for i in 0..w.old_count { olds.insert(w.old[i].id, w.old[i].rev) }
+    let out: Vec<u64> = []
+    let sum: u64 = 1
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if (olds.lookup(s.id) ?? 0) == s.rev { continue }
+        out.push(i)
+        sum += s.rev.to_u64()
+    }
+    (if out.is_empty() { 0 } else { sum }, out)
+}
+
+// ── Coming in ──
+
+/// Takes in what somebody says about themselves.
+pub fn World.here_in(mut w: World, text: str) {
+    if !w.shared { return }
+    let doc = std.json.Doc.parse(text) ?? return
+    let root = doc.root()
+    if !root.is_object() { return }
+    let id = num_in(root, "id", 0.0).to_u32()
+    if id == 0 || id == w.me.id { return }
+    let k: u64 = 0
+    while k < w.people_len && w.people[k].id != id { k += 1 }
+    if yes_in(root, "gone", false) {
+        if k < w.people_len { w.drop_person(k) }
+        return
+    }
+    let new = k == w.people_len
+    if new && k == MOST_PEOPLE { return }
+    let p = if new { Person { id, colour: w.free_colour(id) } } else { w.people[k] }
+    let was = name_of(p)
+    set_name(mut p, text_in(root, "name"))
+    p.agent = yes_in(root, "agent", false)
+    p.edits = yes_in(root, "edit", false)
+    p.heard = w.now
+    if new || was != name_of(p) {
+        w.stale_people = true
+        w.learn(PLAIN_FONT, std.bytes.of_str(name_of(p)))
+    }
+    let points = root.get("x").is_some() && root.get("y").is_some()
+    if points {
+        let x = sane(num_in(root, "x", 0.0))
+        let y = sane(num_in(root, "y", 0.0))
+        let at = w.pointer_of(p)
+        p.from_x = if p.points { at.x } else { x }
+        p.from_y = if p.points { at.y } else { y }
+        if x != p.x || y != p.y || !p.points || p.agent { p.moved = w.now }
+        p.x = x
+        p.y = y
+    }
+    p.points = points
+    if yes_in(root, "draws", false) || (p.agent && points) {
+        if w.now - p.drew > 1500.0 { w.stale_people = true }
+        p.drew = w.now
+    }
+    w.people[k] = p
+    if new { w.people_len += 1 }
+    if yes_in(root, "hello", false) {
+        // Not all at once.
+        w.told.asked_at = w.now + (w.me.id % 400).to_f64() + 1.0
+    }
+    if root.get("put") is .Some(list) { w.take_drafts(id, list) }
+    w.stale_over = true
+}
+
+/// The colour for somebody new, which nobody else has as long as there are enough.
+priv fn World.free_colour(w: World, id: u32) -> u32 {
+    let first = (id % 8).to_u64()
+    for k in 0..8 {
+        let c = COLOURS[(first + k) % 8]
+        let used = false
+        for n in 0..w.people_len { used = used || w.people[n].colour == c }
+        if !used { return c }
+    }
+    COLOURS[first]
+}
+
+priv fn World.drop_person(mut w: World, k: u64) {
+    let id = w.people[k].id
+    for n in k + 1..w.people_len { w.people[n - 1] = w.people[n] }
+    w.people_len -= 1
+    w.stale_people = true
+    w.stale_over = true
+    w.drop_drafts(id, Map.new<u32, bool>(), false)
+}
+
+/// Shows these shapes as they are being drawn by `by`, in place of what it drew before.
+priv fn World.take_drafts(mut w: World, by: u32, list: std.json.DocNode) {
+    w.drop_drafts(by, Map.new<u32, bool>(), false)
+    let each = list.elems()
+    while each.next(list) is .Some(n) {
+        if w.drafts_len >= MOST_DRAFTS { break }
+        // It is read as a part of the drawing, and moved to where drafts are.
+        let points = w.points_len
+        let letters = w.letters_len
+        let images = w.images_len
+        let s = w.read_shared(n)
+        let good = s.id != 0 && w.images_len == images && w.draft_points + s.points.len.to_u64() <= DRAFT_POINTS && w.draft_letters + s.text.len.to_u64() + s.link.len.to_u64() <= DRAFT_LETTERS
+        if good {
+            s.points = w.draft_dots(s.points)
+            s.text = w.draft_words(s.text)
+            s.link = w.draft_words(s.link)
+            s.on = false
+            w.drafts[w.drafts_len] = Draft { shape: s, by }
+            w.drafts_len += 1
+        }
+        w.points_len = points
+        w.letters_len = letters
+        w.images_len = images
+    }
+    w.stale = true
+}
+
+priv fn World.draft_dots(mut w: World, from: Span) -> Span {
+    let at = POINTS + w.draft_points
+    for k in 0..from.len.to_u64() { w.points[at + k] = w.points[from.at.to_u64() + k] }
+    w.draft_points += from.len.to_u64()
+    Span { at: at.to_u32(), len: from.len }
+}
+
+priv fn World.draft_words(mut w: World, from: Span) -> Span {
+    let at = LETTERS + w.draft_letters
+    for k in 0..from.len.to_u64() { w.letters[at + k] = w.letters[from.at.to_u64() + k] }
+    w.draft_letters += from.len.to_u64()
+    Span { at: at.to_u32(), len: from.len }
+}
+
+/// Forgets the drafts of one person, or those of these shapes, or all.
+priv fn World.drop_drafts(mut w: World, by: u32, ids: Map<u32, bool>, all: bool) {
+    if w.drafts_len == 0 { return }
+    let kept: u64 = 0
+    let many = w.drafts_len
+    w.draft_points = 0
+    w.draft_letters = 0
+    for k in 0..many {
+        let d = w.drafts[k]
+        if all || d.by == by || ids.contains(d.shape.id) { continue }
+        // The rest moves to the front, in the order in which it lies there.
+        d.shape.points = w.draft_dots(d.shape.points)
+        d.shape.text = w.draft_words(d.shape.text)
+        d.shape.link = w.draft_words(d.shape.link)
+        w.drafts[kept] = d
+        kept += 1
+    }
+    if kept != many { w.stale = true }
+    w.drafts_len = kept
+}
+
+/// These have come as changes, so what was shown before that is out of date.
+pub fn World.drafts_done(mut w: World, put: Map<u32, bool>, gone: Map<u32, bool>, all: bool) {
+    w.drop_drafts(0, put, all)
+    w.drop_drafts(0, gone, all)
+}
+
+/// The drafts by the ids of their shapes, except of those that are being changed here too.
+pub fn World.draft_places(w: World) -> Map<u32, u64> {
+    let out: Map<u32, u64> = Map.new<u32, u64>()
+    for k in 0..w.drafts_len { out.insert(w.drafts[k].shape.id, k) }
+    if w.drafts_len == 0 { return out }
+    for i in 0..std.num.min(w.count, w.old_count) {
+        if w.old[i].id == w.shapes[i].id && w.old[i].rev != w.shapes[i].rev { let _ = out.remove(w.shapes[i].id) }
+    }
+    out
+}
+
+// ── What is shown ──
+
+/// Where the pointer of somebody is now, on its way to where it was told to be.
+fn World.pointer_of(w: World, p: Person) -> Point {
+    let share = std.f64.clamp((w.now - p.moved) / EASE, 0.0, 1.0)
+    pt(p.from_x + (p.x - p.from_x) * share, p.from_y + (p.y - p.from_y) * share)
+}
+
+/// Lets time pass: people who are gone leave, and pointers move. Says whether more frames are needed.
+pub fn World.pass_here(mut w: World) -> bool {
+    if !w.shared { return false }
+    let more = false
+    let k: u64 = 0
+    while k < w.people_len {
+        let p = w.people[k]
+        if w.now - p.heard > (if p.agent { GONE_AFTER * 1.5 } else { GONE_AFTER }) {
+            w.drop_person(k)
+            continue
+        }
+        if p.points && w.now - p.moved < EASE + 40.0 {
+            w.stale_over = true
+            more = true
+        }
+        if p.agent && p.points && w.now - p.moved > AGENT_POINTS {
+            w.people[k].points = false
+            w.stale_over = true
+        }
+        if w.now - p.drew > DRAFT_LASTS && w.now - p.drew < DRAFT_LASTS + 5000.0 { w.drop_drafts(p.id, Map.new<u32, bool>(), false) }
+        // The mark of somebody who draws goes a moment after the last stroke.
+        let still = w.now - p.drew
+        if still > 1500.0 && still < 3000.0 { w.stale_people = true }
+        k += 1
+    }
+    // What is not told yet is told soon. When it cannot be sent, nobody waits for it.
+    more || (w.me.id != 0 && w.people_len > 0 && w.now - w.told.at < 1000.0 && w.has_news())
+}
+
+/// The pointers of the others, with their names.
+pub fn World.ink_people(w: World, mut ink: Ink) {
+    if !w.shared { return }
+    let paper = shade(0xffffffff, w.dark)
+    for k in 0..w.people_len {
+        let p = w.people[k]
+        if !p.points { continue }
+        let at = w.pointer_of(p)
+        let x = (at.x - w.camera.x) * w.camera.zoom
+        let y = (at.y - w.camera.y) * w.camera.zoom
+        if x < -200.0 || y < -40.0 || x > w.camera.w + 20.0 || y > w.camera.h + 20.0 { continue }
+        for pass in 0..2 {
+            ink.move_to(x, y)
+            ink.line_to(x + 5.0, y + 16.0)
+            ink.line_to(x + 8.5, y + 9.5)
+            ink.line_to(x + 15.5, y + 7.0)
+            ink.close()
+            if pass == 0 { ink.stroke(paper, 3.0, 0.0, 0.0) } else { ink.fill(p.colour) }
+        }
+        let name = std.bytes.of_str(name_of(p))
+        let wide = 0.0
+        let n: u64 = 0
+        while n < name.len() { wide += w.width_of(PLAIN_FONT, letter(name, mut n)) * 13.0 }
+        ink.box(Area { x0: x + 12.0, y0: y + 15.0, x1: x + 26.0 + wide, y1: y + 36.0 }, 7.0)
+        ink.fill(p.colour)
+        ink.write(PLAIN_FONT.to_u32(), 13.0, 0xffffffff, x + 19.0, y + 30.0, name)
+    }
+}
+
+/// The others, for the list at the top of the page.
+pub fn World.people_text(w: World) -> str {
+    let out = std.json.Writer.new()
+    out.begin_array()
+    for k in 0..w.people_len {
+        let p = w.people[k]
+        out.begin_object()
+        out.field_u64("id", p.id.to_u64())
+        out.field_str("name", name_of(p))
+        out.field_str("colour", colour_name(p.colour))
+        out.field_bool("agent", p.agent)
+        out.field_bool("draws", w.now - p.drew <= 1500.0)
+        out.field_bool("points", p.points)
+        out.field_str("about", if w.now - p.drew <= 1500.0 { "is drawing" } else if p.agent || p.edits { "can edit" } else { "is looking" })
+        out.end_object()
+    }
+    out.end_array()
+    out.finish()
+}
+
+/// Moves the window to where somebody points.
+pub fn World.visit(mut w: World, id: u32) {
+    for k in 0..w.people_len {
+        let p = w.people[k]
+        if p.id != id || !p.points { continue }
+        w.camera.x = p.x - (w.camera.left + w.camera.w) * 0.5 / w.camera.zoom
+        w.camera.y = p.y - w.camera.h * 0.5 / w.camera.zoom
+        w.redraw()
+    }
+}
+
+// ── On the server ──
+
+/// Reads what a page says about itself, and writes it anew, so that nothing else gets through. Whoever may only look
+/// can show no shapes. `.None` when it is no such message.
+pub fn World.sort_here(mut w: World, text: str, edit: bool) -> Option<str> {
+    w.blank()
+    let doc = std.json.Doc.parse(text) ?? return .None
+    let root = doc.root()
+    if !root.is_object() { return .None }
+    let id = num_in(root, "id", 0.0)
+    if !(id >= 1.0 && id <= 4294967295.0) { return .None }
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_u64("id", id.to_u64())
+    out.field_str("name", good_name(text_in(root, "name")))
+    out.field_bool("edit", edit)
+    for key in ["hello", "gone", "agent"] { if yes_in(root, key, false) { out.field_bool(key, true) } }
+    for key in ["x", "y"] { if root.get(key).is_some() { out.field_f64(key, sane(num_in(root, key, 0.0))) } }
+    if edit {
+        if yes_in(root, "draws", false) { out.field_bool("draws", true) }
+        if root.get("put") is .Some(list) {
+            if list.len() > MOST_DRAFTS { return .None }
+            out.key("put")
+            out.begin_array()
+            let each = list.elems()
+            while each.next(list) is .Some(n) {
+                if text_in(n, "type") == "image" && !is_image_name(text_in(n, "fileId")) { continue }
+                let s = w.read_shared(n)
+                if s.id != 0 { w.write_shape(mut out, s, true) }
+            }
+            out.end_array()
+        }
+    }
+    out.end_object()
+    .Some(out.finish())
+}
+
+/// What an agent says about itself: its name, and where it draws. `board` is anything that tells boards apart, and
+/// `changes` are the messages with what it draws, if there are any.
+pub fn agent_here(name: str, board: str, changes: [str]) -> str {
+    let good = good_name(name)
+    let hash: u32 = 2166136261
+    for c in std.bytes.of_str("$board $good") { hash = (hash ^ c.to_u32()).wrapping_mul(16777619) }
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_u64("id", std.num.max(hash, 1).to_u64())
+    out.field_str("name", good)
+    out.field_bool("agent", true)
+    // Beside what is furthest right, where the pointer hides nothing.
+    let x = -1.0e9
+    let y: f64 = 0.0
+    for text in changes {
+        let doc = std.json.Doc.parse(text) ?? continue
+        let list = doc.root().get("put") ?? continue
+        let each = list.elems()
+        while each.next(list) is .Some(n) {
+            let right = num_in(n, "x", 0.0) + num_in(n, "width", 0.0)
+            if right > x {
+                x = right
+                y = num_in(n, "y", 0.0) + num_in(n, "height", 0.0) * 0.5
+            }
+        }
+    }
+    if x > -1.0e9 {
+        out.field_f64("x", sane(x + 14.0))
+        out.field_f64("y", sane(y))
+    }
+    out.end_object()
+    out.finish()
+}

@@ -16,14 +16,14 @@ pub layer App(site: str): bl.Web needs { std.sys.Fs, bl.Log, std.sys.Random, std
     fn respond(req: bl.Req) -> bl.Resp {
         let who = visitor_of(req)
         let begin = std.sys.Clock.now()
-        let resp = bl.trace(req) { req =>
+        let resp = if req.path == HERE { bl.secure_headers(req) { req => bl.recover(try answer(req, who, site)) } } else { bl.trace(req) { req =>
             // The log never sees what is asked for, because it could hold a secret.
             bl.access_log(bl.Req { path: loggable(req.path), ..req.clone() }) { _ =>
                 bl.secure_headers(req) { req =>
                     bl.recover(try answer(req, who, site))
                 }
             }
-        }
+        } }
         Gate.sent(who, resp.body.len() + resp.data.len() + 600, std.sys.Clock.now().saturating_sub(begin))
         resp
     }
@@ -41,7 +41,7 @@ priv fn loggable(path: str) -> str {
 priv fn answer(req: bl.Req, who: str, site: str) -> bl.Resp needs { std.sys.Fs, Boards, Gate, Easel, bl.Live } fails { bl.Fail } {
     if req.path == "/health" { return bl.Resp.text(200, "ok") }
     if !Gate.is_open() { fail .ServiceUnavailable }
-    if !Gate.may_ask(who) { fail .TooManyRequests }
+    if !(if req.path == HERE { Gate.may_show(who) } else { Gate.may_ask(who) }) { fail .TooManyRequests }
     if req.path.starts_with("/api/") { return api(req, who)? }
     if wants_guide(req) { return guide(req) }
     if req.path == "/mcp" || req.path.starts_with("/mcp/") { return mcp(req, who)? }

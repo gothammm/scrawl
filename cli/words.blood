@@ -1,7 +1,7 @@
 /// What stands on the command line, and what is said back.
 namespace tool
 
-pub const VERSION: str = "1.0.1"
+pub const VERSION: str = "1.1.0"
 
 /// Something that did not work, in words for whoever asked.
 pub struct Oops { pub why: str }
