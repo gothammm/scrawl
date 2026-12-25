@@ -39,11 +39,23 @@ export function buildLive(app) {
   /// Another key each time a board is opened, so that nothing from before is taken for this. Others never see it.
   let me = "";
   const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, "0")).join("");
-  const introduce = () => tool.me(me, name ?? "");
+  const introduce = () => { tool.me(me, name ?? ""); showMe(); };
   let name = store.choices.read("me", null);
   /// A file of one's own that the command-line tool shows, where nobody needs to ask.
   const own = new URLSearchParams(location.search).has("own");
-  function call(text) { name = text.trim(); store.choices.write("me", name); introduce(); app.wake(); say(); }
+  function call(text) { name = text.trim().slice(0, 40).trim(); store.choices.write("me", name); introduce(); app.wake(); say(); }
+  /// One's own name, beside the faces of the others.
+  function showMe() {
+    const called = name || "Guest", about = `You are ${called}. Click to change your name.`;
+    $("me").hidden = !now || own;
+    $("me").title = about; $("me").setAttribute("aria-label", about);
+    $("me").querySelector(".face").textContent = [...called][0].toUpperCase();
+    $("me").querySelector(".called").textContent = called;
+  }
+  async function renameMe() {
+    const text = await ui.ask({ title: "Your name", text: "Others on a shared board see it at your pointer. Leave it empty to be a guest.", value: name ?? "", yes: "Save" });
+    if (text !== null) call(text);
+  }
   /// Tells the others what is new, when it is time for that.
   function say() {
     const b = now;
@@ -52,7 +64,7 @@ export function buildLive(app) {
     if (!text) return;
     b.saying = true;
     ask(b.c.secret, "POST", "/here", { body: text, type: JSON_TYPE, signal: AbortSignal.timeout?.(10000) })
-      .catch(() => { b.silent = Date.now() + 3000; }).finally(() => { b.saying = false; if (b === now) app.wake(); });
+      .catch(() => { b.silent = Date.now() + 3000; if (b === now) tool.greet(); }).finally(() => { b.saying = false; if (b === now) app.wake(); });
   }
   function hear(text) {
     tool.pass(performance.now()); tool.hereIn(text); app.wake();
@@ -121,6 +133,7 @@ export function buildLive(app) {
   function leave(gone) {
     const b = now;
     now = null;
+    showMe();
     if (!gone) bye(b);
     if (b) { b.line?.abort(); clearTimeout(b.later); clearTimeout(b.soon); b.wake?.(); }
   }
@@ -516,5 +529,5 @@ export function buildLive(app) {
 
   /// What to say about it next to the name.
   const state = () => (!now ? "" : now.ready ? (now.edit ? "Shared" : "View only") : now.tries ? "Offline" : "Connecting");
-  return { say, showPeople, join, leave, changed, image, rename, openLink, explain, openDialog, openAgent, unsent, flush, state };
+  return { say, showPeople, renameMe, join, leave, changed, image, rename, openLink, explain, openDialog, openAgent, unsent, flush, state };
 }

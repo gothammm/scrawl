@@ -37,7 +37,9 @@ priv fn names(mut a: World, mut b: World) {
     let _ = a.drag(1, 300.0, 200.0, 0.0, 0)
     assert meet(mut a, mut b, 7000.0).contains("\"x\":")
     let p = b.people[0]
-    assert p.points && p.id == a.me.id && b.pass(7010.0) & 2 != 0
+    // The list at the top says anew where one can go.
+    assert p.points && p.id == a.me.id && b.stale_people && b.pass(7010.0) & 2 != 0
+    b.stale_people = false
     // Not more often than others can use.
     let _ = a.drag(1, 301.0, 200.0, 0.0, 0)
     assert meet(mut a, mut b, 7010.0) == ""
@@ -50,7 +52,7 @@ priv fn names(mut a: World, mut b: World) {
     let _ = b.pass(7700.0)
     assert first < then && then < b.pointer_of(b.people[0]).x
     a.away()
-    assert meet(mut a, mut b, 8000.0) != "" && !b.people[0].points
+    assert meet(mut a, mut b, 8000.0) != "" && !b.people[0].points && b.stale_people
     b.here_in("{\"id\":${a.me.id},\"gone\":true}")
     // What was on its way when they left does not bring them back.
     b.here_in("{\"id\":${a.me.id},\"name\":\"Ada\",\"x\":1,\"y\":2}")

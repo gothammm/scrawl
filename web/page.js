@@ -30,7 +30,7 @@ try {
   app.commands = tool.commands();
   app.pageCommands = [
     ["drawings", "ctrl+b", "My drawings", "File"], ["new", "", "New drawing", "File"], ["open", "ctrl+o", "Open file", "File"], ["save", "ctrl+s", "Save to file", "File"], ["export", "ctrl+shift+e", "Export image", "File"],
-    ["share", "", "Share", "File"], ["agent", "", "Connect an AI agent", "File"], ["library", "", "Library", "File"], ["add-library", "", "Add to library", "Edit"], ["copy-png", "shift+alt+c", "Copy as PNG", "Edit"], ["copy-svg", "", "Copy as SVG", "Edit"],
+    ["share", "", "Share", "File"], ["me", "", "Change your name", "File"], ["agent", "", "Connect an AI agent", "File"], ["library", "", "Library", "File"], ["add-library", "", "Add to library", "Edit"], ["copy-png", "shift+alt+c", "Copy as PNG", "Edit"], ["copy-svg", "", "Copy as SVG", "Edit"],
     ["palette", "ctrl+/ ctrl+shift+p", "All commands", "View"], ["find", "ctrl+f", "Find text", "View"], ["help", "?", "Help and shortcuts", "View"],
   ].map(([id, keys, name, part]) => ({ id, keys, name, part }));
   start(app.tool);
@@ -155,7 +155,7 @@ async function start(tool) {
     if (id === "find") return openFind();
     if (id === "palette") return app.ui.palette();
     finishWords();
-    ({ drawings: () => openSide($("sidebar").hidden), new: () => newDrawing(), open: app.files.pickFile, save: app.files.save, export: app.files.openExport, share: app.live.openDialog, agent: app.live.openAgent, library: app.files.toggleLibrary, "add-library": app.files.addToLibrary, "copy-png": () => app.files.copyPng(), "copy-svg": app.files.copySvg, help: app.ui.help })[id]?.();
+    ({ drawings: () => openSide($("sidebar").hidden), new: () => newDrawing(), open: app.files.pickFile, save: app.files.save, export: app.files.openExport, share: app.live.openDialog, me: app.live.renameMe, agent: app.live.openAgent, library: app.files.toggleLibrary, "add-library": app.files.addToLibrary, "copy-png": () => app.files.copyPng(), "copy-svg": app.files.copySvg, help: app.ui.help })[id]?.();
   };
   app.ui = buildUi(app);
   app.files = buildFiles(app);

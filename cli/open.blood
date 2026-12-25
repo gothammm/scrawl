@@ -103,7 +103,7 @@ pub fn open(args: Args, site: str, mut w: scrawl.World) needs { std.sys.Host, ht
     std.sys.Fs.make_dir_all("$own/open") catch { _ => fail oops("The folder $own cannot be used.") }
     let folder = "$own/boards"
     try {
-        provide { bl.Log.Off, http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 3 }), bl.server.Sender, server.Easel.One("$site/fonts"), server.Boards.Disk(folder, 0), server.Gate.Open } {
+        provide { bl.Log.Off, http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 3 }), server.Welcome, bl.server.Sender, server.Easel.One("$site/fonts"), server.Boards.Disk(folder, 0), server.Gate.Open } {
             if target == "" {
                 std.sys.Stdio.eprintln("Scrawl is at $home\nStop it with Ctrl+C.")
                 if !quiet { browse(home) }

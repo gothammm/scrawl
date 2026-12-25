@@ -10,10 +10,26 @@ const MOST_LISTENERS: u64 = 60
 /// free for requests, so that nobody can take them all.
 const MOST_OWN: u64 = 20
 const MOST_OPEN: u64 = 300
+/// The topic that counts everybody. It comes last when a connection opens, so whoever is in it hears everything else.
+const EVERYBODY: str = "all"
 
 /// Where pages say who has a board open. They say it often, so it has a limit of its own and is not in the log.
 pub const HERE: str = "/api/board/here"
 const MOST_HERE: u64 = 40_000
+
+/// Sends each new listener something at once. Firefox tells the page of a response only when the first of its body is
+/// there, and would leave it waiting for the first sign of life, which is 20 seconds away.
+pub layer Welcome: http.SseHub needs { http.SseHub } {
+    fn subscribe(conn: http.ConnId, topic: str) -> bool {
+        http.SseHub.subscribe(conn, topic) && (topic != EVERYBODY || http.SseHub.push_to(conn, http.SseFrame { event: "open", data: "{}" }))
+    }
+    fn unsubscribe(conn: http.ConnId, topic: str) { http.SseHub.unsubscribe(conn, topic) }
+    fn unsubscribe_all(conn: http.ConnId) { http.SseHub.unsubscribe_all(conn) }
+    fn publish(topic: str, frame: http.SseFrame) -> u64 { http.SseHub.publish(topic, frame) }
+    fn push_to(conn: http.ConnId, frame: http.SseFrame) -> bool { http.SseHub.push_to(conn, frame) }
+    fn drain_pending() -> Vec<http.SseDelivery> { http.SseHub.drain_pending() }
+    fn subscriber_count(topic: str) -> u64 { http.SseHub.subscriber_count(topic) }
+}
 
 @derive(std.Json)
 priv struct NewBoard {
@@ -77,8 +93,8 @@ priv fn answer_api(req: bl.Req, who: str) -> bl.Resp needs { Boards, Gate, bl.Li
         ("GET", "/api/board/events") => {
             let own = "visitor $who"
             if bl.Live.listeners(pass.topic) >= MOST_LISTENERS || bl.Live.listeners(own) >= MOST_OWN { fail .TooManyRequests }
-            if bl.Live.listeners("all") >= MOST_OPEN { fail .ServiceUnavailable }
-            bl.Resp.live(pass.topic).counted_in(own).counted_in("all")
+            if bl.Live.listeners(EVERYBODY) >= MOST_OPEN { fail .ServiceUnavailable }
+            bl.Resp.live(pass.topic).counted_in(own).counted_in(EVERYBODY)
         }
         ("POST", "/api/board/changes") => if !Gate.may_stir("draw", pass.board) { fail .TooManyRequests } else { bl.Resp.json(200, Number { n: Boards.change(pass, req.body)? }) }
         ("POST", "/api/board/here") => {

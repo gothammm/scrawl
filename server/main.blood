@@ -96,7 +96,7 @@ pub fn main() -> u8 {
 priv fn run(address: [u8; 4], port: u16, folder: str) needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
     let topics = http.SseHubConfig { max_topics_per_conn: 3 }
     let limits = bl.server.Limits { body: MOST_BODY, connections: 400, waiting: 2_500_000 }
-    provide { bl.Log.Stderr, http.SseHub.Memory(topics), bl.server.Sender, Easel.One(FONTS), Boards.Disk(folder.clone(), DAYS_KEPT), Gate.Disk(folder.clone()), App(SITE) } {
+    provide { bl.Log.Stderr, http.SseHub.Memory(topics), Welcome, bl.server.Sender, Easel.One(FONTS), Boards.Disk(folder.clone(), DAYS_KEPT), Gate.Disk(folder.clone()), App(SITE) } {
         bl.server.serve_live_on(address, port, limits)?
     }
 }

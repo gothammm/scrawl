@@ -115,7 +115,7 @@ html:not([data-ready]) .chrome { visibility: hidden; }
 #leave-view { top: calc(max(12px, env(safe-area-inset-top)) + 4px); bottom: auto; right: calc(var(--gap) + 54px); background: var(--main); color: var(--main-ink); font-weight: 700; }
 .zen .chrome { opacity: 0; pointer-events: none !important; }
 .zen .chrome * { pointer-events: none !important; }
-.view #tools, .view:not(.guest) #share > :not(#menu-button, #people), .view #panel, .view #library, .guest #library-button { display: none; }
+.view #tools, .view:not(.guest) #share > :not(#menu-button, #people, #me), .view #panel, .view #library, .guest #library-button { display: none; }
 .guest #share { grid-column: -2; }
 .guest #steps, .view #style-group { display: none !important; }
 
@@ -207,6 +207,10 @@ dialog .row.end { justify-content: flex-end; }
 #people[hidden] { display: none; }
 .face { display: grid; place-items: center; width: 30px; height: 30px; min-width: 0; min-height: 0; padding: 0; margin-left: -6px; border: 2px solid var(--card); border-radius: 50%; background: var(--soft); color: #fff; font-size: 13px; font-weight: 700; line-height: 1; }
 .face:first-child { margin-left: 0; }
+#me { padding: 0 8px 0 3px; max-width: 150px; min-width: 0; }
+#me .face { flex: none; border-color: var(--main); background: none; color: var(--main); }
+#me .called { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1280px) { #me { padding: 0 3px; } #me .called { display: none; } }
 .face svg { width: 16px; height: 16px; }
 .face.draws { animation: draws 1s ease-in-out infinite alternate; }
 @keyframes draws { to { transform: translateY(-3px); } }

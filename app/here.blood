@@ -264,6 +264,7 @@ pub fn World.here_in(mut w: World, text: str) {
         p.x = x
         p.y = y
     }
+    if p.points != points { w.stale_people = true }
     p.points = points
     if yes_in(root, "draws", false) || (p.agent && points) {
         if w.now - p.drew > 1500.0 { w.stale_people = true }
@@ -404,6 +405,7 @@ pub fn World.pass_here(mut w: World) -> bool {
         }
         if p.agent && p.points && w.now - p.moved > AGENT_POINTS {
             w.people[k].points = false
+            w.stale_people = true
             w.stale_over = true
         }
         if w.now - p.drew > DRAFT_LASTS && w.now - p.drew < DRAFT_LASTS + 5000.0 { w.drop_drafts(p.id, Map.new<u32, bool>(), false) }
