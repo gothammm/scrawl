@@ -45,11 +45,11 @@ priv fn Page.leave(move p: Page) needs { Web } {
     line.close()
 }
 
-/// Waits until JavaScript says true. While the page loads, what it asks for may not be there yet.
+/// Waits until JavaScript says true. While the page loads, it cannot always answer.
 pub fn Page.until(mut p: Page, name: str, code: str, most: u64) needs { Web, std.sys.Stdio } fails { Broken } {
     let good = false
     for _i in 0..most / 50 {
-        good = p.get<bool>("(()=>{try{return $code}catch{return false}})()")?
+        good = p.get<bool>(code) ?? false
         if good { break }
         wait(50)
     }

@@ -167,7 +167,7 @@ pub fn World.panel(mut w: World) -> str {
     if w.view_only {
         // What changes the drawing. Those that end in a colon take a value.
         for c in commands() { if !for_looking(c.id) { out.str(c.id) } }
-        for id in ["theme:", "paper:"] { out.str(id) }
+        for id in ["theme:", "theme-for:", "theme-keep", "paper:"] { out.str(id) }
     }
     out.end_array()
     out.key("values")

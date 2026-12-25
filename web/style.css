@@ -89,7 +89,7 @@ html:not([data-ready]) .chrome { visibility: hidden; }
 .menu .either { display: flex; gap: 2px; margin: 0 10px 4px; padding: 2px; border-radius: 9px; background: var(--hover); }
 .menu .either button { flex: 1; min-height: 28px; border-radius: 7px; font-size: 13px; }
 .menu .everyone { display: none; margin: 0 10px 8px; font-size: 12px; color: var(--soft); }
-.shared .menu .looks:has([data-do="theme-for:all"][aria-pressed="true"]) .everyone { display: block; }
+.shared .menu .looks:has([data-do="theme-for:all"][aria-pressed="true"]:not(:disabled)) .everyone { display: block; }
 .menu .themes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; padding: 0 6px 8px; }
 .menu .themes button { flex-direction: column; gap: 4px; min-height: 0; padding: 7px 4px 5px; border-radius: 8px; font-size: 12px; text-transform: capitalize; }
 /* A sample of the theme, on paper. */
