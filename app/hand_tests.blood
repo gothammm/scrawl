@@ -1,0 +1,148 @@
+/// What the hand does to lines, boxes and colours, and the pointer it gets.
+namespace scrawl
+
+priv fn pointer(mut w: World, x: f64, y: f64) -> u32 { w.drag(1, x, y, 0.5, 0) }
+
+priv fn at(p: Point, x: f64, y: f64) -> bool { close(p.x, x) && close(p.y, y) }
+
+priv fn ends(w: World, i: u64) -> Vec<Point> {
+    let s = w.shapes[i]
+    w.points_at(s)
+}
+
+test "the pointer tells what the hand would do" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 200.0, 200.0)
+    let nothing = pointer(mut w, 900.0, 600.0)
+    let inside = pointer(mut w, 250.0, 240.0)
+    let falling = pointer(mut w, 194.0, 194.0)
+    let rising = pointer(mut w, 306.0, 194.0)
+    let turning = pointer(mut w, 250.0, 172.0)
+    let all = [nothing, inside, falling, rising, turning]
+    for a in 0..5 { for b in 0..a { assert all[a] != all[b] } }
+    // Opposite corners go the same way.
+    assert pointer(mut w, 306.0, 286.0) == falling && pointer(mut w, 194.0, 286.0) == rising
+    // Turned by a quarter, its corners are elsewhere, and the pointers still fit.
+    w.shapes[0].angle = std.f64.HALF_PI
+    assert pointer(mut w, 296.0, 184.0) == rising && pointer(mut w, 204.0, 184.0) == falling
+    w.act("rectangle")
+    let drawing = pointer(mut w, 250.0, 240.0)
+    w.act("text")
+    let writing = pointer(mut w, 250.0, 240.0)
+    w.act("eraser")
+    let erasing = pointer(mut w, 250.0, 240.0)
+    assert drawing != writing && writing != erasing && drawing != erasing && drawing != inside
+}
+
+test "a line is bent in the middle, and closed when its ends meet" {
+    let w = World {}
+    begun(mut w)
+    w.act("round:0")
+    w.act("line")
+    stroke(mut w, 100.0, 300.0, 300.0, 300.0, 0)
+    stroke(mut w, 200.0, 300.0, 200.0, 200.0, 0)
+    let p = ends(w, 0)
+    assert w.count == 1 && p.len() == 3 && at(p[0], 100.0, 300.0) && at(p[1], 200.0, 200.0) && at(p[2], 300.0, 300.0)
+    stroke(mut w, 250.0, 250.0, 300.0, 200.0, 0)
+    assert ends(w, 0).len() == 4 && !w.is_loop(w.shapes[0])
+    stroke(mut w, 300.0, 300.0, 104.0, 303.0, 0)
+    let q = ends(w, 0)
+    assert q.len() == 4 && w.is_loop(w.shapes[0]) && at(q[3], q[0].x, q[0].y)
+    // Both ends of a loop go along.
+    stroke(mut w, 100.0, 300.0, 80.0, 340.0, 0)
+    let r = ends(w, 0)
+    assert at(r[0], 80.0, 340.0) && at(r[3], 80.0, 340.0) && w.fault() == ""
+    w.undo()
+    assert at(ends(w, 0)[0], 100.0, 300.0)
+}
+
+test "alt takes a point away, and shift keeps a line straight" {
+    let w = World {}
+    begun(mut w)
+    w.act("round:0")
+    w.act("line")
+    stroke(mut w, 100.0, 300.0, 300.0, 300.0, 0)
+    stroke(mut w, 200.0, 300.0, 200.0, 200.0, 0)
+    click(mut w, 200.0, 200.0, ALT)
+    assert ends(w, 0).len() == 2
+    stroke(mut w, 300.0, 300.0, 300.0, 310.0, SHIFT)
+    assert at(ends(w, 0)[1], 300.0, 300.0)
+    stroke(mut w, 300.0, 300.0, 290.0, 480.0, SHIFT)
+    let p = ends(w, 0)
+    // 45 degrees.
+    assert close(p[1].x - p[0].x, p[1].y - p[0].y) && p[1].x > 250.0
+}
+
+test "the end of an arrow is put on a shape and taken off again" {
+    let w = World {}
+    begun(mut w)
+    let id = drawn(mut w, "rectangle", 500.0, 100.0)
+    w.act("arrow")
+    stroke(mut w, 100.0, 300.0, 300.0, 300.0, 0)
+    assert w.shapes[1].end.to == 0
+    stroke(mut w, 300.0, 300.0, 550.0, 140.0, 0)
+    assert w.shapes[1].end.to == id && w.shapes[1].start.to == 0
+    let p = ends(w, 1)[1]
+    stroke(mut w, p.x, p.y, 540.0, 150.0, CONTROL)
+    assert w.shapes[1].end.to == 0 && at(ends(w, 1)[1], 540.0, 150.0)
+    // Holding with one end, it does not hold the same shape with the other.
+    stroke(mut w, 540.0, 150.0, 550.0, 140.0, 0)
+    stroke(mut w, 100.0, 300.0, 520.0, 120.0, 0)
+    assert w.shapes[1].end.to == id && w.shapes[1].start.to == 0 && w.fault() == ""
+}
+
+test "alt resizes from the middle, and shift keeps the proportions" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    for from in [pt(206.0, 186.0), pt(94.0, 94.0)] {
+        let out = if from.x > 150.0 { 1.0 } else { -1.0 }
+        stroke(mut w, from.x, from.y, from.x + out * 20.0, from.y + out * 10.0, ALT)
+        let s = w.shapes[0]
+        assert close(s.x, 80.0) && close(s.y, 90.0) && close(s.w, 140.0) && close(s.h, 100.0)
+        w.undo()
+    }
+    stroke(mut w, 206.0, 186.0, 256.0, 196.0, SHIFT)
+    let t = w.shapes[0]
+    assert close(t.x, 100.0) && close(t.y, 100.0) && close(t.w, 150.0) && close(t.h, 120.0)
+    w.undo()
+    // Over its other side, a shape is mirrored.
+    stroke(mut w, 206.0, 186.0, 46.0, 186.0, 0)
+    let u = w.shapes[0]
+    assert u.flip_x && !u.flip_y && close(u.x, 40.0) && close(u.w, 60.0) && close(u.h, 80.0)
+}
+
+test "many shapes grow together and turn in steps" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    let _ = drawn(mut w, "ellipse", 300.0, 220.0)
+    w.act("select-all")
+    // The box goes from 100, 100 to 400, 300.
+    stroke(mut w, 406.0, 306.0, 706.0, 506.0, 0)
+    let s = w.shapes[1]
+    assert close(s.x, 500.0) && close(s.y, 340.0) && close(s.w, 200.0) && close(s.h, 160.0) && close(w.shapes[0].w, 200.0)
+    w.undo()
+    w.act("select-all")
+    stroke(mut w, 250.0, 72.0, 380.0, 198.0, SHIFT)
+    for i in 0..2 { assert std.f64.abs(w.shapes[i].angle - std.f64.HALF_PI) < 0.001 }
+    // What was at the upper left is now at the upper right.
+    let t = w.shapes[0]
+    assert close(t.x + t.w * 0.5, 310.0) && close(t.y + t.h * 0.5, 100.0) && w.fault() == ""
+}
+
+test "the picker takes the fill inside, and the line at the edge" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    w.act("stroke:#e03131")
+    w.act("fill:2")
+    let _ = drawn(mut w, "ellipse", 400.0, 100.0)
+    w.act("picker")
+    click(mut w, 150.0, 140.0, 0)
+    assert w.shapes[1].stroke == 0xffa5d8ff && w.tool == SELECT
+    w.act("picker")
+    click(mut w, 150.0, 100.0, 0)
+    assert w.shapes[1].stroke == 0xffe03131 && w.shapes[0].stroke == 0xffe03131
+}

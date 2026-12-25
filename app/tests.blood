@@ -43,7 +43,7 @@ priv fn begun(mut w: World) {
 }
 
 /// Everything that has to be true of a drawing, whatever was done to it. Gives the first thing that is not.
-priv fn World.fault(mut w: World) -> str {
+pub fn World.fault(mut w: World) -> str {
     for i in 0..w.count {
         let s = w.shapes[i]
         if s.id == 0 || s.id >= w.next_id { return "an id that was never given" }

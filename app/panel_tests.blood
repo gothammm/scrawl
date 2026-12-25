@@ -1,0 +1,307 @@
+/// What the page is told, and the calls that it makes.
+namespace scrawl
+
+@derive(std.Json)
+struct Shown { show: Vec<str>, on: Vec<str>, off: Vec<str>, values: Map<str, str>, count: u64, chosen: u64, full: bool, box: Option<Vec<f64>>, back: str, found: u64, finds: u64 }
+
+priv fn shown(mut w: World) -> Shown fails { std.json.Bad } { std.json.decode<Shown>(w.panel())? }
+
+priv fn has_all(list: Vec<str>, words: [str]) -> bool {
+    for x in words { if !list.contains(x) { return false } }
+    true
+}
+
+priv fn has_none(list: Vec<str>, words: [str]) -> bool {
+    for x in words { if list.contains(x) { return false } }
+    true
+}
+
+test "the panel offers what suits the tool" {
+    let w = World {}
+    begun(mut w)
+    let p = shown(mut w)?
+    assert p.count == 0 && p.chosen == 0 && has_all(p.show, ["nothing", "unlocked"]) && has_none(p.show, ["panel", "stroke"])
+    assert has_all(p.on, ["select", "paper:#ffffff"]) && p.off == ["undo", "redo"] && p.box is .None
+    w.act("rectangle")
+    p = shown(mut w)?
+    assert has_all(p.show, ["panel", "stroke", "back", "thick", "dash", "rough", "round", "opacity"]) && has_none(p.show, ["fill", "text", "heads"])
+    w.act("back:#a5d8ff")
+    assert has_all(shown(mut w)?.show, ["fill"])
+    w.act("arrow")
+    assert has_all(shown(mut w)?.show, ["heads", "arrow-kind"]) && has_none(shown(mut w)?.show, ["back", "fill", "text"])
+    w.act("text")
+    assert has_all(shown(mut w)?.show, ["text", "stroke"]) && has_none(shown(mut w)?.show, ["thick", "dash", "heads"])
+    w.act("frame")
+    assert has_none(shown(mut w)?.show, ["opacity", "stroke"])
+}
+
+test "the panel shows the look of what is chosen, and leaves out where it differs" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    w.act("stroke:#e03131")
+    w.act("thick:4")
+    let p = shown(mut w)?
+    assert p.chosen == 1 && has_all(p.show, ["chosen", "one"]) && has_all(p.on, ["stroke:#e03131", "thick:4"])
+    // Left, top, width, height and angle.
+    assert (p.box ?? []) == [100.0, 100.0, 100.0, 80.0, 0.0]
+    let _ = drawn(mut w, "ellipse", 400.0, 100.0)
+    w.act("stroke:#1971c2")
+    let _ = drawn(mut w, "diamond", 700.0, 100.0)
+    w.act("select-all")
+    p = shown(mut w)?
+    assert p.chosen == 3 && has_all(p.show, ["many", "several"]) && has_all(p.on, ["thick:4"]) && has_none(p.on, ["stroke:#e03131", "stroke:#1971c2"])
+    assert (p.values.lookup("stroke") ?? "none") == "" && (p.values.lookup("thick") ?? "") == "4"
+    w.act("group")
+    assert has_all(shown(mut w)?.show, ["grouped"])
+    w.act("lock")
+    assert has_all(shown(mut w)?.show, ["some-locked", "nothing"])
+}
+
+test "the panel knows the modes, and what can be undone" {
+    let w = World {}
+    begun(mut w)
+    for mode in ["keep", "grid", "snap", "dark", "zen"] {
+        assert has_none(shown(mut w)?.on, [mode.clone()])
+        w.act(mode)
+        assert has_all(shown(mut w)?.on, [mode.clone()])
+        w.act(mode)
+    }
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    assert shown(mut w)?.off == ["redo"]
+    while w.undo_to > w.undo_from { w.undo() }
+    assert shown(mut w)?.off == ["undo"]
+    w.act("zoom-in")
+    assert (shown(mut w)?.values.lookup("zoom") ?? "") == "125%"
+}
+
+test "the panel is asked for only when it changed" {
+    let w = World {}
+    begun(mut w)
+    assert w.pass(1.0) & 4 != 0
+    let _ = w.panel()
+    assert w.pass(2.0) & 4 == 0
+    w.act("rectangle")
+    assert w.pass(3.0) & 4 != 0
+}
+
+test "a style is copied onto another shape" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    w.act("paste-style")
+    w.act("stroke:#e03131")
+    w.act("fill:1")
+    w.act("opacity:40")
+    w.act("copy-style")
+    let _ = drawn(mut w, "ellipse", 400.0, 100.0)
+    w.act("stroke:#1e1e1e")
+    w.act("fill:0")
+    w.act("opacity:100")
+    assert has_all(shown(mut w)?.show, ["styled"])
+    w.act("paste-style")
+    let s = w.shapes[1]
+    assert s.kind == ELLIPSE && s.stroke == 0xffe03131 && s.fill == CROSSED && s.opacity == 40
+}
+
+test "words are found in any case, one after the other and around" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    w.act("write")
+    w.write("Red Box")
+    w.stop_writing()
+    w.act("text")
+    click(mut w, 500.0, 500.0, 0)
+    w.write("a box of tea")
+    w.stop_writing()
+    w.seek("BOX", 0)
+    assert w.finds == 2 && w.found == 1
+    let first = w.only()
+    w.seek("box", 1)
+    let second = w.only()
+    assert w.found == 2 && first != second && first < MANY && second < MANY
+    // Words in a shape choose the shape.
+    assert w.shapes[first].kind == RECT || w.shapes[second].kind == RECT
+    w.seek("box", 1)
+    assert w.found == 1 && w.only() == first
+    w.seek("box", -1)
+    assert w.found == 2
+    w.seek("coffee", 0)
+    assert w.finds == 0 && w.found == 0 && w.only() == MANY
+}
+
+@derive(std.Json)
+struct Posed { x: f64, y: f64, w: f64, zoom: f64, size: f64, colour: str, wraps: bool, text: str }
+
+test "the page writes where the words will be" {
+    let w = World {}
+    begun(mut w)
+    assert w.pose() == "null"
+    w.zoom_to(2.0, 0.0, 0.0)
+    w.act("text")
+    click(mut w, 300.0, 200.0, 0)
+    w.write("say \"hi\"")
+    let p = std.json.decode<Posed>(w.pose())?
+    let s = w.shapes[0]
+    assert p.text == "say \"hi\"" && p.zoom == 2.0 && !p.wraps && p.colour == "#1e1e1e"
+    assert close(p.x, (s.x + s.w * 0.5) * 2.0) && close(p.y, (s.y + s.h * 0.5) * 2.0)
+    w.stop_writing()
+    // In a shape, words wrap at its sides.
+    w.zoom_to(1.0, 0.0, 0.0)
+    let _ = drawn(mut w, "rectangle", 500.0, 400.0)
+    w.act("write")
+    w.write("one two three four five six")
+    let q = std.json.decode<Posed>(w.pose())?
+    assert q.wraps && q.w > 60.0 && q.w < 100.0 && close(q.x, 550.0)
+}
+
+test "a link and the name of a frame are kept" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    w.act("link")
+    assert w.ask == ASK_EDIT_LINK
+    w.set_note("https://example.org", false)
+    assert w.text_of(w.shapes[0].link).len() == 19
+    w.act("escape")
+    // The sign for it is drawn over the shape.
+    assert marks(over(mut w)).len() == 1
+    w.undo()
+    assert w.shapes[0].link.len == 0
+}
+
+test "a menu chooses what is under it, and keeps what was chosen" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    let _ = drawn(mut w, "ellipse", 400.0, 100.0)
+    assert w.menu_at(150.0, 140.0) && w.only() == 0
+    w.act("select-all")
+    assert w.menu_at(450.0, 140.0) && w.selected().len() == 2
+    assert !w.menu_at(900.0, 700.0) && w.selected().is_empty()
+}
+
+// ── The calls of the page ──
+
+test "a call gives the length, and writes only when there is room" {
+    let world: Vec<World> = [World {}]
+    app_start(mut world, 7)
+    app_window(mut world, 1200.0, 800.0)
+    app_act(mut world, "rectangle")
+    app_down(mut world, 1, 0, 100.0, 100.0, 0.5, 0, 0)
+    let _ = app_drag(mut world, 1, 200.0, 180.0, 0.5, 0)
+    app_up(mut world, 1, 200.0, 180.0)
+    let changed = app_pass(mut world, 16.0)
+    assert world[0].count == 1 && changed & 1 != 0 && changed & 16 != 0
+
+    let tiny: [u8; 4] = [9; 4]
+    let need = app_save(mut world, 0, "{}", mut tiny).to_u64()
+    assert need > 100 && tiny == [9; 4]
+    let room: Vec<u8> = []
+    for _ in 0..need { room.push(0) }
+    assert app_save(mut world, 0, "{}", mut room).to_u64() == need
+    let text = std.text.from_utf8_lossy(room)
+    assert text.starts_with("{") && text.ends_with("}")
+
+    let few: [u32; 2] = [9; 2]
+    // What did not fit has to be asked for again.
+    assert app_scene(mut world, mut few) > 2 && few == [9; 2] && world[0].stale
+    assert app_over(mut world, mut few) > 2 && world[0].stale_over
+    let many: [u32; 4000] = [0; 4000]
+    assert app_scene(mut world, mut many) > 2 && !world[0].stale && many[0] == MOVE
+    assert app_over(mut world, mut many) > 2 && !world[0].stale_over
+    assert app_shape(mut world, 0, mut many) > 10 && many[0] == MOVE
+    assert app_panel(mut world, mut tiny) > 100 && world[0].stale_panel
+
+    app_kept(mut world)
+    assert app_pass(mut world, 32.0) & 16 == 0
+    app_act(mut world, "clear")
+    assert world[0].count == 0 && app_open(mut world, "nonsense") == 0 && app_open(mut world, text) == 1 && world[0].count == 1
+}
+
+test "a dark picture leaves the page as it was" {
+    let world: Vec<World> = [World {}]
+    app_start(mut world, 7)
+    app_window(mut world, 1200.0, 800.0)
+    app_act(mut world, "rectangle")
+    app_down(mut world, 1, 0, 100.0, 100.0, 0.5, 0, 0)
+    let _ = app_drag(mut world, 1, 200.0, 180.0, 0.5, 0)
+    app_up(mut world, 1, 200.0, 180.0)
+    let light: [u32; 4000] = [0; 4000]
+    let dark: [u32; 4000] = [0; 4000]
+    let n = app_picture(mut world, 0, 1, 0, 2.0, mut light)
+    assert n > 10 && app_picture(mut world, 0, 1, 1, 2.0, mut dark) == n && light != dark && !world[0].dark
+    // Twice as large as the drawing with its margin.
+    assert close(f32.from_bits(light[0]).to_f64(), 264.0) && close(f32.from_bits(light[1]).to_f64(), 224.0)
+    let m = app_picture_shape(mut world, 0, 0, mut light)
+    assert app_picture_shape(mut world, 0, 1, mut dark) == m && light != dark && !world[0].dark
+    let day: [u8; 4000] = [0; 4000]
+    let night: [u8; 4000] = [0; 4000]
+    let _ = app_svg(mut world, 0, 1, 0, mut day)
+    let _ = app_svg(mut world, 0, 1, 1, mut night)
+    assert std.text.from_utf8_lossy(day).contains("fill=\"#ffffff\"") && std.text.from_utf8_lossy(night).contains("fill=\"#121212\"") && !world[0].dark
+}
+
+test "the page passes on keys and words" {
+    let world: Vec<World> = [World {}]
+    app_start(mut world, 7)
+    app_window(mut world, 1200.0, 800.0)
+    assert app_key(mut world, "t") == 1 && world[0].tool == TOOL_TEXT && app_key(mut world, "ctrl+alt+shift+q") == 0
+    app_down(mut world, 1, 0, 300.0, 300.0, 0.5, 0, 0)
+    app_up(mut world, 1, 300.0, 300.0)
+    assert app_ask(mut world) == ASK_WRITE && app_ask(mut world) == 0
+    app_write(mut world, "hello")
+    let wanted: [u32; 256] = [0; 256]
+    let n = app_wanted(mut world, mut wanted).to_u64()
+    // Each letter once, and how the font stands.
+    assert n >= 4 && n <= 6
+    let wide: Vec<f32> = []
+    for _ in 0..n { wide.push(0.5f32) }
+    app_measured(mut world, wide)
+    assert app_wanted(mut world, mut wanted) == 0
+    let room: [u8; 2000] = [0; 2000]
+    assert app_pose(mut world, mut room) > 50 && std.text.from_utf8_lossy(room).contains("\"hello\"")
+    app_stop_writing(mut world)
+    app_seek(mut world, "HELL", 0)
+    assert world[0].finds == 1
+}
+
+test "the page passes on images, the wheel and what is pasted" {
+    let world: Vec<World> = [World {}]
+    app_start(mut world, 7)
+    app_window(mut world, 1200.0, 800.0)
+    assert app_paste(mut world, "nonsense", 10.0, 10.0) == 0
+    app_paste_text(mut world, "words", 300.0, 300.0)
+    assert world[0].count == 1 && world[0].shapes[0].kind == TEXT
+    app_insert_image(mut world, "cat", 100.0, 50.0, 600.0, 300.0)
+    let name: [u8; 3] = [0; 3]
+    let i = world[0].shapes[1].image
+    assert app_image_name(mut world, i, mut name) == 3 && name == b"cat" && app_image_name(mut world, 399, mut name) == 0
+    app_wheel(mut world, 0.0, 0.0, 30.0, 40.0, 0)
+    assert close(world[0].camera.x, 30.0) && close(world[0].camera.y, 40.0)
+    app_wheel(mut world, 200.0, 200.0, 0.0, -50.0, 1)
+    // What is under the mouse stays there.
+    let c = world[0].camera
+    assert c.zoom > 1.5 && close(c.x + 200.0 / c.zoom, 230.0) && close(c.y + 200.0 / c.zoom, 240.0)
+}
+
+test "the page is told of every command, and the drawing fits its memory" {
+    let big: [u8; 20000] = [0; 20000]
+    let long = app_commands(mut big).to_u64()
+    let list = std.text.from_utf8_lossy(big[0..long])
+    for c in commands() { assert list.contains("\"id\":\"${c.id}\"") }
+    assert app_size().to_u64() < 8000000
+}
+
+test "a hand that is lost half way leaves nothing behind" {
+    let world: Vec<World> = [World {}]
+    app_start(mut world, 7)
+    app_window(mut world, 1200.0, 800.0)
+    app_act(mut world, "rectangle")
+    app_down(mut world, 1, 0, 100.0, 100.0, 0.5, 0, 0)
+    let _ = app_drag(mut world, 1, 200.0, 180.0, 0.5, 0)
+    assert world[0].count == 1
+    app_lost(mut world)
+    assert world[0].count == 0 && !world[0].hand.down && app_menu(mut world, 150.0, 140.0) == 0
+}

@@ -1,0 +1,508 @@
+/// What is drawn: lines, fills, pen strokes, arrowheads, the scene, and the SVG file.
+namespace scrawl
+
+/// One filled or stroked path, read back from drawing orders.
+struct Mark { filled: bool, colour: u32, wide: f64 = 0.0, dash: f64 = 0.0, gap: f64 = 0.0, points: Vec<Point>, closed: bool }
+
+/// The marks among drawing orders, with bends followed in small steps. Stops the test when an order is not known.
+priv fn marks(ink: Ink) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    let points: Vec<Point> = []
+    let closed = false
+    let at: u64 = 0
+    while at < ink.words.len() {
+        let op = ink.words[at]
+        let n: u64 = if op == MOVE || op == LINE_TO { 2 } else if op == CURVE { 6 } else if op == FILL { 1 } else if op == STROKE || op == HOLE || op == CLIP { 4 } else if op == PLAY || op == PICTURE { 7 } else if op == CAMERA { 3 } else if op == WRITE { 6 + (ink.words[at + 6].to_u64() + 3) / 4 } else { 0 }
+        assert op >= MOVE && op <= CAMERA && at + n < ink.words.len()
+        let xs: Vec<f64> = []
+        for k in 1..n + 1 { xs.push(f32.from_bits(ink.words[at + k]).to_f64()) }
+        if op == MOVE || op == LINE_TO { points.push(pt(xs[0], xs[1])) }
+        if op == CURVE {
+            let bend = Bend { a: points[points.len() - 1], b: pt(xs[0], xs[1]), c: pt(xs[2], xs[3]), d: pt(xs[4], xs[5]) }
+            for t in 1..9 { points.push(bend.at(t.to_f64() / 8.0)) }
+        }
+        if op == CLOSE { closed = true }
+        if op == FILL || op == STROKE {
+            let m = Mark { filled: op == FILL, colour: ink.words[at + 1], points: points.clone(), closed }
+            if op == STROKE {
+                m.wide = xs[1]
+                m.dash = xs[2]
+                m.gap = xs[3]
+            }
+            out.push(move m)
+            points.clear()
+            closed = false
+        }
+        at += n + 1
+    }
+    out
+}
+
+/// How often an order is given.
+priv fn orders(ink: Ink, wanted: u32) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    while at < ink.words.len() {
+        let op = ink.words[at]
+        if op == wanted { n += 1 }
+        at += 1 + (if op == MOVE || op == LINE_TO { 2u64 } else if op == CURVE { 6 } else if op == FILL { 1 } else if op == STROKE || op == HOLE || op == CLIP { 4 } else if op == PLAY || op == PICTURE { 7 } else if op == CAMERA { 3 } else if op == WRITE { 6 + (ink.words[at + 6].to_u64() + 3) / 4 } else { 0 })
+    }
+    n
+}
+
+priv fn shape_ink(mut w: World, i: u64) -> Ink {
+    let ink = Ink {}
+    let s = w.shapes[i]
+    let dark = w.dark
+    w.ink_shape(mut ink, s, dark)
+    ink
+}
+
+priv fn over(mut w: World) -> Ink {
+    let ink = Ink {}
+    w.ink_over(mut ink)
+    ink
+}
+
+priv fn scene(mut w: World) -> Ink {
+    let ink = Ink {}
+    w.ink_scene(mut ink)
+    ink
+}
+
+priv fn svg_of(mut w: World, chosen: bool, paper: bool) -> str { w.svg(chosen, paper).to_str() ?? "" }
+
+priv fn count_of(text: str, part: str) -> u64 { text.split(part).len() - 1 }
+
+priv fn area_of_path(p: Vec<Point>) -> f64 {
+    let sum = 0.0
+    for i in 0..p.len() {
+        let q = p[if i + 1 == p.len() { 0 } else { i + 1 }]
+        sum += p[i].x * q.y - q.x * p[i].y
+    }
+    std.f64.abs(sum) * 0.5
+}
+
+// ── Fills ──
+
+test "hatching covers a shape evenly and stays inside, also around a corner" {
+    let square = [pt(0.0, 0.0), pt(100.0, 0.0), pt(100.0, 100.0), pt(0.0, 100.0)]
+    let bent = [pt(0.0, 0.0), pt(100.0, 0.0), pt(100.0, 40.0), pt(40.0, 40.0), pt(40.0, 100.0), pt(0.0, 100.0)]
+    for angle in [0.0f64, -0.7156, 0.8552, 1.5] {
+        for which in 0..2 {
+            let shape: Vec<Point> = []
+            if which == 0 { for p in square { shape.push(p) } } else { for p in bent { shape.push(p) } }
+            let ink = Ink {}
+            let k = sketch(1, 0.0, false)
+            k.hatch(mut ink, shape, angle, 4.0, false)
+            ink.stroke(0xff000000, 1.0, 0.0, 0.0)
+            let p = marks(ink)[0].points.clone()
+            assert p.len() % 2 == 0 && p.len() > 20
+            let long = 0.0
+            let i: u64 = 0
+            while i < p.len() {
+                long += distance(p[i], p[i + 1])
+                assert distance(p[i], p[i + 1]) < 0.1 || within(mix(p[i], p[i + 1], 0.5), shape)
+                // Each line leans as it was told to.
+                assert std.f64.abs((p[i + 1].y - p[i].y) * std.f64.cos(angle) - (p[i + 1].x - p[i].x) * std.f64.sin(angle)) < 0.01
+                i += 2
+            }
+            // Lines 4 apart cover a fourth of the area, one wide.
+            let whole = if which == 0 { 10000.0 } else { 6400.0 }
+            assert std.f64.abs(long * 4.0 / whole - 1.0) < 0.05
+        }
+    }
+}
+
+test "every fill is in its colour, in its shape, and each looks different" {
+    let w = World {}
+    begun(mut w)
+    for kind in [RECT, DIAMOND, ELLIPSE] {
+        let before: Vec<u32> = []
+        for fill in [HACHURE, CROSSED, SOLID, ZIGZAG] {
+            let s = Shape { kind, w: 160.0, h: 100.0, back: 0xffa5d8ff, fill, seed: 5 }
+            let ink = Ink {}
+            w.ink_shape(mut ink, s, false)
+            let m = marks(ink)
+            assert m.len() == 2 && m[0].colour == 0xffa5d8ff && m[0].filled == (fill == SOLID)
+            assert !m[1].filled && m[1].colour == 0xff1e1e1e && m[1].wide == 2.0
+            for one in m { for p in one.points { assert std.f64.abs(p.x) < 88.0 && std.f64.abs(p.y) < 58.0 } }
+            assert ink.words != before
+            before = ink.words.clone()
+        }
+    }
+}
+
+test "crossed lines go both ways, and hatching only one" {
+    let w = World {}
+    begun(mut w)
+    for fill in [HACHURE, CROSSED] {
+        let ink = Ink {}
+        w.ink_shape(mut ink, Shape { kind: RECT, w: 160.0, h: 100.0, back: 0xffa5d8ff, stroke: 0, fill, rough: 0, round: false }, false)
+        let p = marks(ink)[0].points.clone()
+        let up: u64 = 0
+        let down: u64 = 0
+        let i: u64 = 0
+        while i < p.len() {
+            if (p[i + 1].x - p[i].x) * (p[i + 1].y - p[i].y) < 0.0 { up += 1 } else { down += 1 }
+            i += 2
+        }
+        assert up > 10 && (if fill == CROSSED { down > 10 } else { down < 3 })
+    }
+}
+
+test "without a fill or a line, neither is drawn" {
+    let w = World {}
+    begun(mut w)
+    let ink = Ink {}
+    w.ink_shape(mut ink, Shape { kind: RECT, w: 50.0, h: 50.0 }, false)
+    assert marks(ink).len() == 1
+    let none = Ink {}
+    w.ink_shape(mut none, Shape { kind: RECT, w: 50.0, h: 50.0, stroke: 0 }, false)
+    assert none.words.is_empty()
+}
+
+// ── The pen ──
+
+test "a pen stroke is as wide as the pen was pressed" {
+    let last = 0.0
+    for press in [0.2f64, 0.5, 1.0] {
+        let raw: Vec<Point> = []
+        for i in 0..21 { raw.push(Point { x: i.to_f64() * 10.0, y: 0.0, press }) }
+        let ink = Ink {}
+        ink_pen(mut ink, raw, 4.0)
+        ink.fill(0xff000000)
+        let m = marks(ink)
+        assert m.len() == 1 && m[0].closed
+        for p in raw { assert within(p, m[0].points) || p.x < 1.0 || p.x > 199.0 }
+        let a = box_around(m[0].points)
+        let wide = 2.0 * 4.0 * 2.125 * (0.1 + 0.9 * press)
+        assert std.f64.abs(a.h() - wide) < 0.5 && a.h() > last
+        // Its ends are round, and as far out as it is wide.
+        assert a.x0 < -wide * 0.3 && a.x0 > -wide * 0.6 && a.x1 > 200.0 + wide * 0.3 && a.x1 < 200.0 + wide * 0.6
+        last = a.h()
+    }
+}
+
+test "a tap of the pen is a dot, and nothing is nothing" {
+    let none = Ink {}
+    ink_pen(mut none, [], 4.0)
+    assert none.words.is_empty()
+    let ink = Ink {}
+    ink_pen(mut ink, [pt(30.0, 40.0)], 4.0)
+    ink.fill(0xff000000)
+    let a = box_around(marks(ink)[0].points)
+    assert close(a.mx(), 30.0) && close(a.my(), 40.0) && close(a.w(), 12.75) && close(a.h(), 12.75)
+}
+
+test "a quick hand draws thinner, unless the pressure is felt" {
+    let slow = Point { press: 0.5 }
+    let quick = Point { press: 0.5 }
+    for i in 1..20 {
+        slow = next_point(slow, pt(slow.x + 1.0, 0.0), false, 2.0, 1.0)
+        quick = next_point(quick, pt(quick.x + 60.0, 0.0), false, 2.0, 1.0)
+    }
+    assert slow.press > 0.55 && quick.press < 0.25
+    let felt = Point { press: 0.5 }
+    for i in 1..20 { felt = next_point(felt, Point { x: felt.x + 60.0, press: 0.9 }, true, 2.0, 1.0) }
+    assert std.f64.abs(felt.press - 0.9) < 0.01
+}
+
+test "what the pen drew is where the hand was, and a loop is filled" {
+    let w = World {}
+    begun(mut w)
+    w.act("back:#ffc9c9")
+    w.act("fill:2")
+    w.act("pen")
+    w.down(1, 0, 100.0, 100.0, 0.5, 0, 0)
+    let last = pt(100.0, 100.0)
+    for to in [pt(300.0, 100.0), pt(300.0, 250.0), pt(100.0, 250.0), pt(100.0, 102.0)] {
+        for k in 1..21 {
+            let p = mix(last, to, k.to_f64() / 20.0)
+            let _ = w.drag(1, p.x, p.y, 0.5, 0)
+        }
+        last = to
+    }
+    w.up(1, 100.0, 102.0)
+    let s = w.shapes[0]
+    let m = marks(shape_ink(mut w, 0))
+    assert s.kind == DRAW && m.len() == 2 && m[0].filled && m[0].colour == 0xffffc9c9 && m[1].filled && m[1].colour == 0xff1e1e1e
+    // The ink is about the middle of the shape, and a little wider than the way of the hand.
+    let a = box_around(m[1].points)
+    assert std.f64.abs(a.w() - s.w) < 12.0 && std.f64.abs(a.h() - s.h) < 12.0 && std.f64.abs(a.mx()) < 6.0 && std.f64.abs(a.my()) < 6.0
+}
+
+// ── Lines and their ends ──
+
+test "each arrowhead is at the tip, in its own shape and colour" {
+    let w = World {}
+    begun(mut w)
+    w.act("arrow")
+    stroke(mut w, 100.0, 300.0, 300.0, 300.0, 0)
+    w.act("rough:0")
+    assert marks(shape_ink(mut w, 0)).len() == 1
+    for head in 1..8 {
+        w.act("head1:$head")
+        let m = marks(shape_ink(mut w, 0))
+        let filled = head == 2 || head == 3 || head == 5 || head == 6
+        assert m[1].filled == filled && m.len() == (if head == 5 || !filled { 2u64 } else { 3 })
+        assert m[1].colour == (if head == 3 { 0xffffffff } else { 0xff1e1e1e })
+        // The line goes from -100 to 100 about its middle.
+        let a = box_around(m[1].points)
+        assert std.f64.abs(a.x1 - 100.0) < 0.6 && a.x0 > 70.0
+        // As far to one side as to the other.
+        assert std.f64.abs(a.my()) < 0.6 && a.h() > 5.0 && a.h() < 26.0
+        if head == 4 { assert a.w() < 0.1 }
+    }
+    // The other end looks the same, turned around.
+    w.act("head1:0")
+    w.act("head0:2")
+    let a = box_around(marks(shape_ink(mut w, 0))[1].points)
+    assert std.f64.abs(a.x0 + 100.0) < 0.6 && a.x1 < -70.0
+}
+
+test "dashes and dots keep apart, more so when they are thick" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    let line = marks(shape_ink(mut w, 0))[1].points.len()
+    w.act("dash:1")
+    let m = marks(shape_ink(mut w, 0))
+    assert m[1].dash == 8.0 && m[1].gap == 10.0 && m[1].wide == 2.5
+    // Going over it twice would close the gaps.
+    assert m[1].points.len() < line
+    w.act("dash:2")
+    w.act("thick:4")
+    let d = marks(shape_ink(mut w, 0))
+    assert d[1].dash == 1.5 && d[1].gap == 10.0 && d[1].wide == 4.5
+}
+
+test "a closed line can be filled, an open one cannot" {
+    let w = World {}
+    begun(mut w)
+    let file = "{\"elements\": [{\"type\": \"line\", \"x\": 0, \"y\": 0, \"width\": 100, \"height\": 80, \"strokeColor\": \"#1e1e1e\", \"backgroundColor\": \"#ffc9c9\", \"fillStyle\": \"solid\", \"points\": [[0, 0], [100, 0], [100, 80], [0, END]]}]}"
+    assert w.open(file.replace("END]", "80], [0, 0]"))
+    let m = marks(shape_ink(mut w, 0))
+    assert m.len() == 2 && m[0].filled && m[0].colour == 0xffffc9c9
+    assert w.open(file.replace("END]", "80]"))
+    assert marks(shape_ink(mut w, 0)).len() == 1
+}
+
+test "what looks different has another name, and what only moved has not" {
+    let w = World {}
+    begun(mut w)
+    w.act("arrow")
+    stroke(mut w, 100.0, 100.0, 300.0, 200.0, 0)
+    let _ = drawn(mut w, "rectangle", 400.0, 100.0)
+    w.act("text")
+    click(mut w, 700.0, 300.0, 0)
+    w.write("some words")
+    w.stop_writing()
+    for i in 0..3 {
+        w.select_none()
+        w.choose(i, true)
+        for style in ["stroke:#e03131", "back:#ffec99", "fill:1", "fill:2", "thick:4", "dash:1", "rough:0", "round:0", "round:1", "arrow-kind:2", "head0:5", "head1:3", "font:2", "size:44", "align:2", "dark", "paper:#fffce8"] {
+            let ink = shape_ink(mut w, i)
+            let s = w.shapes[i]
+            let look = w.look_of(s)
+            w.act(style)
+            let t = w.shapes[i]
+            if shape_ink(mut w, i).words != ink.words && w.look_of(t) == look { assert "shape $i, $style" == "" }
+        }
+        let s = w.shapes[i]
+        let look = w.look_of(s)
+        w.act("jump-right")
+        let t = w.shapes[i]
+        assert t.x != s.x && w.look_of(t) == look
+    }
+}
+
+// ── The page ──
+
+test "the scene has what the window shows, and no more" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    let _ = drawn(mut w, "ellipse", 400.0, 100.0)
+    assert orders(scene(mut w), PLAY) == 2
+    let m = marks(scene(mut w))
+    assert m[0].filled && m[0].colour == 0xffffffff && box_around(m[0].points).w() == 1200.0
+    w.pan(300.0, 0.0)
+    assert orders(scene(mut w), PLAY) == 1
+    w.pan(3000.0, 0.0)
+    assert orders(scene(mut w), PLAY) == 0
+    w.act("dark")
+    assert marks(scene(mut w))[0].colour == 0xff121212
+}
+
+test "the grid is 20 apart, moves along, and thins out when it is small" {
+    let w = World {}
+    begun(mut w)
+    w.act("grid")
+    let m = marks(scene(mut w))
+    assert m.len() == 3
+    // 60 by 40 lines of two points each; every fifth is darker.
+    assert m[1].points.len() + m[2].points.len() == 200 && m[2].points.len() == 40
+    w.pan(7.0, 0.0)
+    let moved = marks(scene(mut w))[1].points[0].x
+    assert moved == 13.5 || moved == 33.5
+    w.zoom_to(0.2, 0.0, 0.0)
+    assert marks(scene(mut w))[1].points.len() < 200
+}
+
+test "a frame cuts off what is in it" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 200.0, 200.0)
+    let _ = drawn(mut w, "ellipse", 700.0, 500.0)
+    w.act("frame")
+    stroke(mut w, 150.0, 150.0, 400.0, 400.0, 0)
+    let ink = scene(mut w)
+    assert orders(ink, CLIP) == 1 && orders(ink, UNCLIP) == 1 && orders(ink, PLAY) == 2 && orders(ink, WRITE) == 1
+    let text = svg_of(mut w, false, false)
+    assert count_of(text, "<clipPath") == 1 && count_of(text, "url(#clip1)") == 1 && count_of(text, "<g ") == count_of(text, "</g>")
+}
+
+test "handles are on the corners, and gone when they cannot be used" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 200.0, 200.0)
+    let m = marks(over(mut w))
+    // The box, and then four corners and the handle that turns it, each filled and outlined.
+    assert m.len() == 11 && m[0].points.len() == 4
+    let corners = [pt(194.0, 194.0), pt(306.0, 194.0), pt(306.0, 286.0), pt(194.0, 286.0)]
+    for k in 0..4 {
+        let a = box_around(m[1 + k * 2].points)
+        assert close(a.mx(), corners[k].x) && close(a.my(), corners[k].y) && close(a.w(), 8.0)
+    }
+    w.act("lock")
+    click(mut w, 250.0, 240.0, 0)
+    w.shapes[0].on = true
+    assert marks(over(mut w)).len() == 1
+    w.act("unlock-all")
+    w.act("view")
+    assert marks(over(mut w)).is_empty()
+}
+
+test "many chosen shapes have a box each and one around them, and a line has its points" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    let _ = drawn(mut w, "ellipse", 400.0, 300.0)
+    w.act("select-all")
+    let m = marks(over(mut w))
+    assert m[0].points.len() == 8 && m[1].dash == 4.0
+    let a = box_around(m[1].points)
+    assert close(a.x0, 94.0) && close(a.y0, 94.0) && close(a.x1, 506.0) && close(a.y1, 386.0)
+    w.act("clear")
+    w.act("line")
+    stroke(mut w, 100.0, 100.0, 300.0, 100.0, 0)
+    // Two ends, and a place in the middle that bends it.
+    let line = marks(over(mut w))
+    assert line.len() == 5
+    let middle = box_around(line[4].points)
+    assert close(middle.mx(), 200.0) && close(middle.my(), 100.0)
+}
+
+test "what the hand is doing is shown while it does it" {
+    let w = World {}
+    begun(mut w)
+    // A box around what is to be chosen.
+    w.down(1, 0, 100.0, 100.0, 0.5, 0, 0)
+    let _ = w.drag(1, 300.0, 250.0, 0.5, 0)
+    let m = marks(over(mut w))
+    assert m.len() == 2 && m[0].filled && close(box_around(m[0].points).w(), 200.0) && close(box_around(m[0].points).h(), 150.0)
+    w.up(1, 300.0, 250.0)
+    assert marks(over(mut w)).is_empty()
+    w.act("lasso")
+    w.down(1, 0, 100.0, 100.0, 0.5, 0, 0)
+    for at in [pt(300.0, 100.0), pt(300.0, 300.0), pt(100.0, 300.0)] { let _ = w.drag(1, at.x, at.y, 0.5, 0) }
+    let l = marks(over(mut w))
+    assert l.len() == 2 && l[0].filled && l[1].dash == 4.0 && close(area_of_path(l[0].points) / 1000.0, 40.0)
+    w.up(1, 100.0, 300.0)
+    w.act("eraser")
+    let _ = w.drag(1, 500.0, 400.0, 0.5, 0)
+    let e = marks(over(mut w))
+    assert e.len() == 1 && close(box_around(e[0].points).mx(), 500.0) && close(box_around(e[0].points).w(), 16.0)
+}
+
+test "the light of the laser gets thinner and goes out" {
+    let w = World {}
+    begun(mut w)
+    w.act("laser")
+    let _ = w.pass(1000.0)
+    w.down(1, 0, 100.0, 100.0, 0.5, 0, 0)
+    let _ = w.drag(1, 200.0, 100.0, 0.5, 0)
+    w.up(1, 200.0, 100.0)
+    let m = marks(over(mut w))
+    assert m.len() >= 1 && m[0].colour == 0xffff2d2d && m[0].wide == 5.0
+    assert w.pass(1450.0) & 8 != 0
+    assert close(marks(over(mut w))[0].wide, 3.0)
+    let _ = w.pass(2000.0)
+    assert marks(over(mut w)).is_empty()
+    assert w.pass(2001.0) & 8 == 0 && w.count == 0
+}
+
+// ── The SVG file ──
+
+test "an SVG has the shapes in their places" {
+    let w = World {}
+    begun(mut w)
+    let _ = w.add(Shape { kind: RECT, x: 10.0, y: 20.0, w: 100.0, h: 50.0, back: 0x80a5d8ff, fill: SOLID, rough: 0, round: false, opacity: 50, angle: 1.5707963267948966 })
+    let text = svg_of(mut w, false, true)
+    // Turned a quarter, it goes from 35 to 85 across and from -5 to 95 down, and has 16 around it.
+    assert text.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"19 -21 82 132\" width=\"82\" height=\"132\"") && text.ends_with("</svg>\n")
+    assert text.contains("<rect x=\"19\" y=\"-21\" width=\"82\" height=\"132\" fill=\"#ffffff\"/>")
+    assert text.contains("<g transform=\"translate(60 45) rotate(90)\" opacity=\"0.5\">")
+    assert text.contains("fill=\"#a5d8ff\" fill-opacity=\"0.5\"/>") && text.contains("fill=\"none\" stroke=\"#1e1e1e\" stroke-width=\"2\"/>")
+    for corner in ["-50 -25", "50 -25", "50 25", "-50 25"] { assert text.contains(corner) }
+    assert !svg_of(mut w, false, false).contains("<rect")
+}
+
+test "an SVG of what is chosen has nothing else in it" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    w.act("stroke:#e03131")
+    let _ = drawn(mut w, "ellipse", 400.0, 100.0)
+    w.act("stroke:#1971c2")
+    let all = svg_of(mut w, false, false)
+    let one = svg_of(mut w, true, false)
+    assert all.contains("#e03131") && all.contains("#1971c2") && !one.contains("#e03131") && one.contains("#1971c2")
+}
+
+test "the words on an arrow keep the line away in an SVG" {
+    let w = World {}
+    begun(mut w)
+    w.act("arrow")
+    stroke(mut w, 100.0, 300.0, 500.0, 300.0, 0)
+    w.act("dash:1")
+    w.act("write")
+    w.write("yes & no")
+    w.stop_writing()
+    let text = svg_of(mut w, false, false)
+    assert count_of(text, "<mask id=\"hole1\"") == 1 && text.contains("mask=\"url(#hole1)\"") && text.contains("stroke-dasharray=\"8 10\"")
+    assert text.contains(">yes &amp; no</text>") && text.contains("font-family=\"Shantell Sans")
+    for font in 1..3 {
+        w.shapes[1].font = font.to_u8()
+        assert svg_of(mut w, false, false).contains(if font == 1 { "\"Nunito, " } else { "\"JetBrains Mono, " })
+    }
+}
+
+test "an image is in the SVG by its number, mirrored as it is on the page" {
+    let w = World {}
+    begun(mut w)
+    w.insert_image("cat", 300.0, 200.0, 400.0, 400.0)
+    w.insert_image("cat", 300.0, 200.0, 800.0, 400.0)
+    assert w.count == 2 && w.images_len == 1 && w.shapes[1].on
+    let plain = svg_of(mut w, true, false)
+    assert plain.contains("<image href=\"scrawl-image:") && plain.contains("width=\"300\" height=\"200\"") && !plain.contains("scale(")
+    w.act("flip-across")
+    assert svg_of(mut w, true, false).contains("scale(-1 1)")
+    w.act("flip-down")
+    assert svg_of(mut w, true, false).contains("scale(-1 -1)")
+    w.act("flip-across")
+    assert svg_of(mut w, true, false).contains("scale(1 -1)")
+    w.act("round:1")
+    assert svg_of(mut w, true, false).contains("inset(0 round 32px)")
+}
