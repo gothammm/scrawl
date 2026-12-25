@@ -86,6 +86,13 @@ html:not([data-ready]) .chrome { visibility: hidden; }
 .menu .item[aria-pressed="true"] .tick { visibility: visible; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 4px; }
 .menu h3 { margin: 6px 10px 6px; font-size: 12px; font-weight: 400; color: var(--soft); }
+.menu .themes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; padding: 0 6px 8px; }
+.menu .themes button { flex-direction: column; gap: 4px; min-height: 0; padding: 7px 4px 5px; border-radius: 8px; font-size: 12px; text-transform: capitalize; }
+/* A sample of the theme, on paper. */
+.menu .themes span { width: 46px; height: 28px; display: grid; place-items: center; font: 13px "Shantell Sans"; color: #1e1e1e; background: linear-gradient(var(--back) 0 0) #fff; border: var(--thick) solid var(--line); border-radius: var(--round); }
+.dark .menu .themes span { color: #e3e3e3; background: linear-gradient(var(--night-back) 0 0) #121212; border-color: var(--night-line); }
+.menu .themes .font-1 span { font-family: "Nunito"; }
+.menu .themes .font-2 span { font-family: "JetBrains Mono"; }
 .menu .row { display: flex; gap: 6px; padding: 0 10px 8px; }
 #colours { padding: 12px; min-width: 0; width: 244px; }
 #colours .grid { display: grid; grid-template-columns: repeat(7, 26px); gap: 6px; }
@@ -221,6 +228,7 @@ dialog .row.end { justify-content: flex-end; }
 #help-topics p { margin: 6px 0 0; color: var(--soft); }
 #help-topics button { margin-top: auto; }
 #help-topics p + button { margin-top: 12px; }
+#help-topics a { margin-top: 10px; color: var(--main); }
 #question { width: 400px; }
 #question p { margin: 8px 0 0; color: var(--soft); }
 #question p:empty { display: none; }

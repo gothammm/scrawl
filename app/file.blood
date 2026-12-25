@@ -206,7 +206,7 @@ priv fn World.write_words(w: World, mut out: std.json.Writer, s: Shape, shared: 
     if !shared {
         // As its lines are broken here.
         let lines: Vec<u8> = []
-        let rows = w.rows(text, s.font, s.size, if s.fit { 0.0 } else { s.w + 0.01 })
+        let rows = w.rows_of(s)
         for k in 0..rows.len() {
             if k > 0 { lines.push('\n') }
             lines.push_bytes(text[rows[k].from..rows[k].to])
@@ -419,6 +419,13 @@ priv fn World.read_points(mut w: World, n: std.json.DocNode, mut s: Shape) {
     s.nh = s.h
 }
 
+/// The names of all images. An image is known by its place here.
+pub fn World.image_names(mut w: World) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..w.images_len { out.push(words_of(w.text_of(w.images[i].name))) }
+    out
+}
+
 /// The number of an image, which is new when its name is.
 pub fn World.image_named(mut w: World, name: str, wide: f64, high: f64) -> u32 {
     for i in 0..w.images_len {
@@ -431,7 +438,40 @@ pub fn World.image_named(mut w: World, name: str, wide: f64, high: f64) -> u32 {
 }
 
 /// Opens a file in place of the drawing. Says whether it could be read.
-pub fn World.open(mut w: World, text: str) -> bool {
+pub fn World.open(mut w: World, text: str) -> bool { w.open_with(text, false) }
+
+/// The same for those who draw by naming shapes: they keep the ids that they have in the file. So what one command says
+/// about a shape still holds for the next.
+pub fn World.open_named(mut w: World, text: str) -> bool { w.open_with(text, true) }
+
+/// Gives shapes the ids that are in the file, if it was written here. `ids` tells what became of the shape at each place.
+priv fn World.name_again(mut w: World, list: std.json.DocNode, ids: Map<u32, u32>) {
+    let names: Map<u32, u32> = Map.new<u32, u32>()
+    let used: Map<u32, bool> = Map.new<u32, bool>()
+    let most: u32 = 0
+    let each = list.elems()
+    let k: u32 = 0
+    while each.next(list) is .Some(n) {
+        k += 1
+        let id = ids.lookup(k) ?? continue
+        let name = id_in(n)
+        if name == 0 || used.contains(name) || name > 0xffffffff - BLOCK { return }
+        used.insert(name, true)
+        names.insert(id, name)
+        most = std.num.max(most, name)
+    }
+    for i in 0..w.count {
+        w.shapes[i].id = names.lookup(w.shapes[i].id) ?? w.shapes[i].id
+        w.shapes[i].label = names.lookup(w.shapes[i].label) ?? 0
+        w.shapes[i].inside = names.lookup(w.shapes[i].inside) ?? 0
+        w.shapes[i].frame = names.lookup(w.shapes[i].frame) ?? 0
+        w.shapes[i].start.to = names.lookup(w.shapes[i].start.to) ?? 0
+        w.shapes[i].end.to = names.lookup(w.shapes[i].end.to) ?? 0
+    }
+    w.next_id = most + 1
+}
+
+priv fn World.open_with(mut w: World, text: str, keep_ids: bool) -> bool {
     let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => { return false } }
     let root = doc.root()
     let .Some(list) = root.get("elements") else { return false }
@@ -465,7 +505,8 @@ pub fn World.open(mut w: World, text: str) -> bool {
             w.camera.y = -sane(num_in(state, "scrollY", 0.0))
         }
     }
-    w.add_copies(shapes, 0.0, 0.0, false)
+    let ids = w.add_copies(shapes, 0.0, 0.0, false)
+    if keep_ids { w.name_again(list, ids) }
     w.select_none()
     w.settle_texts()
     w.fresh()
@@ -493,7 +534,7 @@ pub fn World.paste(mut w: World, text: str, x: f64, y: f64) -> bool {
     }
     w.set_tool(SELECT)
     w.select_none()
-    w.add_copies(shapes, x - a.mx(), y - a.my(), false)
+    let _ = w.add_copies(shapes, x - a.mx(), y - a.my(), false)
     w.settle_texts()
     let marked = w.with_parts()
     w.enframe(marked)

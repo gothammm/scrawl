@@ -390,6 +390,9 @@ test "letters are measured once, and text is set anew" {
     for _ in 0..w.wanted_len { wide.push(1.0) }
     w.measured(wide)
     assert w.wanted_len == 0 && w.shapes[0].w > before
+    w.stale = false
+    w.measured([])
+    assert w.pass(2.0) & 1 == 1
     w.write("aaa")
     assert w.wanted_len == 0
     w.stop_writing()
@@ -731,4 +734,14 @@ test "a rough line keeps near its way, and the same seed draws the same" {
             }
         }
     }
+}
+
+test "a word in a shape stays whole when someone else measured it narrower" {
+    let w = World {}
+    w.begin(1)
+    assert w.open_named("{\"elements\":[]}")
+    assert w.draw_asked("{\"shapes\":[{\"type\":\"rectangle\",\"text\":\"Printer\"}]}").wrong.is_empty()
+    let k = w.find(w.shapes[0].label)
+    w.shapes[k].w -= 1.0
+    assert (w.svg(false, true).to_str() ?? "").contains("Printer")
 }

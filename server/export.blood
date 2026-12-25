@@ -1,0 +1,86 @@
+/// Drawings as files: a picture, an SVG that looks the same everywhere, or a drawing that can be edited.
+namespace server
+
+/// The largest PNG that the server draws for anybody.
+const MOST_SIZE: f64 = 2400.0
+
+/// The fonts of an SVG, as `app/svg.blood` names them, and the files for them.
+const FAMILIES: [(str, str); 3] = [("Shantell Sans", "script"), ("Nunito", "plain"), ("JetBrains Mono", "code")]
+/// The parts of a font, which letters are in them, and what a browser has to know about that.
+const PARTS: [(str, u32, u32, str); 3] = [("latin", 0, 0xff, "U+0000-00FF,U+2000-206F,U+20AC,U+2122,U+2190-2193,U+2212"), ("latin-ext", 0x100, 0x2ff, "U+0100-02FF,U+1E00-1EFF"), ("cyrillic", 0x400, 0x4ff, "U+0400-04FF")]
+
+/// The drawing as an SVG with the fonts that it uses, and its pictures. `folder` has the fonts, and `pictures` are data
+/// URLs by name.
+pub fn svg_file(mut w: scrawl.World, folder: str, pictures: Map<str, str>, dark: bool) -> str needs { std.sys.Fs } {
+    let was = w.dark
+    w.dark = dark
+    let drawn = w.svg(false, true)
+    w.dark = was
+    let text = drawn.to_str() ?? return ""
+    let has = [false, false, false]
+    for c in text.chars() { for k in 0..3 { has[k] = has[k] || (c >= PARTS[k].1 && c <= PARTS[k].2) } }
+    let faces = ""
+    for f in FAMILIES {
+        if !text.contains("font-family=\"${f.0}") { continue }
+        for k in 0..3 {
+            if !has[k] { continue }
+            let file = std.sys.Fs.read("$folder/${f.1}-${PARTS[k].0}.woff2") ?? continue
+            faces = "$faces@font-face{font-family:\"${f.0}\";src:url(data:font/woff2;base64,${std.enc.base64_str(file, .Standard)}) format(\"woff2\");unicode-range:${PARTS[k].3}}"
+        }
+    }
+    text = text.replace("<!-- fonts -->", if faces == "" { "" } else { "<style>$faces</style>" })
+    let names = w.image_names()
+    for k in 0..names.len() { text = text.replace("scrawl-image:$k\"", "${pictures.lookup(names[k]) ?? ""}\"") }
+    text
+}
+
+/// Pictures as they are in a drawing's file.
+pub fn files_json(pictures: Map<str, str>) -> str {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    for name in pictures.keys() {
+        let data = pictures.lookup(name) ?? ""
+        let parts = data.split(";")
+        out.key(name)
+        out.begin_object()
+        out.field_str("id", name)
+        out.field_str("mimeType", parts[0].replace("data:", ""))
+        out.field_str("dataURL", data)
+        out.end_object()
+    }
+    out.end_object()
+    out.finish()
+}
+
+/// The names of the pictures on a board.
+pub fn pictures_in(whole: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let doc = std.json.Doc.parse(whole) ?? return out
+    let list = doc.root().get("put") ?? return out
+    let each = list.elems()
+    while each.next(list) is .Some(n) {
+        let name = word_in(n, "fileId")
+        if word_in(n, "type") == "image" && scrawl.is_image_name(name) && !out.contains(name) { out.push(name) }
+    }
+    out
+}
+
+/// `/b/SECRET/drawing.png`, `.svg` or `.scrawl`: the board as a file.
+priv fn download(req: bl.Req) -> bl.Resp needs { Boards, Easel } fails { bl.Fail } {
+    let parts = req.path.split("/")
+    if parts.len() != 4 { fail .NotFound }
+    let pass = Boards.enter(parts[2])?
+    let whole = Boards.whole(pass)?
+    let dark = req.query("dark").is_some()
+    let resp = if parts[3] == "drawing.png" {
+        let size = std.num.parse_u64(req.query("size") ?? "") ?? LOOK_SIZE.to_u64()
+        bl.Resp.bytes(200, Easel.look(whole, .None, std.f64.clamp(size.to_f64(), 16.0, MOST_SIZE), dark)?, "image/png")
+    } else if parts[3] == "drawing.svg" || parts[3] == "drawing.scrawl" {
+        let pictures: Map<str, str> = Map.new<str, str>()
+        for name in pictures_in(whole) { pictures.insert(name.clone(), Boards.image(pass, name) ?? continue) }
+        let svg = parts[3] == "drawing.svg"
+        bl.Resp { body: Easel.write(whole, svg, pictures, dark) }.with_header("content-type", if svg { "image/svg+xml" } else { "application/json" })
+    } else { fail .NotFound }
+    // It is there to be saved. Should a browser show it, nothing in it can run.
+    resp.with_header("content-disposition", "attachment; filename=\"${parts[3]}\"").with_header("content-security-policy", "default-src 'none'; sandbox").with_header("cache-control", "no-store").with_header("x-robots-tag", "noindex")
+}

@@ -97,11 +97,11 @@ pub fn World.duplicate(mut w: World, dx: f64, dy: f64) {
         }
         w.shapes[i].on = false
     }
-    w.add_copies(copies, dx, dy, true)
+    let _ = w.add_copies(copies, dx, dy, true)
 }
 
 /// Adds copies of shapes on top. They are selected if their originals were.
-pub fn World.add_copies(mut w: World, copies: Vec<Shape>, dx: f64, dy: f64, keep: bool) {
+pub fn World.add_copies(mut w: World, copies: Vec<Shape>, dx: f64, dy: f64, keep: bool) -> Map<u32, u32> {
     let ids: Map<u32, u32> = Map.new<u32, u32>()
     for c in copies {
         let s = c
@@ -118,6 +118,7 @@ pub fn World.add_copies(mut w: World, copies: Vec<Shape>, dx: f64, dy: f64, keep
     for i in 0..w.count { w.shapes[i].doomed = false }
     w.follow()
     w.redraw()
+    ids
 }
 
 // ── Groups ──

@@ -1,0 +1,65 @@
+namespace scrawl
+
+test "lines become shapes and arrows, and words that are there already mean the same shape" {
+    let w = World {}
+    w.begin(1)
+    assert w.open_named("{\"elements\":[]}")
+    let asked = w.read_lines("# A shop\nBrowser @blue -> Server: asks for it\nServer --> (Accounts), {In stock?}\n\nNotes, and more", false)
+    let first = w.draw_asked(asked)
+    assert first.wrong.is_empty()
+    let told = w.tell()
+    // Five shapes, three arrows.
+    assert told.contains("\"count\":14") || told.contains("asks for it")
+    assert told.contains("\"type\":\"ellipse\"") && told.contains("\"type\":\"diamond\"") && told.contains("Notes, and more") && told.contains("\"dash\":\"dashed\"") && told.contains("#a5d8ff")
+    // A shape can have a word in it that looks like an id.
+    assert w.draw_asked(w.read_lines("s77 -> B", false)).wrong.is_empty()
+    let before = w.count
+    let more = w.read_lines("Server -> Mail\nAccounts @green", false)
+    assert more.contains("\"background\":\"green\"") && !more.contains("Server")
+    assert w.draw_asked(more).wrong.is_empty()
+    // Mail, its words, and an arrow.
+    assert w.count == before + 3
+}
+
+test "a file keeps the names of its shapes" {
+    let w = World {}
+    w.begin(1)
+    assert w.open_named("{\"elements\":[]}")
+    assert w.draw_asked(w.read_lines("A -> B: x\nC", false)).wrong.is_empty()
+    let gone = w.with_words("A")
+    let b = w.with_words("B")
+    let c = w.with_words("C")
+    assert w.draw_asked("{\"remove\":[\"s$gone\"]}").wrong.is_empty()
+    let text = w.save(false, "{}")
+    let told = w.tell()
+    // As a new command would find it.
+    w.begin(5)
+    assert w.open_named(text)
+    assert w.with_words("B") == b && w.with_words("C") == c && w.tell() == told
+    assert w.draw_asked(w.read_lines("B -> D", false)).wrong.is_empty()
+    assert w.with_words("D") > c
+    // Names from elsewhere are none of ours, and get new ones.
+    assert w.open_named("{\"elements\":[{\"id\":\"x9\",\"type\":\"rectangle\",\"x\":0,\"y\":0,\"width\":50,\"height\":50},{\"id\":\"s9\",\"type\":\"rectangle\",\"x\":0,\"y\":0,\"width\":50,\"height\":50}]}")
+    assert w.count == 2 && w.shapes[0].id != w.shapes[1].id
+}
+
+test "what is joined to an old shape is put beside it, and square arrows go straight there" {
+    let w = World {}
+    w.begin(1)
+    assert w.open_named("{\"elements\":[]}")
+    assert w.draw_asked(w.read_lines("A -> B, C\nX", false)).wrong.is_empty()
+    assert w.draw_asked("{\"theme\":\"neat\",\"shapes\":[{\"id\":\"d\",\"type\":\"rectangle\",\"text\":\"D\"},{\"type\":\"arrow\",\"from\":\"s${w.with_words("B")}\",\"to\":\"d\"},{\"id\":\"e\",\"type\":\"rectangle\",\"text\":\"E\"},{\"type\":\"arrow\",\"from\":\"s${w.with_words("C")}\",\"to\":\"e\"},{\"id\":\"f\",\"type\":\"rectangle\",\"text\":\"F\"}]}").wrong.is_empty()
+    let b = bounds(w.shapes[w.find(w.with_words("B"))])
+    let d = bounds(w.shapes[w.find(w.with_words("D"))])
+    let e = bounds(w.shapes[w.find(w.with_words("E"))])
+    assert d.x0 > b.x1 && d.x0 < b.x1 + 200.0 && std.f64.abs(d.my() - b.my()) < 100.0 && !d.meets(e)
+    // F is joined to nothing, so it is below everything.
+    assert bounds(w.shapes[w.find(w.with_words("F"))]).y0 > d.y1
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.kind == ARROW && s.end.to == w.with_words("D") {
+            let p = w.points_at(s)
+            assert s.elbow && p.len() <= 4 && p[0].x > b.x1 && p[p.len() - 1].x < d.x0
+        }
+    }
+}

@@ -24,7 +24,30 @@ An AI agent comes to a board as a person does: you give it the link, or it makes
 claude mcp add --transport http --scope user scrawl https://scrawl-board.fly.dev/mcp
 ```
 
-One request makes a board with a drawing on it. Agents say what connects to what, and Scrawl lays it out; they can also look at a picture of the board, move things and take them away.
+One request makes a board with a drawing on it. Agents say what connects to what, and Scrawl lays it out; they can also look at a picture of the board, export it, move things and take them away.
+
+## Command line
+
+`scrawl` draws, exports, opens and shares boards from a terminal, on Macs with Apple silicon and on Linux:
+
+```sh
+curl -fsSL https://github.com/gothammm/scrawl/releases/latest/download/install.sh | sh
+```
+
+```sh
+scrawl draw plan.scrawl 'Browser -> Server: asks' 'Server -> (Accounts), Mail'
+scrawl export plan.scrawl -o plan.png     # or .svg, with --dark and --size
+scrawl open plan.scrawl                   # the whole app, on this computer
+scrawl share plan.scrawl                  # puts it online and prints its links
+```
+
+A board is a file or the link of a shared board, and every command takes both. Files need no internet. While a file is open in the browser it is saved as you draw, and what commands draw on it shows up at once. `scrawl mcp` gives agents on your computer the same: `claude mcp add --scope user scrawl -- scrawl mcp`. `scrawl help` lists everything.
+
+The connection to shared boards is encrypted by Blood's own TLS, which its authors call unaudited.
+
+## Themes
+
+A theme sets how shapes look from then on, in all drawings: sketch, simple, neat, blueprint, pastel, marker or chalk. Choose it in the menu, with `scrawl theme NAME`, or let an agent name it. Each looks right in light and in dark mode.
 
 ## Files
 
@@ -40,7 +63,7 @@ The tools move to the bottom. Drag with one finger to draw and pinch to zoom.
 
 ## Building
 
-The drawing code in `app/` is written in Blood and compiles to WebAssembly. The page around it in `web/` is a thin layer of JavaScript, because browsers need one.
+The drawing code in `app/` is written in Blood and compiles to WebAssembly. The command-line tool in `cli/` is Blood as well. The page around it in `web/` is a thin layer of JavaScript, because browsers need one.
 
 ```sh
 ./test.sh                 # run the tests
@@ -49,6 +72,7 @@ The drawing code in `app/` is written in Blood and compiles to WebAssembly. The 
 ./deploy.sh               # all of the above, then publish to Fly.io
 ./coverage.sh             # show which lines the tests run
 ./check.sh pictures       # retake the pictures above
+./release.sh 1.0.0        # publish the command-line tool
 ```
 
 You need the Blood compiler. `check.sh` and `deploy.sh` also need Chrome, and `coverage.sh` needs [Bloodwork](https://github.com/gothammm/bloodwork).

@@ -19,7 +19,7 @@ priv fn use_tool(path: str, name: str, args: str) -> str needs { bl.Web } fails 
 
 test "an agent is greeted, and told what tools there are" {
     provide { Bench } {
-        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
             let hello = rpc_ask("/mcp", "initialize", "{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"x\",\"version\":\"1\"}}")
             assert hello.status == 200 && (hello.header("content-type") ?? "") == "application/json"
             assert hello.body.contains("\"id\":7") && hello.body.contains("\"protocolVersion\":\"2025-03-26\"")
@@ -28,7 +28,7 @@ test "an agent is greeted, and told what tools there are" {
             let doc = std.json.Doc.parse(all)?
             let result = doc.root().get("result") ?? return
             let list = result.get("tools") ?? return
-            assert list.len() == 5
+            assert list.len() == 6
             assert all.contains("create_board") && all.contains("\"board\"")
             let links = begin_board()?
             let own = rpc_ask("/mcp/${links.edit}", "tools/list", "{}").body
@@ -42,7 +42,7 @@ test "an agent is greeted, and told what tools there are" {
 
 test "an agent makes a board, draws a chart and looks at it" {
     provide { Bench } {
-        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
             let made = use_tool("/mcp", "create_board", "{\"name\":\"How it works\"}")?
             let doc = std.json.Doc.parse(made)?
             let edit = word_in(doc.root(), "edit_link")
@@ -66,7 +66,7 @@ test "an agent makes a board, draws a chart and looks at it" {
 
 test "an agent is refused what its link does not allow, and nothing changes" {
     provide { Bench } {
-        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
             let links = begin_board()?
             let one = "{\"shapes\":[{\"type\":\"rectangle\"}]}"
             assert use_tool("/mcp/${links.view}", "draw", one)?.contains("only for viewing")
@@ -82,7 +82,7 @@ test "an agent is refused what its link does not allow, and nothing changes" {
 
 test "what is no question from an agent is turned away" {
     provide { Bench } {
-        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
             assert bl.Web.respond(bl.Req.get("/mcp").with_header("accept", "text/event-stream")).status == 405
             assert bl.Web.respond(bl.Req.post("/mcp", "{}")).status == 415
             let good = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
@@ -102,7 +102,7 @@ test "what is no question from an agent is turned away" {
 
 test "one request makes a board with a drawing on it" {
     provide { Bench } {
-        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
             let shapes = "[{\"id\":\"a\",\"type\":\"rectangle\",\"text\":\"Tea\"},{\"id\":\"b\",\"type\":\"ellipse\",\"text\":\"Cup\"},{\"type\":\"arrow\",\"from\":\"a\",\"to\":\"b\"}]"
             let made = std.json.Doc.parse(use_tool("/mcp", "create_board", "{\"name\":\"Tea\",\"shapes\":$shapes,\"direction\":\"down\"}")?)?
             let link = word_in(made.root(), "edit_link")
@@ -124,7 +124,7 @@ test "one request makes a board with a drawing on it" {
 
 test "a wrong drawing makes no board, and nothing tells which boards there are" {
     provide { Bench } {
-        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
             let count = std.sys.Fs.list("data/boards")?.len()
             let said = use_tool("/mcp", "create_board", "{\"shapes\":[{\"type\":\"dragon\"}]}")?
             assert said.starts_with("!Nothing was changed")
@@ -137,7 +137,7 @@ test "a wrong drawing makes no board, and nothing tells which boards there are" 
 
 test "an agent finds out by itself how to draw" {
     provide { Bench } {
-        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
             let links = begin_board()?
             let own = "https://scrawl.example/b/${links.edit}"
             for path in ["/agents.md", "/llms.txt", "/mcp"] {
@@ -153,7 +153,7 @@ test "an agent finds out by itself how to draw" {
             // Every example is a request that works.
             let text = bl.Web.respond(bl.Req.get("/b/${links.edit}").with_header("host", "scrawl.example").with_header("accept", "text/markdown")).body
             let parts = text.split(" -d '")
-            assert parts.len() == 6
+            assert parts.len() == 7
             for k in 1..parts.len() {
                 let body = parts[k].split("'")[0].clone()
                 let resp = bl.Web.respond(bl.Req.post("/mcp", body).with_header("content-type", "application/json").with_header("host", "scrawl.example"))

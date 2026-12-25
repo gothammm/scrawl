@@ -9,7 +9,9 @@ pub service Easel {
     /// Draws on a board what an agent asks for, or lays out what is there. `block` is a block of ids of its own.
     fn draw(whole: str, block: u32, request: str, arrange: bool) -> scrawl.Drawn from {}
     /// The board as a PNG, or the part of it that is asked for.
-    fn look(whole: str, part: Option<scrawl.Area>, most: f64) -> Vec<u8> from {} fails { bl.Fail }
+    fn look(whole: str, part: Option<scrawl.Area>, most: f64, dark: bool) -> Vec<u8> from {} fails { bl.Fail }
+    /// The board as an SVG file, with its fonts, or as a drawing that can be edited. `pictures` has those on it, by name.
+    fn write(whole: str, svg: bool, pictures: Map<str, str>, dark: bool) -> str from {}
 }
 
 /// One drawing in memory for all boards, because each takes 8 MB. Whoever uses it begins with an empty one.
@@ -25,9 +27,14 @@ pub layer Easel.One(fonts: str): Easel needs { std.sys.Fs, std.sys.Clock } {
         out
     }
     fn draw(whole: str, block: u32, request: str, arrange: bool) -> scrawl.Drawn { world.with() { mut w => draw_board(mut w[0], whole, block, request, arrange) } }
-    fn look(whole: str, part: Option<scrawl.Area>, most: f64) -> Vec<u8> fails { bl.Fail } {
-        let r: Result<Vec<u8>, bl.Fail> = world.with() { mut w => try look_at(mut w[0], letters, whole, part, most) }
+    fn look(whole: str, part: Option<scrawl.Area>, most: f64, dark: bool) -> Vec<u8> fails { bl.Fail } {
+        let r: Result<Vec<u8>, bl.Fail> = world.with() { mut w => try look_at(mut w[0], letters, whole, part, most, dark) }
         r?
+    }
+    fn write(whole: str, svg: bool, pictures: Map<str, str>, dark: bool) -> str {
+        let out = ""
+        world.with() { mut w => out = write_board(mut w[0], fonts, whole, svg, pictures, dark) }
+        out
     }
 }
 
@@ -38,9 +45,14 @@ priv fn draw_board(mut w: scrawl.World, whole: str, block: u32, request: str, ar
     if arrange { w.arrange_asked(request) } else { w.draw_asked(request) }
 }
 
-priv fn look_at(mut w: scrawl.World, fonts: Fonts, whole: str, part: Option<scrawl.Area>, most: f64) -> Vec<u8> needs { std.sys.Clock } fails { bl.Fail } {
+priv fn look_at(mut w: scrawl.World, fonts: Fonts, whole: str, part: Option<scrawl.Area>, most: f64, dark: bool) -> Vec<u8> needs { std.sys.Clock } fails { bl.Fail } {
     if !w.open_board(whole, 1) { fail .Internal }
-    paint(mut w, fonts, part, most)?
+    paint(mut w, fonts, Wish { part, most, dark })?
+}
+
+priv fn write_board(mut w: scrawl.World, fonts: str, whole: str, svg: bool, pictures: Map<str, str>, dark: bool) -> str needs { std.sys.Fs } {
+    if !w.open_board(whole, 1) { return "" }
+    if svg { svg_file(mut w, fonts, pictures, dark) } else { w.save(false, files_json(pictures)) }
 }
 
 @cold

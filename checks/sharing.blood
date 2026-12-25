@@ -6,14 +6,14 @@ const DATA_URL: str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42
 priv bundle Room = { Web, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process }
 
 /// A port that nobody uses.
-priv fn free_port() -> u64 needs { std.sys.Net } fails { Broken } {
+pub fn free_port() -> u64 needs { std.sys.Net } fails { Broken } {
     let ports = try { http.listen_shards(http.LOOPBACK, 0, 1)? } catch { std.sys.IoError { .. } => fail Broken { why: "no free port" } }
     let port = ports.port().to_u64()
     ports.close()
     port
 }
 
-priv fn start_server(port: u64, data: str) -> std.sys.IoChild needs { Room } fails { Broken } {
+pub fn start_server(port: u64, data: str) -> std.sys.IoChild needs { Room } fails { Broken } {
     let args: Vec<str> = ["127.0.0.1", "$port", data.clone()]
     try {
         std.sys.spawn_io(
@@ -46,7 +46,7 @@ priv fn Page.leave(move p: Page) needs { Web } {
 }
 
 /// Waits until JavaScript says true.
-priv fn Page.until(mut p: Page, name: str, code: str, most: u64) needs { Web, std.sys.Stdio } fails { Broken } {
+pub fn Page.until(mut p: Page, name: str, code: str, most: u64) needs { Web, std.sys.Stdio } fails { Broken } {
     let good = false
     for _i in 0..most / 50 {
         good = p.get<bool>(code)?
@@ -103,7 +103,7 @@ priv fn Page.share(mut p: Page) -> (str, str) needs { Web, std.sys.Stdio } fails
     (p.get<str>("document.getElementById('share-edit').value")?, p.get<str>("document.getElementById('share-view').value")?)
 }
 
-priv fn make_folder() -> std.test.TempDir needs { std.sys.Env, std.sys.Fs } fails { Broken } {
+pub fn make_folder() -> std.test.TempDir needs { std.sys.Env, std.sys.Fs } fails { Broken } {
     try { std.test.TempDir.with_prefix("scrawl-boards-")? } catch { std.sys.IoError { .. } => fail Broken { why: "no folder" } }
 }
 
@@ -287,6 +287,14 @@ priv fn onlooker(mut a: Page, mut b: Page, mut c: Page) needs { Room } fails { B
     a.press("[data-page=share]")?
     a.until("dialog", "document.getElementById('share-dialog').open", 3000)?
     let old = a.get<str>("document.getElementById('share-edit').value")?
+    // The browser here never answers a page that asks for the clipboard, as some do.
+    a.run("navigator.clipboard.writeText=()=>new Promise(()=>{});document.addEventListener('copy',()=>{window.copied=getSelection().toString()||document.activeElement.value})")?
+    let at = a.get<Vec<f64>>("(r=>[r.x+r.width/2,r.y+r.height/2])(document.querySelector('#share-edit-copy').getBoundingClientRect())")?
+    a.click((at[0].to_i64(), at[1].to_i64()))?
+    a.until("copying says so", "document.getElementById('share-edit-copy').textContent.includes('Copied')&&document.getElementById('note').matches(':popover-open')", 1000)?
+    let copied = a.get<bool>("window.copied===${quote(old)}")?
+    a.ok("the link is copied", copied)
+    a.shot("t10_copied")?
     a.press("#share-reset")?
     a.shot("t10_sure")?
     a.press("#share-sure-yes")?

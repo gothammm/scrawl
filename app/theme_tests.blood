@@ -1,0 +1,65 @@
+namespace scrawl
+
+test "a theme is for what is selected and for all that comes" {
+    let w = World {}
+    w.begin(1)
+    assert w.open_named("{\"elements\":[]}")
+    assert w.theme_now() == "sketch"
+    assert w.draw_asked("{\"shapes\":[{\"type\":\"rectangle\",\"text\":\"A\"},{\"type\":\"ellipse\"}]}").wrong.is_empty()
+    w.act("select-all")
+    w.act("theme:neat")
+    assert w.shapes[0].rough == 0 && w.shapes[0].fill == 2 && w.theme_now() == "neat" && w.panel().contains("\"theme:neat\"")
+    w.select_none()
+    assert w.new_shape(RECT, Area { x1: 9.0, y1: 9.0 }).stroke == 0xff343a40
+    assert command_list().contains("\"theme:neat\"")
+    w.act("undo")
+    assert w.shapes[0].rough == 1
+}
+
+test "an agent draws in one look, and leaves no trace on the pen" {
+    let w = World {}
+    w.begin(1)
+    assert w.open_named("{\"elements\":[]}")
+    assert w.draw_asked("{\"theme\":\"blueprint\",\"shapes\":[{\"id\":\"a\",\"type\":\"rectangle\",\"text\":\"A\"},{\"id\":\"b\",\"type\":\"diamond\",\"color\":\"red\"},{\"type\":\"arrow\",\"from\":\"a\",\"to\":\"b\"}]}").wrong.is_empty()
+    assert w.shapes[0].stroke == 0xff1971c2 && !w.shapes[0].round && w.tell().contains("#e03131")
+    let n = w.count
+    assert w.draw_asked("{\"theme\":{\"name\":\"neat\",\"color\":\"teal\",\"roughness\":2},\"shapes\":[{\"type\":\"rectangle\"}]}").wrong.is_empty()
+    assert w.shapes[n].stroke == 0xff099268 && w.shapes[n].rough == 2 && w.shapes[n].fill == 2
+    assert w.draw_asked("{\"shapes\":[{\"type\":\"rectangle\"}]}").wrong.is_empty()
+    assert w.shapes[n + 1].stroke == 0xff1e1e1e && w.shapes[n + 1].back == 0
+    assert w.draw_asked("{\"theme\":\"nice\"}").wrong.len() == 1 && w.draw_asked("{\"theme\":{\"font\":\"nice\"}}").wrong.len() == 1
+}
+
+priv fn light(c: u32) -> f64 {
+    let sum = 0.0
+    let parts: [(u32, f64); 3] = [(16, 0.2126), (8, 0.7152), (0, 0.0722)]
+    for part in parts {
+        let v = ((c >> part.0) & 255).to_f64() / 255.0
+        sum += part.1 * (if v <= 0.04045 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) })
+    }
+    sum
+}
+
+priv fn contrast(a: u32, b: u32) -> f64 { (std.f64.max(light(a), light(b)) + 0.05) / (std.f64.min(light(a), light(b)) + 0.05) }
+
+test "every theme is easy to see in the light and in the dark" {
+    for t in THEMES {
+        for dark in [false, true] {
+            let paper = shade(0xffffffff, dark)
+            assert contrast(shade(t.1.stroke, dark), paper) > 3.0
+            assert contrast(shade(0xff1e1e1e, dark), if seen(t.1.back) { shade(t.1.back, dark) } else { paper }) > 4.5
+        }
+    }
+}
+
+test "the simple theme ends arrows in filled heads" {
+    let w = World {}
+    w.begin(1)
+    assert w.open_named("{\"elements\":[]}")
+    assert w.draw_asked("{\"theme\":\"simple\",\"shapes\":[{\"id\":\"a\",\"type\":\"rectangle\"},{\"id\":\"b\",\"type\":\"ellipse\"},{\"type\":\"arrow\",\"from\":\"a\",\"to\":\"b\"}]}").wrong.is_empty()
+    assert w.shapes[2].head1 == TRIANGLE && w.shapes[2].head0 == PLAIN && !w.shapes[0].round
+    w.act("theme:simple")
+    assert w.pen.head1 == TRIANGLE && w.theme_now() == "simple"
+    w.act("theme:sketch")
+    assert w.pen.head1 == POINTED && w.theme_now() == "sketch"
+}

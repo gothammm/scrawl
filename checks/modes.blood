@@ -158,4 +158,32 @@ pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
     p.press("[data-colour=stroke]")?
     wait(150)
     p.shot("t3_colours")?
+    p.key("Escape")?
+    p.key("Escape")?
+
+    // A theme is for all that comes, also in other drawings and after the page was closed.
+    p.clear()?
+    p.press("#menu-button")?
+    p.until("the menu has every theme", "document.querySelectorAll('.themes button').length===7", 1000)?
+    p.shot("t3_themes")?
+    p.press("[data-do='theme:simple']")?
+    p.key("Escape")?
+    p.box("r", 300, 300)?
+    p.key("Escape")?
+    wait(600)
+    p.go()?
+    p.press("[data-page=new]")?
+    wait(400)
+    p.box("r", 300, 300)?
+    p.key("a")?
+    p.drag([(440, 345), (600, 345)])?
+    e = p.shapes()?
+    p.ok("a theme lasts", e.len() == 2 && first(e, "rectangle")?.roughness == .Some(0.0) && (first(e, "arrow")?.end_arrowhead.clone() ?? "") == "triangle" && first(e, "arrow")?.elbowed == .Some(true))
+    p.key("Escape")?
+    p.act("dark")?
+    p.press("#menu-button")?
+    wait(200)
+    let picked = p.get<bool>("document.querySelector(\"[data-do='theme:simple']\").getAttribute('aria-pressed')==='true'")?
+    p.ok("the chosen theme is marked", picked)
+    p.shot("t3_themes_dark")?
 }

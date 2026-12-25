@@ -41,7 +41,7 @@ priv fn many(text: str, n: u64) -> str {
 
 test "odd messages neither stop the server nor spoil a board" {
     provide { Bench } {
-        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
             let links = begin_board()?
             let own = "/mcp/${links.edit}"
             for text in odd_texts() {
@@ -65,7 +65,7 @@ test "odd messages neither stop the server nor spoil a board" {
 
 test "what is nested very deep does not use up the stack" {
     provide { Bench } {
-        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
             let links = begin_board()?
             for text in [many("[", DEEP), "${many("[", DEEP)}${many("]", DEEP)}", many("{\"put\":", DEEP), "{\"put\":${many("[", DEEP)}${many("]", DEEP)}}"] {
                 assert ask("POST", "/api/board/changes", links.edit, text).status < 500
@@ -79,7 +79,7 @@ test "what is nested very deep does not use up the stack" {
 
 test "odd agent requests are refused in words, or carried out" {
     provide { Bench } {
-        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
             let links = begin_board()?
             let own = "/mcp/${links.edit}"
             for value in ["1e999", "-1e308", "1e-308", "-1", "18446744073709551616", "null", "true", "\"\"", "\"s1\"", "[]", "{}", "[[]]", "[[1],[2]]"] {

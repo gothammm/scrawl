@@ -1,0 +1,141 @@
+/// Diagrams as plain lines, for those who would rather not write JSON:
+///
+///   Browser -> Server: asks        an arrow with words on it
+///   Server -> (Accounts), Cache    one to each. Round is an ellipse
+///   {Signed in?} --> Home          a diamond, and a dashed arrow
+///   A <-> B    A -- B              both ways, and a line without heads
+///   Server @blue                   a colour. Alone, this is a shape or changes one
+///
+/// Words that are in a shape already mean that shape. `\n` begins a new line, and lines with `#` are left out.
+namespace scrawl
+
+/// What a line says about one shape.
+priv struct Said { text: str, kind: str, back: str }
+
+priv fn is_link(word: str) -> bool { word == "->" || word == "-->" || word == "<->" || word == "<-->" || word == "--" }
+
+/// Words with their marks: `(…)`, `{…}`, `[…]` and `@colour`.
+priv fn said(words: str) -> Said {
+    let text = words.trim().clone()
+    let back = ""
+    let parts = text.split(" ")
+    let last = parts[parts.len() - 1]
+    if last.starts_with("@") && last.len() > 1 {
+        back = last[1..].clone()
+        text = text[0..text.len() - last.len()].trim().clone()
+    }
+    let kind = ""
+    if text.len() > 2 {
+        for m in [("(", ")", "ellipse"), ("{", "}", "diamond"), ("[", "]", "rectangle")] {
+            if text.starts_with(m.0) && text.ends_with(m.1) { kind = m.2.clone() }
+        }
+        if kind != "" { text = text[1..text.len() - 1].trim().clone() }
+    }
+    Said { text: text.replace("\\n", "\n"), kind, back }
+}
+
+/// The shape on the board that has these words in it, or 0.
+pub fn World.with_words(mut w: World, text: str) -> u32 {
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.kind == ARROW || s.kind == LINE || s.kind == DRAW || s.kind == IMAGE || (s.kind == TEXT && s.inside != 0) { continue }
+        let t = w.find(s.label)
+        let words = if s.kind == TEXT || s.kind == FRAME { s.text } else if t < MANY { w.shapes[t].text } else { continue }
+        if words_of(w.text_of(words)) == text { return s.id }
+    }
+    0
+}
+
+/// The names of shapes in a request that is being written.
+priv struct Lines { ids: Map<str, str>, out: std.json.Writer }
+
+priv fn World.say(mut w: World, mut l: Lines, words: str) -> str {
+    let s = said(words)
+    if s.text == "" { return "" }
+    let there = l.ids.lookup(s.text)
+    let id: str = if there is .Some(v) { v.clone() } else { "" }
+    let old = there.is_some()
+    if there.is_none() {
+        let on_board = w.with_words(s.text)
+        old = on_board != 0
+        id = if old { "s$on_board" } else { if id_named(s.text) != 0 { "shape ${l.ids.len() + 1}" } else { s.text.clone() } }
+        l.ids.insert(s.text.clone(), id.clone())
+    }
+    // A shape is described once. Later lines can only be about one that is on the board already.
+    if there.is_some() || (old && s.back == "") { return id }
+    l.out.begin_object()
+    l.out.field_str("id", id)
+    if !old {
+        l.out.field_str("type", if s.kind == "" { "rectangle" } else { s.kind })
+        l.out.field_str("text", s.text)
+    }
+    if s.back != "" { l.out.field_str("background", s.back) }
+    l.out.end_object()
+    id
+}
+
+/// Turns lines into a request for `draw_asked`.
+pub fn World.read_lines(mut w: World, text: str, down: bool) -> str {
+    let l = Lines { ids: Map.new<str, str>(), out: std.json.Writer.new() }
+    l.out.begin_object()
+    if down { l.out.field_str("direction", "down") }
+    l.out.key("shapes")
+    l.out.begin_array()
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line == "" || line.starts_with("#") { continue }
+        // The names between arrows, the arrows, and what is written on them.
+        let names: Vec<Vec<str>> = [[]]
+        let links: Vec<str> = []
+        let now = ""
+        let label = ""
+        let after = false
+        for word in line.split(" ") {
+            if after { label = "$label $word" } else if is_link(word) {
+                names[links.len()].push(now)
+                links.push(word.clone())
+                names.push([])
+                now = ""
+            } else if links.len() > 0 && word.ends_with(":") {
+                names[links.len()].push("$now ${word[0..word.len() - 1]}")
+                now = ""
+                after = true
+            } else if word.ends_with(",") && (links.len() > 0 || has_link(line)) {
+                names[links.len()].push("$now ${word[0..word.len() - 1]}")
+                now = ""
+            } else { now = "$now $word" }
+        }
+        if now != "" { names[links.len()].push(now) }
+        let ids: Vec<Vec<str>> = []
+        for group in names {
+            let some: Vec<str> = []
+            for name in group {
+                let id = w.say(mut l, name)
+                if id != "" { some.push(id) }
+            }
+            ids.push(move some)
+        }
+        for k in 0..links.len() {
+            for from in ids[k] { for to in ids[k + 1] { put_link(mut l.out, links[k], from, to, label.trim()) } }
+        }
+    }
+    l.out.end_array()
+    l.out.end_object()
+    l.out.finish()
+}
+
+priv fn has_link(line: str) -> bool {
+    for word in line.split(" ") { if is_link(word) { return true } }
+    false
+}
+
+priv fn put_link(mut out: std.json.Writer, link: str, from: str, to: str, label: str) {
+    out.begin_object()
+    out.field_str("type", if link == "--" { "line" } else { "arrow" })
+    out.field_str("from", from)
+    out.field_str("to", to)
+    if label != "" { out.field_str("text", label.replace("\\n", "\n")) }
+    if link == "-->" || link == "<-->" { out.field_str("dash", "dashed") }
+    if link.starts_with("<") { out.field_str("startHead", "arrow") }
+    out.end_object()
+}

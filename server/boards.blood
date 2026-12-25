@@ -24,7 +24,7 @@ const MOST_MEMORY: u64 = 40_000_000
 /// A log is written anew when it has grown by this much, and by as much as the board itself.
 const LOG_ROOM: u64 = 262_144
 /// Boards that nobody has opened for so many days are deleted.
-const DAYS_KEPT: i64 = 90
+pub const DAYS_KEPT: i64 = 90
 const DAY_NS: i64 = 86_400_000_000_000
 
 /// What a link allows.
@@ -94,11 +94,12 @@ priv struct Shelf {
 
 pub bundle Machine = { std.sys.Fs, std.sys.Clock, std.sys.Random, bl.Live, bl.Log, Easel }
 
-pub layer Boards.Disk(move dir: str): Boards needs { Machine } fails { std.sys.IoError } {
+/// `days` is for how long boards are kept that nobody opens. 0 is for ever.
+pub layer Boards.Disk(move dir: str, days: i64): Boards needs { Machine } fails { std.sys.IoError } {
     let shelf: std.sync.Mutex<Shelf> = open_shelf(dir)?
 
     fn create(name: str, first: u32) -> Links fails { bl.Fail } {
-        let r: Result<Links, bl.Fail> = shelf.with({ mut s => try s.create(dir, name, first) })
+        let r: Result<Links, bl.Fail> = shelf.with({ mut s => try s.create(dir, name, first, days) })
         r?
     }
     fn enter(secret: str) -> Pass fails { bl.Fail } { enter(dir, secret)? }
@@ -211,8 +212,8 @@ pub fn tidy_name(name: str) -> str {
     if one == "" { "New drawing" } else { one[0..end].clone() }
 }
 
-priv fn Shelf.create(mut s: Shelf, dir: str, name: str, first: u32) -> Links needs { Machine } fails { bl.Fail } {
-    s.sweep(dir)
+priv fn Shelf.create(mut s: Shelf, dir: str, name: str, first: u32, days: i64) -> Links needs { Machine } fails { bl.Fail } {
+    if days > 0 { s.sweep(dir, days) }
     if s.disk > MOST_DISK { fail .ServiceUnavailable }
     let id = new_id()?
     let b = Board { id: id.clone(), name: tidy_name(name), next: std.num.clamp(first, 0, 200_000) + 1, shapes: Map.new<u32, Kept>() }
@@ -226,14 +227,14 @@ priv fn Shelf.create(mut s: Shelf, dir: str, name: str, first: u32) -> Links nee
 }
 
 /// Deletes what nobody has opened for a long time, once a day.
-priv fn Shelf.sweep(mut s: Shelf, dir: str) needs { Machine } {
+priv fn Shelf.sweep(mut s: Shelf, dir: str, days: i64) needs { Machine } {
     let now = std.sys.Clock.wall().ns
     if s.swept != 0 && now - s.swept < DAY_NS { return }
     s.swept = now
     let list: Vec<std.sys.DirEntry> = std.sys.Fs.list("$dir/boards") ?? []
     for entry in list {
         let last = std.num.max(changed_at("$dir/boards/${entry.name}/log"), changed_at("$dir/boards/${entry.name}/used"))
-        if last == 0 || now - last < DAYS_KEPT * DAY_NS { continue }
+        if last == 0 || now - last < days * DAY_NS { continue }
         let _ = try s.delete(dir, entry.name)
         bl.Log.line("deleted a board that was not used")
     }

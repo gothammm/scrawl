@@ -99,6 +99,14 @@ priv struct Asked {
 
 /// Adds, changes and removes shapes as `text` says. All of it happens, or nothing.
 pub fn World.draw_asked(mut w: World, text: str) -> Drawn {
+    // The pen is only borrowed for this request.
+    let pen = w.pen
+    let out = w.draw_all(text)
+    w.pen = pen
+    out
+}
+
+priv fn World.draw_all(mut w: World, text: str) -> Drawn {
     let out = Drawn { messages: [], report: "", wrong: [] }
     let doc = std.json.Doc.parse(text) ?? {
         out.wrong.push("the request is not JSON")
@@ -106,6 +114,7 @@ pub fn World.draw_asked(mut w: World, text: str) -> Drawn {
     }
     let root = doc.root()
     let a = Asked { names: Map.new<str, u32>(), loose: Map.new<u32, bool>(), frames: [], mine: Map.new<u32, bool>(), wrong: [] }
+    w.pen_asked(root, mut a.wrong)
     if root.get("shapes") is .Some(list) {
         if list.len() > MOST_ASKED { a.wrong.push("at most $MOST_ASKED shapes at a time") } else {
             for k in 0..list.len() { if list.at(k) is .Some(n) { w.begin_asked(n, k, mut a) } }
@@ -121,7 +130,7 @@ pub fn World.draw_asked(mut w: World, text: str) -> Drawn {
     }
     w.follow()
     let way = text_in(root, "direction")
-    if !a.loose.is_empty() { w.lay_out(a.loose, way != "down", true) }
+    if !a.loose.is_empty() { w.lay_out_new(a.loose, way != "down") }
     for id in a.frames { w.fit_frame(id) }
     w.finish_asked(mut out)
     out.report = w.report(a)
@@ -198,11 +207,10 @@ priv fn World.begin_asked(mut w: World, n: std.json.DocNode, k: u64, mut a: Aske
         return
     }
     let s = w.new_shape(place_in(KINDS, kind), Area { x1: 160.0, y1: 80.0 })
-    s.stroke = 0xff1e1e1e
-    s.back = 0
-    s.link = Span {}
+    if s.kind == TEXT || s.kind == ARROW || s.kind == LINE || s.kind == FRAME { s.back = 0 }
+    if s.kind == FRAME { s.stroke = 0xff1e1e1e }
     if s.kind == TEXT { s.text = w.keep_text(text_in(n, "text")) }
-    if s.kind == ARROW { s.head1 = POINTED }
+    if s.kind == ARROW && s.head1 == PLAIN { s.head1 = POINTED }
     if s.kind == FRAME { s.z = if w.count > 0 { w.shapes[0].z - 1.0 } else { 1.0 } }
     let i = w.add(s)
     if i == MANY {

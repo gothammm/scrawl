@@ -6,10 +6,12 @@ cd "$(dirname "$0")"
 mkdir -p checks/out
 blood build checks --release -o checks/out/checks & one=$!
 blood --db .blood/server build server --release -o checks/out/server & two=$!
+blood --db .blood/cli build tool.main --release -o checks/out/scrawl & three=$!
 wait $one
 wait $two
+wait $three
 case ${1:-all} in
-  all) set -- editing arranging tying gliding files modes touch touch-pad formats keeping drawings sharing breaks ;;
+  all) set -- editing arranging tying gliding files modes touch touch-pad formats keeping drawings sharing breaks tool ;;
   pictures) set -- board dark phone ;;
   speed) exec checks/out/checks speed ;;
 esac

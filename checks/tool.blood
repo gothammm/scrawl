@@ -1,0 +1,100 @@
+/// The command-line tool: files, a file that is open in the browser, boards on a server, and agents over the input.
+namespace checks
+
+priv bundle Desk = { Web, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process }
+
+/// The folder and the server that the tool gets, and nothing of whoever runs the checks.
+priv struct Set { dir: str, port: u64 }
+
+priv fn Set.command(s: Set, args: Vec<str>) -> std.sys.Command needs { std.sys.Env } {
+    let env: Vec<str> = ["SCRAWL_HOME=${s.dir}/home", "SCRAWL_SITE=site", "SCRAWL_SERVER=http://127.0.0.1:${s.port}", "PATH=${std.sys.Env.var("PATH") ?? ""}"]
+    std.sys.Command { program: "checks/out/scrawl", args: args.clone(), cwd: "", env: .Some(env), stdout: .Capture, stderr: .Capture, timeout_ns: 20_000_000_000 }
+}
+
+/// Runs the tool, and gives all it says.
+priv fn Set.run(s: Set, args: Vec<str>) -> str needs { Desk } fails { Broken } {
+    let done = try { std.sys.Process.run_status(s.command(args))? } catch { std.sys.IoError { path, .. } => fail Broken { why: "cannot start $path" } }
+    "${done.stdout}${done.stderr}"
+}
+
+/// Where the open file can be reached, once it can.
+priv fn Set.opened(s: Set) -> str needs { Desk } fails { Broken } {
+    for _i in 0..100 {
+        for entry in std.sys.Fs.list("${s.dir}/home/open") ?? [] {
+            let link = std.sys.Fs.read_text("${s.dir}/home/open/${entry.name}") ?? ""
+            if link != "" { return link }
+        }
+        wait(50)
+    }
+    fail Broken { why: "the file was not opened" }
+}
+
+pub fn tool(mut p: Page) needs { Desk } fails { Broken } {
+    let data = make_folder()?
+    defer std.test.TempDir.close_quiet(move data)
+    let s = Set { dir: data.path().clone(), port: free_port()? }
+    let server = start_server(s.port, "${s.dir}/boards")?
+    defer server.abort()
+    let plan = "${s.dir}/plan.scrawl"
+
+    // Files.
+    let _ = s.run(["draw", plan.clone(), "Browser -> Server: asks", "Server --> (Mail)", "--theme", "simple"])?
+    let told = s.run(["read", plan.clone()])?
+    p.ok("a file has what was drawn: $told", told.contains("Browser") && told.contains("Mail") && told.contains("asks"))
+    let _ = s.run(["export", plan.clone(), "-o", "${s.dir}/plan.png", "--editable", "--dark", "--size", "500"])?
+    let again = s.run(["read", "${s.dir}/plan.png"])?
+    p.ok("a picture keeps the drawing: $again", again.contains("Browser"))
+    let wrong = s.run(["read", "${s.dir}/none.scrawl"])?
+    p.ok("what is missing is said: $wrong", wrong.contains("scrawl: There is no file"))
+
+    // A file in the browser.
+    let command = s.command(["open", plan.clone(), "--no-browser", "--port", "${free_port()?}"])
+    command.timeout_ns = 0
+    let opener = try {
+        std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    } catch { std.sys.IoError { path, .. } => fail Broken { why: "cannot start $path" } }
+    let r = try { let link = s.opened()?; live(mut p, s, plan, link)? }
+    opener.abort()
+    if r is .Err(e) { fail e }
+
+    // Boards on a server.
+    let links = s.run(["share", plan.clone(), "--name", "Together"])?
+    let lines = links.lines()
+    if lines.len() < 2 || !lines[0].starts_with("Edit: ") || !lines[1].starts_with("View: ") { fail Broken { why: "nothing was shared: $links" } }
+    let edit = lines[0][6..].clone()
+    let view = lines[1][6..].clone()
+    p.url = edit.clone()
+    p.go()?
+    p.until("the shared board opens", "document.getElementById('state').textContent==='Shared'", 5000)?
+    let n = p.shapes()?.len()
+    let _ = s.run(["draw", edit.clone(), "Server -> Accounts"])?
+    wait(600)
+    let more = p.shapes()?.len()
+    p.ok("what the tool draws shows up: $n, then $more", n > 0 && more > n)
+    let no = s.run(["draw", view.clone(), "A -> B"])?
+    p.ok("a link for viewing is not for drawing: $no", no.contains("only for viewing"))
+    let _ = s.run(["export", view.clone(), "-o", "${s.dir}/seen.svg"])?
+    p.ok("and can be exported", (std.sys.Fs.read_text("${s.dir}/seen.svg") ?? "").contains("<svg"))
+}
+
+priv fn live(mut p: Page, s: Set, plan: str, address: str) needs { Desk } fails { Broken } {
+    p.url = address.clone()
+    p.go()?
+    p.until("an open file is a live board", "document.getElementById('state').textContent==='Shared'", 5000)?
+    let n = p.shapes()?.len()
+    let size = (std.sys.Fs.read_text(plan) ?? "").len()
+    p.box("r", 500, 700)?
+    p.key("Escape")?
+    let saved = false
+    for _i in 0..60 {
+        saved = (std.sys.Fs.read_text(plan) ?? "").len() > size + 200
+        if saved { break }
+        wait(50)
+    }
+    p.ok("it is saved as it is drawn on", saved)
+    let said = s.run(["draw", plan.clone(), "Server -> Printer"])?
+    wait(600)
+    let now = p.shapes()?.len()
+    p.ok("what commands draw shows up live: $n, then $now, $said", now >= n + 3)
+    p.shot("t11_open")?
+}

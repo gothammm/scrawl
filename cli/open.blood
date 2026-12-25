@@ -1,0 +1,117 @@
+/// The whole app on this computer. Boards are kept in a folder, and a file that is opened is saved as it changes.
+namespace tool
+
+/// Writes one board into a file whenever it changes.
+pub layer Saving(board: str, path: str): server.Boards needs { server.Boards, server.Easel, std.sys.Fs, std.sys.Stdio } {
+    fn create(name: str, first: u32) -> server.Links fails { bl.Fail } { server.Boards.create(name, first)? }
+    fn enter(secret: str) -> server.Pass fails { bl.Fail } { server.Boards.enter(secret)? }
+    fn whole(pass: server.Pass) -> str fails { bl.Fail } { server.Boards.whole(pass)? }
+    fn change(pass: server.Pass, message: str) -> u64 fails { bl.Fail } {
+        let n = server.Boards.change(pass, message)?
+        if pass.board == board { save(pass, path) }
+        n
+    }
+    fn rename(pass: server.Pass, name: str) fails { bl.Fail } { server.Boards.rename(pass, name)? }
+    fn block(pass: server.Pass) -> u32 fails { bl.Fail } { server.Boards.block(pass)? }
+    fn image(pass: server.Pass, name: str) -> str fails { bl.Fail } { server.Boards.image(pass, name)? }
+    fn add_image(pass: server.Pass, name: str, data: str) fails { bl.Fail } {
+        server.Boards.add_image(pass, name, data)?
+        if pass.board == board { save(pass, path) }
+    }
+    fn relink(pass: server.Pass) -> server.Links fails { bl.Fail } { server.Boards.relink(pass)? }
+    fn remove(pass: server.Pass) fails { bl.Fail } { server.Boards.remove(pass)? }
+}
+
+priv fn save(pass: server.Pass, path: str) needs { server.Boards, server.Easel, std.sys.Fs, std.sys.Stdio } {
+    let whole = server.Boards.whole(pass) ?? return
+    let pictures: Map<str, str> = Map.new<str, str>()
+    for name in server.pictures_in(whole) { pictures.insert(name.clone(), server.Boards.image(pass, name) ?? continue) }
+    let text = server.Easel.write(whole, false, pictures, false)
+    if text != "" { std.sys.Fs.write_atomic(path, text) ?? std.sys.Stdio.eprintln("scrawl: cannot save $path") }
+}
+
+/// The first port from here on that nobody uses.
+priv fn free_port(from: u64) -> u16 needs { std.sys.Net } fails { Oops } {
+    for port in from..from + 50 {
+        let ports = http.listen_shards(http.LOOPBACK, port.to_u16(), 1) catch { _ => continue }
+        ports.close()
+        return port.to_u16()
+    }
+    fail oops("No port from $from on is free. Choose one with --port.")
+}
+
+priv fn forget(secret: str) needs { server.Boards } {
+    let pass = server.Boards.enter(secret) catch { _ => return }
+    server.Boards.remove(pass) ?? ()
+}
+
+/// Shows an address in the browser, a moment later, so that the server is there by then.
+pub fn browse(address: str) needs { std.sys.Process } {
+    // The address is handed over as a word of its own, so that the shell reads nothing in it.
+    let argv: Vec<Vec<str>> = [["sh", "-c", "(sleep 0.4; open \"$$1\" || xdg-open \"$$1\") >/dev/null 2>&1 &", "sh", address.clone()]]
+    let _ = try std.sys.run_argvs(argv, 1)
+}
+
+pub fn open(args: Args, site: str, mut w: scrawl.World) needs { std.sys.Host, http.Client } fails { Oops } {
+    let target = if args.words.len() > 0 { args.words[0].clone() } else { "" }
+    let quiet = args.has("no-browser")
+    let there = link_in(target)
+    if there.is_none() && target != "" { there = open_link(target)? }
+    if there is .Some(link) {
+        let address = "${link.0}/b/${link.1}"
+        std.sys.Stdio.eprintln(address)
+        if !quiet { browse(address) }
+        return
+    }
+    if target.starts_with("http") { fail oops("$target is not the link of a board.") }
+    let messages: Vec<str> = []
+    let first: u32 = 1
+    let pictures: Map<str, str> = Map.new<str, str>()
+    if target != "" {
+        let p = find(mut w, target, true)?
+        let made = as_messages(mut w)
+        first = made.0
+        messages = made.1.clone()
+        pictures = p.pictures.clone()
+        // It is there from the beginning, so that saving can be relied on.
+        if !(std.sys.Fs.exists(target) ?? false) { p.keep(mut w, [])? }
+    }
+    let port = free_port(args.number("port", 4747, 1, 65000)?)?
+    let home = "http://127.0.0.1:$port"
+    let path = if target == "" { "" } else { full_path(target)? }
+    let own = make_folder()?
+    std.sys.Fs.make_dir_all("$own/open") catch { _ => fail oops("The folder $own cannot be used.") }
+    let folder = "$own/boards"
+    try {
+        provide { bl.Log.Off, http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 3 }), bl.server.Sender, server.Easel.One("$site/fonts"), server.Boards.Disk(folder, 0), server.Gate.Open } {
+            if target == "" {
+                std.sys.Stdio.eprintln("Scrawl is at $home\nStop it with Ctrl+C.")
+                if !quiet { browse(home) }
+                provide { server.App(site) } { serve(port)? }
+            } else {
+                let note = note_of(target)?
+                // What was left when the last one could not end as it should.
+                if link_in(std.sys.Fs.read_text(note) ?? "") is .Some(old) { forget(old.1) }
+                let links = server.Boards.create(title_of(target), first)?
+                let pass = server.Boards.enter(links.edit)?
+                for name in pictures.keys() { server.Boards.add_image(pass, name, pictures.lookup(name) ?? "")? }
+                for m in messages { let _ = server.Boards.change(pass, m)? }
+                let address = "$home/b/${links.edit}"
+                std.sys.Fs.write_durable(note, address, .Ordered)?
+                std.sys.Stdio.eprintln("$target is open at $address\nIt is saved as you draw. Stop with Ctrl+C.")
+                if !quiet { browse(address) }
+                let ended: Option<()> = try { provide { Saving(pass.board.clone(), path) } { provide { server.App(site) } { serve(port)? } } }
+                std.sys.Fs.remove(note) ?? ()
+                server.Boards.remove(pass) ?? ()
+                if ended.is_none() { fail oops("Scrawl cannot run at port $port.") }
+            }
+        }
+    } catch {
+        Oops { why } => fail oops(why),
+        _ => fail oops("Scrawl cannot run here. Its folder is $own, and its port $port.")
+    }
+}
+
+priv fn serve(port: u16) needs { std.sys.Host, bl.Log, bl.Web, http.SseHub } fails { std.sys.IoError, http.RouteConflict } {
+    bl.server.serve_live_on([127, 0, 0, 1], port, bl.server.Limits { body: server.MOST_BODY, connections: 200, waiting: 2_500_000 })?
+}

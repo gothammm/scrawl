@@ -1,0 +1,131 @@
+/// How shapes look, as a whole: colours, fill, line, hand and letters. A theme is chosen once, and what is drawn from then
+/// on looks like it, by people and by agents. Each has a look for the light and for the dark, which `shade` works out.
+namespace scrawl
+
+@derive(Copy)
+pub struct Theme {
+    stroke: u32 = 0xff1e1e1e
+    back: u32 = 0
+    /// Hachure, cross-hatch, solid or zigzag.
+    fill: u8 = 0
+    thick: f64 = 2.0
+    dash: u8 = 0
+    rough: u8 = 1
+    round: bool = true
+    font: u8 = SCRIPT
+    elbow: bool = false
+    /// What arrows end in.
+    head: u8 = POINTED
+}
+
+/// What they are called, how they look, and that in words.
+pub const THEMES: [(str, Theme, str); 7] = [
+    ("sketch", Theme {}, "black pen by hand, as usual"),
+    ("simple", Theme { stroke: 0xff000000, back: 0xffffffff, fill: 2, thick: 1.5, rough: 0, round: false, font: PLAIN_FONT, elbow: true, head: TRIANGLE }, "thin black lines, white boxes, sharp corners, filled arrowheads"),
+    ("neat", Theme { stroke: 0xff343a40, back: 0xffe9ecef, fill: 2, rough: 0, font: PLAIN_FONT, elbow: true }, "straight lines, grey boxes, plain letters"),
+    ("blueprint", Theme { stroke: 0xff1971c2, thick: 1.0, rough: 0, round: false, font: CODE, elbow: true }, "thin blue lines, sharp corners, code letters"),
+    ("pastel", Theme { stroke: 0xff6741d9, back: 0xffe5dbff, fill: 2 }, "violet, softly filled"),
+    ("marker", Theme { back: 0xffffec99, fill: 2, thick: 4.0 }, "thick black lines on yellow"),
+    ("chalk", Theme { stroke: 0xff099268, back: 0xffb2f2bb, thick: 2.0, rough: 2 }, "loose green strokes and hachure"),
+]
+
+pub fn theme_named(name: str) -> Option<Theme> {
+    for t in THEMES { if t.0 == name { return .Some(t.1) } }
+    .None
+}
+
+/// Gives a shape, or the pen, this look.
+priv fn wear(mut s: Shape, t: Theme) {
+    if s.kind == IMAGE || s.kind == FRAME { return }
+    if s.kind == TEXT {
+        // Words in a shape stay easy to read on whatever fills it.
+        if s.inside == 0 { s.stroke = t.stroke }
+        s.font = t.font
+        return
+    }
+    s.stroke = t.stroke
+    s.thick = t.thick
+    s.rough = t.rough
+    s.dash = t.dash
+    if s.kind == ARROW || s.id == 0 {
+        if s.head0 != PLAIN { s.head0 = t.head }
+        if s.head1 != PLAIN || s.id == 0 { s.head1 = t.head }
+    }
+    if s.kind == DRAW { return }
+    if s.kind != ARROW && s.kind != LINE {
+        s.back = t.back
+        s.fill = t.fill
+        s.round = t.round
+    }
+}
+
+/// The look of all that is drawn from now on, and of what is selected.
+pub fn World.wear_theme(mut w: World, t: Theme) {
+    w.restyle() { mut s => wear(mut s, t) }
+    w.pen.font = t.font
+    w.pen.elbow = t.elbow
+}
+
+priv fn looks_like(s: Shape, t: Theme) -> bool {
+    let now = s
+    wear(mut now, t)
+    now.stroke == s.stroke && now.back == s.back && now.fill == s.fill && now.thick == s.thick && now.rough == s.rough && now.dash == s.dash && now.round == s.round && now.font == s.font
+}
+
+/// The theme of the selected shapes, or of the pen when there are none. "" when it is none of them.
+pub fn World.theme_now(w: World) -> str {
+    for t in THEMES {
+        let any = false
+        let same = true
+        for i in 0..w.count {
+            if !w.shapes[i].on { continue }
+            any = true
+            same = same && looks_like(w.shapes[i], t.1)
+        }
+        if !any { same = looks_like(w.pen, t.1) && w.pen.font == t.1.font }
+        if same { return t.0.clone() }
+    }
+    ""
+}
+
+/// Reads what an agent wants all new shapes to look like: the name of a theme, or fields, which can begin with one.
+fn World.pen_asked(mut w: World, root: std.json.DocNode, mut wrong: Vec<str>) {
+    w.pen = Shape {}
+    let .Some(n) = root.get("theme") else { return }
+    let name = if n.is_object() { text_in(n, "name") } else { n.as_str() ?? "" }
+    let t = Theme {}
+    if name != "" {
+        if theme_named(name) is .Some(one) { t = one } else {
+            let all = ""
+            for one in THEMES { all = if all == "" { one.0.clone() } else { "$all, ${one.0}" } }
+            wrong.push("there is no theme \"$name\". There are: $all")
+        }
+    }
+    if n.is_object() {
+        if text_in(n, "color") != "" { if colour_word(text_in(n, "color"), STROKES) is .Some(c) { t.stroke = c } else { wrong.push("theme: \"${text_in(n, "color")}\" is no colour") } }
+        if text_in(n, "background") != "" {
+            if colour_word(text_in(n, "background"), BACKS) is .Some(c) {
+                if !seen(t.back) { t.fill = SOLID }
+                t.back = c
+            } else { wrong.push("theme: \"${text_in(n, "background")}\" is no colour") }
+        }
+        if word_of(n, "fill", FILLS, mut wrong) is .Some(v) { t.fill = v }
+        if word_of(n, "dash", DASHES, mut wrong) is .Some(v) { t.dash = v }
+        if word_of(n, "font", FONT_NAMES, mut wrong) is .Some(v) { t.font = v }
+        t.thick = std.f64.clamp(num_in(n, "strokeWidth", t.thick), 0.5, 40.0)
+        t.rough = std.f64.clamp(num_in(n, "roughness", t.rough.to_f64()), 0.0, 2.0).to_u8()
+    }
+    wear(mut w.pen, t)
+    w.pen.font = t.font
+    w.pen.elbow = t.elbow
+}
+
+priv fn word_of(n: std.json.DocNode, key: str, list: [str], mut wrong: Vec<str>) -> Option<u8> {
+    let word = text_in(n, key)
+    if word == "" { return .None }
+    if is_in(list, word) { return .Some(place_in(list, word)) }
+    let all = ""
+    for one in list { all = if all == "" { one.clone() } else { "$all, $one" } }
+    wrong.push("theme: \"$key\" has to be one of $all")
+    .None
+}

@@ -1,0 +1,103 @@
+/// Drawings inside of pictures: a PNG or an SVG can carry the drawing that it shows, in the same place as the app puts it.
+namespace tool
+
+const MARK: str = "tEXtscrawl\0"
+
+priv fn put32(mut out: Vec<u8>, n: u32) { for k in 0..4 { out.push(((n >> (24 - k.to_u32() * 8)) & 255).to_u8()) } }
+
+pub fn png_with(png: [u8], drawing: str) -> Vec<u8> {
+    let body: Vec<u8> = std.bytes.of_str("$MARK${std.enc.base64_str(drawing, .Standard)}")
+    // The picture begins with 8 bytes of its kind and 25 of its size.
+    let out: Vec<u8> = std.slice.to_vec(png[0..33])
+    put32(mut out, (body.len() - 4).to_u32())
+    for b in body { out.push(b) }
+    put32(mut out, std.hash.crc32(body))
+    for b in png[33..] { out.push(b) }
+    out
+}
+
+pub fn svg_with(svg: str, drawing: str) -> str {
+    let end = svg.find("\n") ?? return svg.clone()
+    "${svg[0..end]}<metadata id=\"drawing\">${std.enc.base64_str(drawing, .Standard)}</metadata>${svg[end..]}"
+}
+
+priv fn decoded(text: [u8]) -> Option<str> {
+    let bytes = std.enc.base64_decode_vec(text, .Standard) ?? return .None
+    let out = std.text.from_utf8(bytes) ?? return .None
+    .Some(out)
+}
+
+/// The text of a drawing: the file itself, or what is inside of a picture.
+pub fn drawing_in(file: [u8]) -> Option<str> {
+    if file.len() > 8 && file[1..4] == b"PNG" {
+        let at: u64 = 8
+        let mark: [u8] = MARK
+        while at + 12 <= file.len() {
+            let long = (file[at].to_u64() << 24) | (file[at + 1].to_u64() << 16) | (file[at + 2].to_u64() << 8) | file[at + 3].to_u64()
+            if at + 12 + long > file.len() { return .None }
+            if long > 7 && file[at + 4..at + 15] == mark { return decoded(file[at + 15..at + 8 + long]) }
+            at += long + 12
+        }
+        return .None
+    }
+    let text = std.text.from_utf8_slice(file) ?? return .None
+    let begin = "<metadata id=\"drawing\">"
+    if text.trim().starts_with("<") {
+        let parts = text.split(begin)
+        if parts.len() < 2 { return .None }
+        return decoded(parts[1].split("<")[0])
+    }
+    .Some(text)
+}
+
+/// The pictures of a drawing as data URLs, by name.
+pub fn pictures_of(drawing: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new<str, str>()
+    let doc = std.json.Doc.parse(drawing) ?? return out
+    let files = doc.root().get("files") ?? return out
+    let elements = doc.root().get("elements") ?? return out
+    for k in 0..elements.len() {
+        let .Some(n) = elements.at(k) else { continue }
+        let name = server.word_in(n, "fileId")
+        if name == "" || out.contains(name) { continue }
+        if files.get(name) is .Some(f) {
+            let data = server.word_in(f, "dataURL")
+            if server.is_picture(data) { out.insert(name, data) }
+        }
+    }
+    out
+}
+
+/// The pictures as points, for a PNG. One that cannot be read stays a grey box.
+pub fn opened(names: [str], pictures: Map<str, str>) -> Vec<(u64, image.Image)> {
+    let out: Vec<(u64, image.Image)> = []
+    for k in 0..names.len() {
+        let data = pictures.lookup(names[k]) ?? continue
+        let parts = data.split(",")
+        if parts.len() != 2 { continue }
+        let bytes = std.enc.base64_decode_vec(parts[1], .Standard) ?? continue
+        let one = image.decode(bytes, image.Caps.default()) ?? continue
+        out.push((k, move one))
+    }
+    out
+}
+
+/// The end of a file's name that says what it is, in small letters.
+pub fn ending(path: str) -> str { std.text.lower(std.path.extension(path) ?? "").replace(".", "") }
+
+pub fn title_of(path: str) -> str {
+    let parts = path.split("/")
+    let name = parts[parts.len() - 1].clone()
+    let end = ending(path)
+    if end != "" && name.len() > end.len() + 1 { name[0..name.len() - end.len() - 1].clone() } else { name }
+}
+
+test "a drawing goes into a picture and comes out again" {
+    let canvas = image.png_encode(image.Image { w: 1, h: 1, pixels: [1, 2, 3, 255] })?
+    assert drawing_in(png_with(canvas, "{\"a\":\"é\"}")) == .Some("{\"a\":\"é\"}")
+    assert drawing_in(canvas).is_none()
+    let _ = image.png_decode(png_with(canvas, "{}"), image.Caps.default(), .Libpng) ?? image.Image { w: 0, h: 0, pixels: [] }
+    assert drawing_in(svg_with("<svg>\n</svg>", "{}")) == .Some("{}")
+    assert drawing_in("<svg></svg>").is_none() && drawing_in("{}") == .Some("{}")
+    assert title_of("a/b/My plan.v2.scrawl") == "My plan.v2" && ending("X.PNG") == "png" && title_of("plan") == "plan"
+}

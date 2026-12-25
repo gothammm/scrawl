@@ -43,7 +43,7 @@ pub fn World.width_of(w: World, font: u8, c: u32) -> f64 {
 }
 
 /// How far below the middle of a line its letters stand, for a size of 1.
-priv fn World.standing(w: World, font: u8) -> f64 {
+pub fn World.standing(w: World, font: u8) -> f64 {
     let known = w.widths[slot_of(font, 0)]
     if known == 0 { 0.35 } else { (known - 1).to_f64() / 1000.0 }
 }
@@ -80,6 +80,8 @@ pub fn World.measured(mut w: World, wide: [f32]) {
     for k in n..w.wanted_len { w.wanted[k - n] = w.wanted[k] }
     w.wanted_len -= n
     w.learned += 1
+    // Also when no shape gets another size, because lines were broken by a guess until now.
+    w.redraw()
     // Whatever was not changed since the last step stays part of it. The rest still has to become a step of its own.
     let same: Vec<bool> = []
     for i in 0..w.count { same.push(i < w.old_count && w.old[i].id == w.shapes[i].id && w.old[i].rev == w.shapes[i].rev) }
@@ -263,10 +265,17 @@ pub fn World.fit_label(mut w: World, i: u64) {
     w.place(k, t)
 }
 
+/// The lines of a text as it stands. Words in a shape are as wide as their widest line, which someone else may have
+/// measured a little narrower. The spare room is less than a space and a letter need, so lines break where they did.
+pub fn World.rows_of(w: World, s: Shape) -> Vec<Row> {
+    let spare = if s.inside != 0 { s.size * 0.25 } else { 0.01 }
+    w.rows(w.text_of(s.text), s.font, s.size, if s.fit { 0.0 } else { s.w + spare })
+}
+
 /// Draws the words of a text about its middle.
 pub fn World.ink_text(w: World, mut ink: Ink, s: Shape, colour: u32) {
     let text = w.text_of(s.text)
-    let rows = w.rows(text, s.font, s.size, if s.fit { 0.0 } else { s.w + 0.01 })
+    let rows = w.rows_of(s)
     let step = s.size * leading(s.font)
     for k in 0..rows.len() {
         let r = rows[k]

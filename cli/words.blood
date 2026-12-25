@@ -1,0 +1,143 @@
+/// What stands on the command line, and what is said back.
+namespace tool
+
+pub const VERSION: str = "1.0.0"
+
+/// Something that did not work, in words for whoever asked.
+pub struct Oops { pub why: str }
+
+pub fn oops(why: str) -> Oops { Oops { why: why.clone() } }
+
+/// Every command: its name, what follows it, and what it does.
+const COMMANDS: [(str, str, str); 9] = [
+    ("draw", "BOARD [TEXT]", "Draw on a board. TEXT is lines like \"Browser -> Server: asks\", or JSON.\nWithout TEXT, it is read from the input. A file that is not there yet is made.\n    --down        lay shapes out from top to bottom\n    --remove IDS  take shapes away, such as s3,s8\n    --theme NAME  how the new shapes look, this time only. See: scrawl theme\n    --paper COLOUR  the colour of the whole board, such as blue or #fffbe6
+    --json        give the report as JSON, with the ids of new shapes"),
+    ("read", "BOARD", "List what is on a board, with ids.\n    --json        everything about each shape"),
+    ("arrange", "BOARD [ID...]", "Lay out shapes again so that arrows lead one way.\n    --down        from top to bottom"),
+    ("export", "BOARD -o FILE", "Save as .png, .svg or .scrawl.\n    --size N      a PNG that is N points wide or high (2400)\n    --part X,Y,W,H  only this part, in a PNG\n    --dark        as it looks in the dark theme
+    --editable    keep the drawing inside the PNG or SVG, so that Scrawl can open it again"),
+    ("open", "[BOARD]", "Open a file, a link or an empty board in the browser. It runs on this computer.\nA file is saved as you draw, and commands that draw on it show up live.\n    --port N      the port to use (4747)\n    --no-browser  only tell the address"),
+    ("share", "[FILE]", "Put a file, or an empty board, online for others, and print its links.\n    --name NAME   what the board is called"),
+    ("theme", "[NAME]", "Choose how shapes look in all drawings from now on. Without a name, list the themes.\nFields after it change it: color, background, fill, dash, font, strokeWidth, roughness. For example: scrawl theme neat color=teal"),
+    ("mcp", "", "Serve agents on this computer by the Model Context Protocol, over the input and output.\nClaude Code: claude mcp add --scope user scrawl -- scrawl mcp"),
+    ("version", "", "Print the version."),
+]
+
+const ABOUT: str = "Hand-drawn diagrams from the command line, for people and agents.\n\nBOARD is a file, such as plan.scrawl, or the link of a shared board. Files need no internet."
+
+const LINES: str = "Lines that draw:\n  Browser -> Server: asks       an arrow with words on it\n  Server -> (Accounts), Cache   one to each; (…) is an ellipse, {…} a diamond\n  Server --> Mail               dashed; <-> has two heads, -- has none\n  Server @blue                  a colour"
+
+const EXAMPLES: str = "Examples:\n  scrawl draw plan.scrawl 'Browser -> Server: asks'\n  scrawl export plan.scrawl -o plan.png\n  scrawl open plan.scrawl\n  scrawl share plan.scrawl"
+
+pub fn help() -> str {
+    let out = "$ABOUT\n\nUsage: scrawl COMMAND ...\n"
+    for c in COMMANDS {
+        let first = c.2.lines()[0]
+        let head = "${c.0} ${c.1}"
+        while head.len() < 22 { head = "$head " }
+        out = "$out\n  $head $first"
+    }
+    "$out\n\n$LINES\n\n$EXAMPLES\n\nMore about one of them: scrawl help COMMAND"
+}
+
+pub fn help_for(name: str) -> Option<str> {
+    for c in COMMANDS {
+        if c.0 != name { continue }
+        let more = if name == "draw" { "\n\n$LINES" } else { "" }
+        return .Some("Usage: scrawl ${c.0} ${c.1}\n\n${c.2}$more")
+    }
+    .None
+}
+
+/// Options that need a word after them.
+const WITH_WORD: [str; 8] = ["to", "theme", "paper", "size", "part", "port", "name", "remove"]
+const ALONE: [str; 6] = ["down", "dark", "json", "editable", "no-browser", "help"]
+
+pub fn is_one_of(word: str, list: [str]) -> bool {
+    for w in list { if w == word { return true } }
+    false
+}
+
+pub struct Args { pub words: Vec<str>, pub options: Map<str, str> }
+
+pub fn read_args(args: [str]) -> Args fails { Oops } {
+    let out = Args { words: [], options: Map.new<str, str>() }
+    let i: u64 = 0
+    let plain = false
+    while i < args.len() {
+        let word = args[i].clone()
+        i += 1
+        if plain || word == "-" || !word.starts_with("-") || word.starts_with("-->") {
+            out.words.push(word)
+            continue
+        }
+        if word == "--" {
+            plain = true
+            continue
+        }
+        let name = if word == "-o" || word == "--output" { "to" } else if word == "-h" { "help" } else if word.starts_with("--") { word[2..].clone() } else { fail oops("There is no option $word.") }
+        let value: Option<str> = .None
+        if name.contains("=") {
+            let parts = name.split("=")
+            value = .Some(name[parts[0].len() + 1..].clone())
+            name = parts[0].clone()
+        }
+        if is_one_of(name, ALONE) { out.options.insert(name, "yes") } else if is_one_of(name, WITH_WORD) {
+            if value.is_none() {
+                if i >= args.len() { fail oops("$word needs something after it.") }
+                value = .Some(args[i].clone())
+                i += 1
+            }
+            out.options.insert(name, value ?? "")
+        } else { fail oops("There is no option $word.") }
+    }
+    out
+}
+
+pub fn Args.has(a: Args, name: str) -> bool { a.options.contains(name) }
+pub fn Args.option(a: Args, name: str) -> str { a.options.lookup(name) ?? "" }
+
+/// The board that a command is for.
+pub fn Args.board(a: Args) -> str fails { Oops } {
+    if a.words.len() == 0 { fail oops("Which board? Give a file, such as plan.scrawl, or a link.") }
+    a.words[0].clone()
+}
+
+/// A number from an option, or `other` without it.
+pub fn Args.number(a: Args, name: str, other: u64, least: u64, most: u64) -> u64 fails { Oops } {
+    if !a.has(name) { return other }
+    let n = std.num.parse_u64(a.option(name)) ?? 0
+    if n < least || n > most { fail oops("--$name has to be a number from $least to $most.") }
+    n
+}
+
+/// X,Y,W,H as a part of the drawing.
+pub fn read_part(text: str) -> Option<scrawl.Area> fails { Oops } {
+    if text == "" { return .None }
+    let all: Vec<f64> = []
+    for p in text.split(",") { all.push(std.num.parse_f64(p.trim()) ?? fail oops("--part needs four numbers: X,Y,WIDTH,HEIGHT.")) }
+    if all.len() != 4 || all[2] <= 0.0 || all[3] <= 0.0 { fail oops("--part needs four numbers: X,Y,WIDTH,HEIGHT.") }
+    .Some(scrawl.Area { x0: all[0], y0: all[1], x1: all[0] + all[2], y1: all[1] + all[3] })
+}
+
+/// What `World.tell` says, in lines for people.
+pub fn list_of(told: str) -> str {
+    let doc = std.json.Doc.parse(told) ?? return told.clone()
+    let list = doc.root().get("shapes") ?? return told.clone()
+    if list.len() == 0 { return "Nothing is on it yet." }
+    let out = ""
+    for k in 0..list.len() {
+        let .Some(n) = list.at(k) else { continue }
+        let words = server.word_in(n, "text").replace("\n", " ")
+        let from = server.word_in(n, "from")
+        let to = server.word_in(n, "to")
+        let line = "${server.word_in(n, "id")}  ${server.word_in(n, "type")}"
+        if from != "" || to != "" { line = "$line  ${if from == "" { "?" } else { from }} -> ${if to == "" { "?" } else { to }}" }
+        if words != "" { line = "$line  \"$words\"" }
+        if from == "" && to == "" { line = "$line  at ${whole(n, "x")},${whole(n, "y")}  ${whole(n, "width")} x ${whole(n, "height")}" }
+        out = if out == "" { line } else { "$out\n$line" }
+    }
+    out
+}
+
+priv fn whole(n: std.json.DocNode, key: str) -> i64 { std.f64.round(server.number_in(n, key)).to_i64() }

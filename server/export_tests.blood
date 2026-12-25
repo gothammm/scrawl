@@ -1,0 +1,28 @@
+namespace server
+
+test "a board can be loaded as a file, and only with its link" {
+    provide { Bench } {
+        provide { Easel.One("web/fonts"), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+            let links = begin_board()?
+            let _ = use_tool("/mcp", "draw", "{\"board\":\"${links.edit}\",\"shapes\":[{\"id\":\"a\",\"type\":\"rectangle\",\"text\":\"Hello <b>\"}]}")?
+            let png = bl.Web.respond(bl.Req.get("/b/${links.view}/drawing.png?size=300"))
+            assert png.status == 200 && png.data[1..4] == b"PNG" && (png.header("content-type") ?? "") == "image/png"
+            let svg = bl.Web.respond(bl.Req.get("/b/${links.view}/drawing.svg"))
+            assert svg.body.starts_with("<svg") && svg.body.contains("Hello &lt;b&gt;") && (svg.header("content-security-policy") ?? "").contains("sandbox")
+            let file = bl.Web.respond(bl.Req.get("/b/${links.view}/drawing.scrawl"))
+            assert std.json.Doc.parse(file.body)?.root().get("elements").is_some()
+            assert bl.Web.respond(bl.Req.get("/b/wrong/drawing.png")).status == 404
+            assert bl.Web.respond(bl.Req.get("/b/${links.view}/other")).status == 404
+            let told = use_tool("/mcp", "export", "{\"board\":\"${links.edit}\",\"format\":\"png\",\"size\":2000}")?
+            // The address is for looking only.
+            assert told.contains("/b/${links.view}/drawing.png?size=2000") && !told.contains(links.edit)
+            let night = bl.Web.respond(bl.Req.get("/b/${links.view}/drawing.png?size=300&dark=1"))
+            assert night.status == 200 && night.data != png.data
+            assert svg.body.contains("fill=\"#ffffff\"") && bl.Web.respond(bl.Req.get("/b/${links.view}/drawing.svg?dark=1")).body.contains("fill=\"#121212\"")
+            // Looking in the dark leaves nothing behind.
+            assert bl.Web.respond(bl.Req.get("/b/${links.view}/drawing.png?size=300")).data == png.data
+            assert use_tool("/mcp", "look", "{\"board\":\"${links.edit}\",\"dark\":true}")? != use_tool("/mcp", "look", "{\"board\":\"${links.edit}\"}")?
+            assert use_tool("/mcp", "export", "{\"board\":\"${links.edit}\",\"format\":\"gif\"}")?.starts_with("!")
+        }
+    }
+}

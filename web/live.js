@@ -315,15 +315,29 @@ export function buildLive(app) {
     if (!links) return;
     showLinks(links, "Your drawing is now a shared board. Send a link to draw together."); showParts(true);
   }));
+  /// Copies at once from the field, which works in every browser that lets a click copy. The newer way is only asked
+  /// when that fails, because some browsers never answer it.
+  async function copyText(field) {
+    const had = document.activeElement;
+    field.focus({ preventScroll: true }); field.setSelectionRange(0, field.value.length);
+    let good = false;
+    try { good = document.execCommand("copy"); } catch { /* Not in this browser. */ }
+    had?.focus({ preventScroll: true });
+    if (good) return true;
+    const asked = Promise.resolve().then(() => navigator.clipboard.writeText(field.value)).then(() => true, () => false);
+    return Promise.race([asked, new Promise((done) => setTimeout(done, 1500, false))]);
+  }
   /// Lets a button copy what is in a field, and say so.
   function copies(button, field, told) {
     const was = button.textContent;
     let later;
     button.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(field.value); } catch { field.focus(); field.select(); return ui.note("The browser did not allow copying. Copy the marked text yourself."); }
+      button.style.minWidth = `${button.offsetWidth}px`;
+      const good = await copyText(field);
       clearTimeout(later);
-      button.textContent = "Copied"; later = setTimeout(() => { button.textContent = was; }, 2000);
-      ui.note(told);
+      button.textContent = good ? "✓ Copied" : "Not copied"; later = setTimeout(() => { button.textContent = was; }, 2500);
+      if (!good) { field.focus(); field.select(); }
+      ui.note(good ? told : "The browser did not allow copying. Copy the marked text yourself.");
     });
     field.addEventListener("focus", () => field.select());
   }

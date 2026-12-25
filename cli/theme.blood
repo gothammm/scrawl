@@ -1,0 +1,44 @@
+/// The look that was chosen for all drawings. It is kept in the folder of this program.
+namespace tool
+
+/// A theme as JSON, from words such as `neat color=teal`.
+priv fn theme_in(words: [str]) -> str fails { Oops } {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    for k in 0..words.len() {
+        let parts = words[k].split("=")
+        if parts.len() == 1 && k == 0 { out.field_str("name", words[k]) } else if parts.len() != 2 { fail oops("${words[k]} is not like color=teal.") } else if parts[0] == "strokeWidth" || parts[0] == "roughness" {
+            out.field_f64(parts[0], std.num.parse_f64(parts[1]) ?? fail oops("${parts[0]} has to be a number."))
+        } else if is_one_of(parts[0], ["color", "background", "fill", "dash", "font"]) { out.field_str(parts[0], parts[1]) } else { fail oops("A theme has no ${parts[0]}. See: scrawl help theme") }
+    }
+    out.end_object()
+    out.finish()
+}
+
+/// Adds a theme to what is asked for: this one, or the chosen one, if the request has none.
+pub fn themed(request: str, name: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Oops } {
+    let doc = std.json.Doc.parse(request) ?? return request.clone()
+    if !doc.root().is_object() || doc.root().get("theme").is_some() { return request.clone() }
+    let theme = if name != "" { theme_in([name.clone()])? } else { std.sys.Fs.read_text("${own_folder()?}/theme") ?? return request.clone() }
+    with_field(request, "\"theme\":$theme")
+}
+
+pub fn choose_theme(args: Args, mut w: scrawl.World) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Oops } {
+    if args.words.len() == 0 {
+        for t in scrawl.THEMES {
+            let name = t.0.clone()
+            while name.len() < 11 { name = "$name " }
+            say("$name${t.2}")
+        }
+        let now = std.sys.Fs.read_text("${own_folder()?}/theme") ?? ""
+        say(if now == "" { "\nNone is chosen, so shapes look like sketch." } else { "\nChosen: $now" })
+        return
+    }
+    let theme = theme_in(args.words)?
+    // It is tried first, so that a wrong word is found now and not at the next drawing.
+    if !w.open_named(NOTHING) { return }
+    let _ = right(w.draw_asked("{\"theme\":$theme}"))?
+    let own = make_folder()?
+    std.sys.Fs.write_atomic("$own/theme", theme) catch { _ => fail oops("$own/theme cannot be written.") }
+    say("Shapes in all drawings look like this from now on: $theme")
+}

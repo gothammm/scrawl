@@ -70,7 +70,7 @@ const CONTEXT = [
 const MAIN = [
   ["page:new", "file-plus"], ["page:share", "share-2"], ["page:agent", "bot"], ["page:open", "folder-open"], ["page:save", "download"], ["page:export", "image"], ["page:library", "library"], null,
   ["page:palette", "command"], ["page:find", "search"], ["page:help", "help-circle"], null,
-  ["grid", "grid-3x3"], ["snap", "magnet"], ["dark", "moon"], ["zen", "focus"], ["view", "eye"], null, "paper", null, ["clear", "trash-2"],
+  ["grid", "grid-3x3"], ["snap", "magnet"], ["dark", "moon"], ["zen", "focus"], ["view", "eye"], null, "themes", "paper", null, ["clear", "trash-2"],
 ];
 const MORE = [["hand", "hand", undefined, "narrow-only"], ["frame", "frame"], ["laser", "laser"], ["lasso", "lasso"], ["picker", "pipette"], null, ["keep", "lock"]];
 
@@ -120,6 +120,11 @@ export function buildUi(app) {
     menu.replaceChildren();
     for (const item of items) {
       if (item === null) { menu.append(el("hr")); continue; }
+      if (item === "themes") {
+        const all = app.commands.filter((c) => c.id.startsWith("theme:"));
+        menu.append(el("h3", {}, "Theme for all you draw"), el("div", { class: "themes" }, ...all.map((c) => el("button", { "data-do": c.id, title: c.about, class: `font-${c.font}`, style: `--line:${c.stroke};--back:${c.back};--night-line:${c["night-stroke"]};--night-back:${c["night-back"]};--thick:${c.thick}px;--round:${c.round ? 6 : 0}px` }, el("span", {}, "Aa"), c.id.slice(6)))));
+        continue;
+      }
       if (item === "paper") {
         const row = el("div", { class: "row" });
         for (const c of PAPERS) row.append(el("button", { class: "swatch", "data-do": `paper:${c}`, style: `--c:${c}`, title: c, "aria-label": `Background ${c}` }));

@@ -1,0 +1,163 @@
+/// Where a drawing is: in a file on this computer, or on a server, where others can see it. Commands do not care which.
+namespace tool
+
+/// The server for boards that are shared with others.
+const HOME: str = "https://scrawl-board.fly.dev"
+
+pub bundle Here = { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, http.Client }
+
+pub struct Place {
+    /// The file, or "" for a board on a server.
+    pub path: str = ""
+    pub home: str = ""
+    pub secret: str = ""
+    pub name: str = ""
+    /// Pictures as data URLs, by name.
+    pub pictures: Map<str, str>
+}
+
+// ── Servers ──
+
+pub fn home() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("SCRAWL_SERVER") ?? HOME }
+
+/// The server and the secret in a link. `.None` when it is none.
+pub fn link_in(text: str) -> Option<(str, str)> {
+    if !text.starts_with("https://") && !text.starts_with("http://") { return .None }
+    for mark in ["/b/", "/#board="] {
+        let parts = text.split(mark)
+        if parts.len() == 2 { return .Some((parts[0].clone(), server.secret_in(text))) }
+    }
+    .None
+}
+
+pub struct Said { pub status: u16, pub body: str }
+
+pub fn ask(home: str, secret: str, method: http.Method, path: str, body: str) -> Said needs { http.Client } fails { Oops } {
+    let req = http.ClientRequest.new(method, "$home$path").with_max_response_bytes(80_000_000)
+    if secret != "" { req = req.with_bearer(secret) catch { _ => fail oops("This is not the link of a board.") } }
+    if body != "" { req = if path.starts_with("/api/board/images/") { req.with_text_body(body) } else { req.with_json_body(body) } }
+    let r = http.Client.execute(req) catch { _ => fail oops("$home does not answer. Is there a connection to the internet?") }
+    Said { status: r.status, body: std.text.from_utf8(r.body.clone()) ?? "" }
+}
+
+/// The same, for answers that have to be good.
+pub fn asked(home: str, secret: str, method: http.Method, path: str, body: str) -> str needs { http.Client } fails { Oops } {
+    let r = ask(home, secret, method, path, body)?
+    if r.status < 300 { return r.body }
+    fail oops(match r.status {
+        404 => "This link opens no board. It may have been replaced, or the board was deleted."
+        403 => "This link is only for viewing. Ask for the edit link."
+        413 => "The board is full, or something on it is too large."
+        429 => "That is too much at once. Wait a moment and try again."
+        _ => "$home did not take that (${r.status}). Try again later."
+    })
+}
+
+/// Sends what was changed. What is on its way is told apart by its number, so one after the other.
+pub fn Place.send(p: Place, messages: [str]) needs { http.Client } fails { Oops } {
+    for m in messages { let _ = asked(p.home, p.secret, .Post, "/api/board/changes", m)? }
+}
+
+// ── Files that are open in the browser ──
+
+/// The folder of this program, for boards that are open on this computer.
+pub fn own_folder() -> str needs { std.sys.Env } fails { Oops } {
+    if std.sys.Env.var_non_empty("SCRAWL_HOME") is .Some(dir) { return dir }
+    let user = std.sys.home_dir() ?? fail oops("There is no home folder. Set SCRAWL_HOME to a folder.")
+    "$user/.scrawl"
+}
+
+/// The same, and it is there.
+pub fn make_folder() -> str needs { std.sys.Fs, std.sys.Env } fails { Oops } {
+    let own = own_folder()?
+    // Links are secrets, so nobody else on this computer gets to see the folder.
+    if !(std.sys.Fs.exists(own) ?? false) { std.sys.Fs.create_dir_mode(own, 448) catch { _ => fail oops("The folder $own cannot be made.") } }
+    own
+}
+
+/// The whole path of a file, which does not have to be there yet.
+pub fn full_path(path: str) -> str needs { std.sys.Fs } fails { Oops } {
+    if std.sys.Fs.exists(path) ?? false { return std.sys.Fs.resolve(path) catch { _ => fail oops("$path cannot be read.") } }
+    let above = std.path.parent(path) ?? ""
+    let dir = std.sys.Fs.resolve(if above == "" { "." } else { above }) catch { _ => fail oops("There is no folder $above.") }
+    let parts = path.split("/")
+    "$dir/${parts[parts.len() - 1]}"
+}
+
+/// Where it is written down that a file is open, and how to reach it.
+pub fn note_of(path: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Oops } {
+    let hash = std.crypto.sha256(full_path(path)?)
+    "${own_folder()?}/open/${std.text.to_hex(std.slice.to_vec(hash))}"
+}
+
+/// The link of a file that is open in the browser now.
+pub fn open_link(path: str) -> Option<(str, str)> needs { Here } fails { Oops } {
+    let text = std.sys.Fs.read_text(note_of(path)?) ?? return .None
+    let .Some(link) = link_in(text) else { return .None }
+    let said = ask(link.0, link.1, .Get, "/api/board", "") catch { _ => return .None }
+    if said.status == 200 { .Some(link) } else { .None }
+}
+
+// ── Opening and saving ──
+
+const NOTHING: str = "{\"elements\":[]}"
+
+/// Opens a board as the drawing. With `draw` it can be changed, and a file that is not there is an empty one.
+pub fn find(mut w: scrawl.World, target: str, draw: bool) -> Place needs { Here } fails { Oops } {
+    let link = link_in(target)
+    if link.is_none() && target.starts_with("http") { fail oops("$target is not the link of a board.") }
+    if link.is_none() { link = open_link(target)? }
+    if link is .Some(l) { return find_shared(mut w, l.0, l.1, draw)? }
+    let p = Place { path: target.clone(), name: title_of(target), pictures: Map.new<str, str>() }
+    let text = NOTHING.clone()
+    if std.sys.Fs.exists(target) ?? false {
+        let file = std.sys.Fs.read(target) catch { _ => fail oops("$target cannot be read.") }
+        if draw && (file.len() > 0 && file[0] != '{') { fail oops("$target is a picture. Export it to a .scrawl file first, and draw on that.") }
+        if file.len() > 0 { text = drawing_in(file) ?? fail oops("There is no drawing in $target.") }
+    } else if !draw { fail oops("There is no file $target.") } else if !is_one_of(ending(target), ["scrawl", "excalidraw", "json"]) { fail oops("A new drawing needs a name that ends in .scrawl, such as ${title_of(target)}.scrawl.") }
+    if !w.open_named(text) { fail oops("$target is not a drawing.") }
+    p.pictures = pictures_of(text)
+    p
+}
+
+priv fn find_shared(mut w: scrawl.World, home: str, secret: str, draw: bool) -> Place needs { http.Client } fails { Oops } {
+    let block: u32 = 1
+    if draw {
+        let given = std.json.Doc.parse(asked(home, secret, .Post, "/api/board/block", "{}")?) ?? fail oops("$home did not answer as expected.")
+        block = server.number_in(given.root(), "n").to_u32()
+    }
+    let whole = asked(home, secret, .Get, "/api/board", "")?
+    if !w.open_board(whole, block) { fail oops("$home did not answer as expected.") }
+    let doc = std.json.Doc.parse(whole) ?? fail oops("$home did not answer as expected.")
+    Place { home: home.clone(), secret: secret.clone(), name: server.word_in(doc.root(), "name"), pictures: Map.new<str, str>() }
+}
+
+/// Loads the pictures of a board on a server. They are only needed to export it.
+pub fn Place.load_pictures(mut p: Place, mut w: scrawl.World) needs { http.Client } fails { Oops } {
+    if p.home == "" { return }
+    for name in w.image_names() {
+        let r = ask(p.home, p.secret, .Get, "/api/board/images/$name", "")?
+        if r.status == 200 && server.is_picture(r.body) { p.pictures.insert(name.clone(), r.body.clone()) }
+    }
+}
+
+/// Keeps what was drawn.
+pub fn Place.keep(p: Place, mut w: scrawl.World, messages: [str]) needs { Here } fails { Oops } {
+    if p.home != "" { p.send(messages)? } else { write(p.path, std.bytes.of_str(w.save(false, server.files_json(p.pictures))))? }
+}
+
+pub fn write(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Oops } {
+    std.sys.Fs.write_atomic(path, bytes) catch { _ => fail oops("$path cannot be written.") }
+}
+
+/// The whole drawing as messages for a new board, and the first block of ids for it.
+pub fn as_messages(mut w: scrawl.World) -> (u32, Vec<str>) {
+    let block = w.free_block()
+    w.share(block)
+    let out: Vec<str> = []
+    loop {
+        let m = w.share_out()
+        if m == "" { return (block, out) }
+        out.push(m)
+    }
+}

@@ -1,0 +1,87 @@
+/// The same tools as at `/mcp`, for agents on this computer: one JSON-RPC message to a line, in and out.
+/// A board can be a file here too.
+namespace tool
+
+pub fn serve_agents(site: str, mut w: scrawl.World, fonts: server.Fonts) needs { Here, std.sys.Stdio } {
+    let lines = std.io.StdinLineReader.new(std.io.Options { max_line_bytes: 80_000_000 })
+    loop {
+        let line = (lines.next_line() catch { _ => return }) ?? return
+        if line.trim() == "" { continue }
+        let answer = answer_agent(site, mut w, fonts, line)
+        // A line break ends the message, so there can be none within it.
+        if answer != "" { std.sys.Stdio.write_out("${answer.replace("\n", " ")}\n") catch { _ => return } }
+    }
+}
+
+priv fn answer_agent(site: str, mut w: scrawl.World, fonts: server.Fonts, line: str) -> str needs { Here } {
+    let parsed = try jsonrpc.parse_message(line)
+    let .Ok(message) = parsed else { return encoded(jsonrpc.Response.err(jsonrpc.Id.null(), jsonrpc.RpcError.invalid_request())) }
+    let .Request { request } = message else { return "" }
+    let params = std.json.Doc.parse(request.params ?? "{}") ?? return ""
+    let raw: str = match request.method {
+        "initialize" => server.greet(params.root()).replace("To work on a board that is there, you need its link from a person: there is no list of boards.", "A board can also be a file on this computer, which needs no internet: give its path as \\\"board\\\". create_board makes a board online, which others can open. For a board that is there, you need its link from a person.")
+        "ping" => "{}"
+        "tools/list" => server.tools_for_files()
+        "tools/call" => {
+            let r = try use_tool(site, mut w, fonts, params.root())
+            match move r {
+                .Ok(content) => "{\"content\":[$content]}"
+                .Err(e) => "{\"content\":[${server.text_part(e.why)}],\"isError\":true}"
+            }
+        }
+        _ => return encoded(jsonrpc.Response.err(request.id.clone(), jsonrpc.RpcError.method_not_found()))
+    }
+    encoded(jsonrpc.Response { id: request.id.clone(), outcome: .Result { raw } })
+}
+
+priv fn encoded(r: jsonrpc.Response) -> str { jsonrpc.encode_response(r) ?? "" }
+
+priv fn use_tool(site: str, mut w: scrawl.World, fonts: server.Fonts, params: std.json.DocNode) -> str needs { Here } fails { Oops } {
+    let name = server.word_in(params, "name")
+    let none = std.json.Doc.parse("{}") ?? fail oops("")
+    let given = params.get("arguments")
+    let args = if given is .Some(v) { v } else { none.root() }
+    if name == "create_board" {
+        if !w.open_named(NOTHING) { fail oops("") }
+        let report = "{}"
+        if args.get("shapes").is_some() { report = right(w.draw_asked(themed(args.encode(), "")?))? }
+        let links = share_drawing(mut w, server.word_in(args, "name"), Map.new<str, str>())?
+        return server.text_part("{\"edit_link\":\"${links.0}\",\"view_link\":\"${links.1}\",\"drawn\":$report}")
+    }
+    let target = server.word_in(args, "board")
+    if target == "" { fail oops("\"board\" is missing: give a file, such as plan.scrawl, or a board's link.") }
+    match name {
+        "draw" | "arrange" => {
+            let p = find(mut w, target, true)?
+            let done = if name == "draw" { w.draw_asked(themed(args.encode(), "")?) } else { w.arrange_asked(args.encode()) }
+            let messages = done.messages.clone()
+            let report = right(move done)?
+            p.keep(mut w, messages)?
+            server.text_part(report)
+        }
+        "read_board" => {
+            let p = find(mut w, target, false)?
+            server.text_part("{\"name\":${std.json.encode(p.name)},\"board\":${w.tell()}}")
+        }
+        "look" => {
+            let part: Option<scrawl.Area> = .None
+            let wide = server.number_in(args, "width")
+            let high = server.number_in(args, "height")
+            let x = server.number_in(args, "x")
+            let y = server.number_in(args, "y")
+            if wide > 0.0 && high > 0.0 { part = .Some(scrawl.Area { x0: x, y0: y, x1: x + wide, y1: y + high }) }
+            let p = find(mut w, target, false)?
+            p.load_pictures(mut w)?
+            let png = picture(p, mut w, fonts, part, server.LOOK_SIZE, 2.0, server.yes_in(args, "dark"))?
+            "{\"type\":\"image\",\"data\":\"${std.enc.base64_str(png, .Standard)}\",\"mimeType\":\"image/png\"}"
+        }
+        "export" => {
+            let to = server.word_in(args, "to")
+            if to == "" { fail oops("\"to\" is missing: give the file to write, such as plan.png.") }
+            let size = server.number_in(args, "size")
+            export(mut w, fonts, "$site/fonts", target, to, .None, if size >= 1.0 { std.f64.min(size, MOST_SIZE) } else { USUAL_SIZE }, server.yes_in(args, "dark"), false)?
+            server.text_part("Saved $to")
+        }
+        _ => fail oops("There is no tool \"$name\".")
+    }
+}

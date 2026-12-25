@@ -146,6 +146,8 @@ priv fn way_out(a: Area, p: Point) -> u32 {
 priv fn way_x(way: u32) -> f64 { if way == 0 { 1.0 } else if way == 2 { -1.0 } else { 0.0 } }
 priv fn way_y(way: u32) -> f64 { if way == 1 { 1.0 } else if way == 3 { -1.0 } else { 0.0 } }
 
+priv fn in_middle(b: Bind) -> bool { std.f64.abs(b.across.to_f64() - 0.5) < 0.01 && std.f64.abs(b.down.to_f64() - 0.5) < 0.01 }
+
 /// Where an arrow leaves a box in one direction.
 priv fn leave(a: Area, p: Point, way: u32, space: f64) -> Point {
     if way == 0 { pt(a.x1 + space, p.y) } else if way == 2 { pt(a.x0 - space, p.y) } else if way == 1 { pt(p.x, a.y1 + space) } else { pt(p.x, a.y0 - space) }
@@ -171,8 +173,11 @@ priv fn World.refit_elbow(mut w: World, i: u64, a: u64, b: u64) {
     }
     let across = std.f64.abs(to.x - from.x) >= std.f64.abs(to.y - from.y)
     let toward: u32 = if across { if to.x >= from.x { 0 } else { 2 } } else if to.y >= from.y { 1 } else { 3 }
-    let out_a = if a < MANY { way_out(box_a, from) } else { toward }
-    let out_b = if b < MANY { way_out(box_b, to) } else { (toward + 2) % 4 }
+    // An end that holds the middle of a shape leaves on the side where the other one is.
+    let beside = std.f64.max(box_b.x0 - box_a.x1, box_a.x0 - box_b.x1) >= std.f64.max(box_b.y0 - box_a.y1, box_a.y0 - box_b.y1)
+    let facing: u32 = if beside { if box_b.mx() >= box_a.mx() { 0 } else { 2 } } else if box_b.my() >= box_a.my() { 1 } else { 3 }
+    let out_a = if a >= MANY { toward } else if in_middle(s.start) { facing } else { way_out(box_a, from) }
+    let out_b = if b >= MANY { (toward + 2) % 4 } else if in_middle(s.end) { (facing + 2) % 4 } else { way_out(box_b, to) }
     if a < MANY {
         from = leave(box_a, from, out_a, space)
         box_a = box_a.grown(space)

@@ -32,7 +32,9 @@ priv fn paint_sample(mut w: scrawl.World, fonts: Fonts) needs { std.sys.Clock, s
     assert w.open(SAMPLE)
     // Nothing is left that a browser would have to measure.
     assert w.wanted_len == 0
-    let png = paint(mut w, fonts, .None, 1200.0)?
+    // Letters stand as Chrome puts them.
+    assert std.f64.abs(w.standing(1) - 0.329) < 0.002
+    let png = paint(mut w, fonts, Wish {})?
     assert png[1..4] == b"PNG" && png.len() > 10000
     std.sys.Fs.write("checks/out/t11_look.png", png)?
 }
@@ -48,7 +50,7 @@ test "words with an emoji in them are drawn as a whole" {
 /// How dark a part of a picture of some words is.
 priv fn ink_of(mut w: scrawl.World, fonts: Fonts, words: str, part: scrawl.Area) -> u64 needs { std.sys.Clock } fails { bl.Fail } {
     assert w.open("{\"elements\":[{\"id\":\"a\",\"type\":\"text\",\"x\":0,\"y\":0,\"width\":300,\"height\":25,\"strokeColor\":\"#1e1e1e\",\"fontSize\":20,\"fontFamily\":5,\"originalText\":\"$words\",\"autoResize\":true}]}")
-    paint(mut w, fonts, .Some(part), 400.0)?.len()
+    paint(mut w, fonts, Wish { part: .Some(part), most: 400.0 })?.len()
 }
 
 priv fn paint_emoji(mut w: scrawl.World, fonts: Fonts) needs { std.sys.Clock } fails { bl.Fail } {

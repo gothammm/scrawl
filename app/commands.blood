@@ -258,7 +258,9 @@ priv fn World.act_view(mut w: World, id: str, value: str) -> bool {
 priv fn World.act_style(mut w: World, id: str, value: str) -> bool {
     let number = std.num.parse_f64(value) ?? 0.0
     let small = std.f64.clamp(number, 0.0, 255.0).to_u8()
-    if id == "stroke" {
+    if id == "theme" {
+        if theme_named(value) is .Some(t) { w.wear_theme(t) }
+    } else if id == "stroke" {
         let c = colour_of(value)
         w.restyle() { mut s => s.stroke = c }
     } else if id == "back" {

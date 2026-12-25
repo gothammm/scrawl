@@ -271,3 +271,75 @@ priv fn place_row(mut nodes: Vec<Node>, row: Vec<u64>, wish: Vec<f64>) {
         }
     }
 }
+
+// ── New shapes among old ones ──
+
+/// Lays out new shapes. Those that arrows join to something that is there go beside it, and all others below everything.
+pub fn World.lay_out_new(mut w: World, which: Map<u32, bool>, right: bool) {
+    let waiting = which.clone()
+    for first in which.keys() {
+        if !waiting.contains(first) { continue }
+        // Everything that arrows join to it, step by step.
+        let some: Map<u32, bool> = Map.new<u32, bool>()
+        some.insert(first, true)
+        let tie: u64 = MANY
+        let before = 0u64
+        while some.len() != before {
+            before = some.len()
+            for i in 0..w.count {
+                let s = w.shapes[i]
+                if (s.kind != ARROW && s.kind != LINE) || s.start.to == 0 || s.end.to == 0 { continue }
+                for pair in [(s.start.to, s.end.to), (s.end.to, s.start.to)] {
+                    if !some.contains(pair.0) { continue }
+                    if which.contains(pair.1) { some.insert(pair.1, true) } else if tie == MANY && w.find(pair.1) != MANY { tie = i }
+                }
+            }
+        }
+        if tie == MANY { continue }
+        w.lay_out(some, right, true)
+        w.put_beside(some, waiting, w.shapes[tie], right)
+        for id in some.keys() { let _ = waiting.remove(id) }
+    }
+    if !waiting.is_empty() { w.lay_out(waiting, right, true) }
+}
+
+/// Moves these shapes to the end of an arrow, or to its beginning, where nothing else is. Those that are `waiting` have
+/// no place yet.
+priv fn World.put_beside(mut w: World, some: Map<u32, bool>, waiting: Map<u32, bool>, arrow: Shape, right: bool) {
+    let after = some.contains(arrow.end.to)
+    let mine = w.shapes[w.find(if after { arrow.end.to } else { arrow.start.to })]
+    let old = bounds(w.shapes[w.find(if after { arrow.start.to } else { arrow.end.to })])
+    let all = Area { x0: 1.0e9, y0: 1.0e9, x1: -1.0e9, y1: -1.0e9 }
+    for i in 0..w.count { if some.contains(w.shapes[i].id) { all = all.with(bounds(w.shapes[i])) } }
+    let gap = ALONG
+    let t = w.find(arrow.label)
+    if t < MANY { gap = std.f64.max(gap, (if right { w.shapes[t].w } else { w.shapes[t].h }) + 60.0) }
+    let m = bounds(mine)
+    let dx = if right { if after { old.x1 + gap - m.x0 } else { old.x0 - gap - m.x1 } } else { old.mx() - m.mx() }
+    let dy = if right { old.my() - m.my() } else if after { old.y1 + gap - m.y0 } else { old.y0 - gap - m.y1 }
+    // To one side and to the other, further and further, until there is room.
+    for k in 0..200 {
+        let step = ((k + 1) / 2).to_f64() * 20.0 * (if k % 2 == 1 { 1.0 } else { -1.0 })
+        let x = dx + (if right { 0.0 } else { step })
+        let y = dy + (if right { step } else { 0.0 })
+        let place = Area { x0: all.x0 + x - 20.0, y0: all.y0 + y - 20.0, x1: all.x1 + x + 20.0, y1: all.y1 + y + 20.0 }
+        let free = true
+        for i in 0..w.count {
+            let s = w.shapes[i]
+            if some.contains(s.id) || waiting.contains(s.id) || some.contains(s.inside) || waiting.contains(s.inside) || s.kind == ARROW || s.kind == LINE || s.kind == FRAME { continue }
+            if bounds(s).meets(place) {
+                free = false
+                break
+            }
+        }
+        if !free { continue }
+        for i in 0..w.count {
+            if !some.contains(w.shapes[i].id) { continue }
+            w.shapes[i].x += std.f64.round(x)
+            w.shapes[i].y += std.f64.round(y)
+            w.touch(i)
+        }
+        w.follow()
+        return
+    }
+}

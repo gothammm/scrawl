@@ -141,6 +141,7 @@ pub fn World.panel(mut w: World) -> str {
     if w.view_only { on.push("view") }
     if w.guest { on.push("guest") }
     if locked { on.push("lock") }
+    on.push("theme:${w.theme_now()}")
     on.push("paper:${colour_name(w.paper)}")
     for k in 0..looks.names.len() {
         if !looks.mixed[k] { on.push("${looks.names[k]}:${looks.values[k]}") }
@@ -235,6 +236,22 @@ pub fn command_list() -> str {
         out.field_str("keys", c.keys)
         out.field_str("name", c.name)
         out.field_str("part", c.part)
+        out.end_object()
+    }
+    for t in THEMES {
+        out.begin_object()
+        out.field_str("id", "theme:${t.0}")
+        out.field_str("keys", "")
+        out.field_str("name", "Theme: ${t.0}")
+        out.field_str("part", "Style")
+        out.field_str("about", t.2)
+        out.field_str("stroke", colour_name(t.1.stroke))
+        out.field_str("back", colour_name(t.1.back))
+        out.field_str("night-stroke", colour_name(shade(t.1.stroke, true)))
+        out.field_str("night-back", if seen(t.1.back) { colour_name(shade(t.1.back, true)) } else { "transparent" })
+        out.field_f64("thick", t.1.thick)
+        out.field_u64("font", t.1.font.to_u64())
+        out.field_bool("round", t.1.round)
         out.end_object()
     }
     out.end_array()
