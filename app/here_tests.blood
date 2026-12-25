@@ -5,7 +5,8 @@ priv fn meet(mut a: World, mut b: World, now: f64) -> str {
     let _ = a.pass(now)
     let _ = b.pass(now)
     let text = a.here_out()
-    if text != "" { b.here_in(text) }
+    // As the server does, which has a drawing of its own for that.
+    if text != "" { b.here_in(text.replace("\"key\":\"${a.own_key()}\"", "\"id\":${a.me.id}")) }
     text
 }
 
@@ -14,8 +15,8 @@ priv fn both(mut a: World, mut b: World) {
     let d = desk()
     joined(mut a, d, 1)
     joined(mut b, d, 2)
-    a.call_me(5, "Ada")
-    b.call_me(6, "  Ben\n")
+    a.call_me("a", "Ada")
+    b.call_me("b", "  Ben\n")
 }
 
 test "people see each other's names and pointers" {
@@ -36,7 +37,7 @@ priv fn names(mut a: World, mut b: World) {
     let _ = a.drag(1, 300.0, 200.0, 0.0, 0)
     assert meet(mut a, mut b, 7000.0).contains("\"x\":")
     let p = b.people[0]
-    assert p.points && p.id == 5 && b.pass(7010.0) & 2 != 0
+    assert p.points && p.id == a.me.id && b.pass(7010.0) & 2 != 0
     // Not more often than others can use.
     let _ = a.drag(1, 301.0, 200.0, 0.0, 0)
     assert meet(mut a, mut b, 7010.0) == ""
@@ -50,9 +51,9 @@ priv fn names(mut a: World, mut b: World) {
     assert first < then && then < b.pointer_of(b.people[0]).x
     a.away()
     assert meet(mut a, mut b, 8000.0) != "" && !b.people[0].points
-    b.here_in("{\"id\":5,\"gone\":true}")
+    b.here_in("{\"id\":${a.me.id},\"gone\":true}")
     // What was on its way when they left does not bring them back.
-    b.here_in("{\"id\":5,\"name\":\"Ada\",\"x\":1,\"y\":2}")
+    b.here_in("{\"id\":${a.me.id},\"name\":\"Ada\",\"x\":1,\"y\":2}")
     assert b.people_text() == "[]"
     // Those who are not heard of any more go too.
     b.here_in("{\"id\":9,\"name\":\"Cleo\"}")

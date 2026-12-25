@@ -36,8 +36,9 @@ export function buildLive(app) {
   // ── Who is here ──
   // Who has the board open tell each other what they are called, where they point, and what they are drawing before it
   // is finished. See `app/here.blood`.
-  /// Another number each time a board is opened, so that nothing from before is taken for this.
-  let me = 0;
+  /// Another key each time a board is opened, so that nothing from before is taken for this. Others never see it.
+  let me = "";
+  const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, "0")).join("");
   const introduce = () => tool.me(me, name ?? "");
   let name = store.choices.read("me", null);
   /// A file of one's own that the command-line tool shows, where nobody needs to ask.
@@ -61,7 +62,7 @@ export function buildLive(app) {
   // While nothing is drawn there are no frames, and time still passes.
   setInterval(() => { if (now?.joined) { if (tool.pass(performance.now())) app.wake(); say(); } }, 1000);
   function bye(b) {
-    if (b?.joined) ask(b.c.secret, "POST", "/here", { body: JSON.stringify({ id: b.me, gone: true }), type: JSON_TYPE, keepalive: true }).catch(() => {});
+    if (b?.joined) ask(b.c.secret, "POST", "/here", { body: JSON.stringify({ key: b.me, gone: true }), type: JSON_TYPE, keepalive: true }).catch(() => {});
   }
   addEventListener("pagehide", () => bye(now));
   addEventListener("pageshow", (e) => { if (e.persisted) tool.greet(); });
@@ -110,7 +111,7 @@ export function buildLive(app) {
   // ── The connection ──
   function join(c, first) {
     leave(now?.moved);
-    now = { c, first, fresh: first !== undefined, joined: false, edit: false, ready: false, seq: -1, inbox: [], sent: new Set(), tries: 0, since: 0, me: me = 1 + Math.floor(Math.random() * 4294967294) };
+    now = { c, first, fresh: first !== undefined, joined: false, edit: false, ready: false, seq: -1, inbox: [], sent: new Set(), tries: 0, since: 0, me: me = newKey() };
     introduce();
     keepUp(now);
     if (!now.fresh) askName();

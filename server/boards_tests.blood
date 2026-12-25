@@ -70,6 +70,13 @@ test "who is there is told to the others, and nothing else gets through" {
             assert ask("GET", "/api/board", links.view, "").body == before
             let told = Easel.sort_here("{\"id\":7,\"name\":\" A\\nda ${many("x", 90)}\",\"edit\":true,\"evil\":1,\"x\":1e999,\"put\":[${box_text(7, 10)}]}", false) ?? ""
             assert told.contains("\"name\":\"A da xxx") && told.contains("\"edit\":false") && !told.contains("evil") && !told.contains("put") && told.len() < 120
+            // Whoever knows somebody's number cannot speak for them.
+            let key = "0123456789abcdef0123456789abcdef"
+            let one = Easel.sort_here("{\"key\":\"$key\",\"name\":\"Ada\"}", true) ?? ""
+            let number = "\"id\":${scrawl.number_of(key)},"
+            assert one.contains(number) && !one.contains(key)
+            assert !(Easel.sort_here("{${number}\"gone\":true}", true) ?? number).contains(number)
+            assert Easel.sort_here("{\"key\":\"short\"}", true).is_none()
             told = Easel.sort_here(mine, true) ?? ""
             assert told.contains("\"s7\"") && told.contains("\"edit\":true") && !told.contains("script")
         }

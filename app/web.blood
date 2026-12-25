@@ -217,7 +217,7 @@ pub fn app_share_in(mut world: [World], text: [u8], forget: u32) -> u32 { world[
 
 /// Who this is, for the others. See `here.blood`.
 @export("app_me")
-pub fn app_me(mut world: [World], id: u32, name: [u8]) { world[0].call_me(id, read(name)) }
+pub fn app_me(mut world: [World], key: [u8], name: [u8]) { world[0].call_me(read(key), read(name)) }
 
 @export("app_away")
 pub fn app_away(mut world: [World]) { world[0].away() }

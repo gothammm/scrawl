@@ -24,7 +24,7 @@ jobs:
       ARCHIVE_SHA256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
       CHROME: /usr/bin/google-chrome
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Install Blood
         run: |
@@ -62,7 +62,7 @@ jobs:
       FLY_VERSION: 0.5.42
       FLY_SHA256: d6f84b79fc986403c0f569b55164e59348d80d2a6645ca618a507b7e3c658493
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Install flyctl
         run: |

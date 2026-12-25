@@ -85,7 +85,7 @@ export async function load() {
     unsent: () => blood.app_unsent(...w) === 1,
     shareOut: () => bytes((at, long) => blood.app_share_out(...w, at, long)),
     shareIn: (text, forget) => blood.app_share_in(...w, ...put(input, text), forget ? 1 : 0),
-    me: (id, name) => blood.app_me(...w, id, ...put(input, name)),
+    me: (key, name) => blood.app_me(...w, ...put(more, key), ...put(input, name)),
     away: () => blood.app_away(...w),
     greet: () => blood.app_greet(...w),
     hereOut: () => bytes((at, long) => blood.app_here_out(...w, at, long)),

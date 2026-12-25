@@ -364,6 +364,8 @@ pub struct World {
 
     /// Who else is here, and what they are drawing now. See `here.blood`.
     pub me: Person = Person {}
+    /// What only this page and the server know of who this is.
+    pub me_key: [u8; 32] = [0; 32]
     pub told: Told = Told {}
     pub hand_away: bool = false
     pub people: [Person; 64] = [Person {}; 64]

@@ -74,9 +74,18 @@ pub struct Told {
 
 // ── Oneself ──
 
-/// Says who this is. The number is made up anew each time the page is opened.
-pub fn World.call_me(mut w: World, id: u32, name: str) {
-    w.me.id = id
+/// The number that others know somebody by. It follows from a key, which only the server is told, so that nobody can
+/// speak for anybody else.
+pub fn number_of(key: str) -> u32 {
+    let h = std.crypto.sha256(key)
+    std.num.max((h[0].to_u32() << 24) | (h[1].to_u32() << 16) | (h[2].to_u32() << 8) | h[3].to_u32(), 1)
+}
+
+/// Says who this is. The key has 32 letters, and is made up anew each time a board is opened.
+pub fn World.call_me(mut w: World, key: str, name: str) {
+    let b: [u8] = key
+    for k in 0..32 { w.me_key[k] = if k < b.len() { b[k] } else { '-' } }
+    w.me.id = number_of(w.own_key())
     set_name(mut w.me, name)
     w.told.news = true
 }
@@ -140,6 +149,12 @@ priv fn World.has_news(w: World) -> bool {
     if rev != 0 { rev != w.told.rev || w.now - w.told.drew > DRAFT_BEAT } else { w.told.rev != 0 && !w.unsent() }
 }
 
+fn World.own_key(w: World) -> str {
+    let out: Vec<u8> = []
+    for c in w.me_key { out.push(c) }
+    std.text.from_utf8_lossy(out)
+}
+
 /// What to tell the others now, or "" when there is nothing or it is too soon.
 pub fn World.here_out(mut w: World) -> str {
     if !w.shared || w.me.id == 0 { return "" }
@@ -151,7 +166,7 @@ pub fn World.here_out(mut w: World) -> str {
     let points = !w.hand_away
     let out = std.json.Writer.new()
     out.begin_object()
-    out.field_u64("id", w.me.id.to_u64())
+    out.field_str("key", w.own_key())
     out.field_str("name", name_of(w.me))
     if points {
         out.field_f64("x", std.f64.round(p.x * 10.0) / 10.0)
@@ -470,11 +485,16 @@ pub fn World.sort_here(mut w: World, text: str, edit: bool) -> Option<str> {
     let doc = std.json.Doc.parse(text) ?? return .None
     let root = doc.root()
     if !root.is_object() { return .None }
-    let id = num_in(root, "id", 0.0)
-    if !(id >= 1.0 && id <= 4294967295.0) { return .None }
+    let key = text_in(root, "key")
+    if key == "" {
+        // Pages and tools from before there were keys. What follows from their number cannot be the number of anybody else.
+        let id = num_in(root, "id", 0.0)
+        if !(id >= 1.0 && id <= 4294967295.0) { return .None }
+        key = "old ${id.to_u64()}"
+    } else if key.len() != 32 { return .None }
     let out = std.json.Writer.new()
     out.begin_object()
-    out.field_u64("id", id.to_u64())
+    out.field_u64("id", number_of(key).to_u64())
     out.field_str("name", good_name(text_in(root, "name")))
     out.field_bool("edit", edit)
     for key in ["hello", "gone", "agent"] { if yes_in(root, key, false) { out.field_bool(key, true) } }
@@ -502,11 +522,10 @@ pub fn World.sort_here(mut w: World, text: str, edit: bool) -> Option<str> {
 /// `changes` are the messages with what it draws, if there are any.
 pub fn agent_here(name: str, board: str, changes: [str]) -> str {
     let good = good_name(name)
-    let hash: u32 = 2166136261
-    for c in std.bytes.of_str("$board $good") { hash = (hash ^ c.to_u32()).wrapping_mul(16777619) }
+    let hash = std.text.to_hex(std.slice.to_vec(std.crypto.sha256("$board $good")))
     let out = std.json.Writer.new()
     out.begin_object()
-    out.field_u64("id", std.num.max(hash, 1).to_u64())
+    out.field_str("key", hash[0..32])
     out.field_str("name", good)
     out.field_bool("agent", true)
     // Beside what is furthest right, where the pointer hides nothing.
