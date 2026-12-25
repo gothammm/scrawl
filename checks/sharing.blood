@@ -1,0 +1,295 @@
+/// Several people draw on one board: each has a browser of their own, and the real server is between them.
+namespace checks
+
+const DATA_URL: str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+priv bundle Room = { Web, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process }
+
+/// A port that nobody uses.
+priv fn free_port() -> u64 needs { std.sys.Net } fails { Broken } {
+    let ports = try { http.listen_shards(http.LOOPBACK, 0, 1)? } catch { std.sys.IoError { .. } => fail Broken { why: "no free port" } }
+    let port = ports.port().to_u64()
+    ports.close()
+    port
+}
+
+priv fn start_server(port: u64, data: str) -> std.sys.IoChild needs { Room } fails { Broken } {
+    let args: Vec<str> = ["127.0.0.1", "$port", data.clone()]
+    try {
+        std.sys.spawn_io(
+            std.sys.Command { program: "checks/out/server", args, cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 },
+            std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true },
+        )?
+    } catch { std.sys.IoError { path, .. } => fail Broken { why: "cannot start $path" } }
+}
+
+/// A browser window that shares nothing with the others, such as what is kept on the device.
+priv fn Page.someone_else(p: Page, url: str) -> Page needs { Web } fails { Broken } {
+    let until = p.line.until
+    let made = p.chrome.tell("Target.createBrowserContext", "{}", until)?
+    let c = std.json.Doc.parse(made) ?? fail Broken { why: "no other profile" }
+    let context = match c.root().get("browserContextId") { .Some(v) => v.as_str() ?? "", .None => "" }
+    let page = read<Made>(p.chrome.tell("Target.createTarget", "{\"url\":\"about:blank\",\"browserContextId\":${quote(context)}}", until)?)?
+    let other = Page {
+        line: p.chrome.page(page.target_id, until)?,
+        chrome: Chrome { address: p.chrome.address.clone(), browser: p.chrome.browser.clone() },
+        url: url.clone(),
+    }
+    let r = try other.begin(View {})
+    if r is .Err(e) { other.leave(); fail e }
+    other
+}
+
+priv fn Page.leave(move p: Page) needs { Web } {
+    let Page { line, .. } = move p
+    line.close()
+}
+
+/// Waits until JavaScript says true.
+priv fn Page.until(mut p: Page, name: str, code: str, most: u64) needs { Web, std.sys.Stdio } fails { Broken } {
+    let good = false
+    for _i in 0..most / 50 {
+        good = p.get<bool>(code)?
+        if good { break }
+        wait(50)
+    }
+    if !good { p.seen = p.line.ask("document.getElementById('state').textContent+' | '+document.getElementById('note').textContent+' | '+document.visibilityState")? }
+    p.ok(name, good)
+}
+
+priv fn Page.state_is(mut p: Page, who: str, state: str) needs { Web, std.sys.Stdio } fails { Broken } {
+    p.until("$who: $state", "document.getElementById('state').textContent===${quote(state)}", 9000)?
+}
+
+/// Waits until this many shapes are kept here.
+priv fn Page.has(mut p: Page, name: str, n: u64) needs { Web, std.sys.Stdio } fails { Broken } {
+    let got: u64 = 0
+    for _i in 0..8 {
+        got = p.shapes()?.len()
+        if got == n { break }
+    }
+    if got != n { p.seen = p.line.ask("new Promise(r=>{const t=setTimeout(()=>r('no frames, '+document.visibilityState),1500);requestAnimationFrame(()=>{clearTimeout(t);r('frames, '+document.visibilityState+' '+document.getElementById('state').textContent)})})")? }
+    p.ok("$name: $got shapes, not $n", got == n)
+}
+
+/// All that is on the board, in an order that is the same for everybody.
+priv fn Page.board(mut p: Page) -> str needs { Web } fails { Broken } {
+    let list: Vec<str> = []
+    for s in p.shapes()? { list.push("${s.kind} ${s.x.round()} ${s.y.round()} ${s.width.round()} ${s.original_text ?? ""}") }
+    list.sort()
+    let out = ""
+    for one in list { out = "$out$one; " }
+    out
+}
+
+priv fn alike(mut a: Page, mut b: Page, name: str) needs { Web, std.sys.Stdio } fails { Broken } {
+    let x = ""
+    let y = "-"
+    for _i in 0..6 {
+        x = a.board()?
+        y = b.board()?
+        if x == y { break }
+    }
+    a.seen = "$x  <->  $y"
+    a.ok(name, x == y && x != "")
+}
+
+/// Shares what is open, and gives the links for editing and for viewing.
+priv fn Page.share(mut p: Page) -> (str, str) needs { Web, std.sys.Stdio } fails { Broken } {
+    p.press("[data-page=share]")?
+    p.press("#share-begin")?
+    p.until("links are there", "document.getElementById('share-view').value!==''", 5000)?
+    (p.get<str>("document.getElementById('share-edit').value")?, p.get<str>("document.getElementById('share-view').value")?)
+}
+
+priv fn make_folder() -> std.test.TempDir needs { std.sys.Env, std.sys.Fs } fails { Broken } {
+    try { std.test.TempDir.with_prefix("scrawl-boards-")? } catch { std.sys.IoError { .. } => fail Broken { why: "no folder" } }
+}
+
+pub fn sharing(mut p: Page) needs { Room } fails { Broken } {
+    let port = free_port()?
+    let data = make_folder()?
+    defer std.test.TempDir.close_quiet(move data)
+    let server = start_server(port, data.path())?
+    defer server.abort()
+    wait(500)
+    p.url = "http://127.0.0.1:$port/"
+    p.go()?
+    p.box("r", 500, 300)?
+    p.box("d", 700, 300)?
+    let (edit, view) = p.share()?
+    p.state_is("a", "Shared")?
+    p.shot("t10_share")?
+    p.press("#share-dialog [data-close]")?
+    let bare = p.get<bool>("!location.href.includes('board=')")?
+    p.ok("the address says nothing", bare && edit != view)
+
+    let b = p.someone_else(edit)?
+    let r = try two(mut p, mut b)
+    if r is .Ok(_) { r = try third(mut p, mut b, view) }
+    p.right += b.right
+    p.wrong += b.wrong
+    b.leave()
+    if r is .Err(e) { fail e }
+}
+
+priv fn third(mut a: Page, mut b: Page, view: str) needs { Room } fails { Broken } {
+    let c = a.someone_else(view)?
+    let r = try onlooker(mut a, mut b, mut c)
+    a.right += c.right
+    a.wrong += c.wrong
+    c.leave()
+    if r is .Err(e) { fail e }
+}
+
+priv fn two(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
+    b.state_is("b", "Shared")?
+    let bare = b.get<bool>("location.hash===''")?
+    b.ok("the secret leaves the address", bare)
+    b.has("b sees what was there", 2)?
+    b.key("o")?
+    b.drag([(500, 550), (600, 620)])?
+    a.has("a sees what b draws", 3)?
+    // Both at once.
+    a.key("r")?
+    b.key("o")?
+    a.down((200, 600))?
+    b.down((900, 600))?
+    a.move_to((280, 660))?
+    b.move_to((980, 660))?
+    b.up((980, 660))?
+    wait(300)
+    a.up((280, 660))?
+    a.has("a has both", 5)?
+    alike(mut a, mut b, "the same after drawing at once")?
+    // Undo takes back only what was done here.
+    b.act("undo")?
+    b.act("undo")?
+    b.has("b takes back its own two", 3)?
+    b.act("undo")?
+    alike(mut a, mut b, "the same after undo")?
+    b.has("b cannot take back what a drew", 3)?
+
+    // Words, a picture and the name.
+    a.key("t")?
+    a.click((300, 200))?
+    a.write("Hello from A")?
+    a.key("Escape")?
+    b.until("words arrive", "!document.getElementById('welcome').offsetParent", 1000)?
+    b.has("b sees the words", 4)?
+    alike(mut a, mut b, "the same words")?
+    a.drop_file("Uint8Array.from(atob('$DATA_URL'),c=>c.charCodeAt(0))", "a.png", "image/png")?
+    b.has("b sees the picture", 5)?
+    let pictures = "new Promise(r=>{const q=indexedDB.open('scrawl',1);q.onsuccess=()=>{const g=q.result.transaction('images').objectStore('images').getAll();g.onsuccess=()=>{q.result.close();r(g.result.length===1&&g.result[0].dataURL.startsWith('data:image/'))}}})"
+    b.until("the picture itself came along", pictures, 4000)?
+    a.press("#name")?
+    a.chord("a", META)?
+    a.write("Plan")?
+    a.key("Enter")?
+    b.until("the name arrives", "document.getElementById('name').textContent==='Plan'", 3000)?
+}
+
+priv fn onlooker(mut a: Page, mut b: Page, mut c: Page) needs { Room } fails { Broken } {
+    c.state_is("c", "View only")?
+    alike(mut a, mut c, "c sees the board")?
+    c.shot("t10_view")?
+    c.key("r")?
+    c.drag([(300, 400), (420, 480)])?
+    c.act("select-all")?
+    c.key("Delete")?
+    c.act("view")?
+    c.act("clear")?
+    c.run("(()=>{const d=new DataTransfer();d.setData('text/plain','pasted');document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true}))})()")?
+    c.has("c can change nothing", 5)?
+    c.press("[data-page=share]")?
+    c.until("c sees its link", "document.getElementById('share-dialog').open", 3000)?
+    let only = c.hidden("#share-edit-row")? && c.hidden("#share-owner")?
+    c.ok("c gets no link for editing", only)
+    c.press("#share-copy")?
+    c.until("c has a copy", "document.getElementById('name').textContent==='Plan (copy)'&&document.getElementById('state').textContent===''", 3000)?
+    c.box("r", 300, 600)?
+    c.has("c draws on the copy", 6)?
+    a.has("a has nothing of that", 5)?
+
+    // Opened again, it is still there.
+    b.go()?
+    b.state_is("b again", "Shared")?
+    alike(mut a, mut b, "the same after opening it again")?
+
+    // New links.
+    a.press("[data-page=share]")?
+    a.until("dialog", "document.getElementById('share-dialog').open", 3000)?
+    let old = a.get<str>("document.getElementById('share-edit').value")?
+    a.press("#share-reset")?
+    a.shot("t10_sure")?
+    a.press("#share-sure-yes")?
+    a.until("links are new", "document.getElementById('share-edit').value!==${quote(old)}", 4000)?
+    a.press("#share-dialog [data-close]")?
+    b.state_is("b lost it", "")?
+    b.has("b has a copy", 5)?
+    a.state_is("a goes on", "Shared")?
+    b.box("r", 300, 600)?
+    b.has("b goes on alone", 6)?
+    a.box("d", 800, 600)?
+    a.has("a goes on", 6)?
+    b.run("location.hash=new URL(${quote(old)}).hash")?
+    b.until("the old link does nothing", "document.getElementById('note').textContent.includes('does not open')", 3000)?
+
+    a.press("[data-page=share]")?
+    a.until("dialog", "document.getElementById('share-dialog').open", 3000)?
+    a.press("#share-end")?
+    a.press("#share-sure-yes")?
+    a.state_is("a stopped", "")?
+    a.has("a keeps its drawing", 6)?
+}
+
+/// The server stops in the middle, and comes back.
+pub fn breaks(mut p: Page) needs { Room } fails { Broken } {
+    let port = free_port()?
+    let data = make_folder()?
+    defer std.test.TempDir.close_quiet(move data)
+    let server = start_server(port, data.path())?
+    wait(500)
+    p.url = "http://127.0.0.1:$port/"
+    let r = try { p.go()?; p.box("r", 500, 300)?; p.share()? }
+    let edit: str = match move r {
+        .Ok(links) => links.0,
+        .Err(e) => {
+            server.abort()
+            fail e
+        }
+    }
+    p.press("#share-dialog [data-close]") ?? ()
+    let made = try p.someone_else(edit)
+    server.abort()
+    let b = match move made { .Ok(b) => b, .Err(e) => fail e }
+    let r = try apart(mut p, mut b)
+    if r is .Err(e) {
+        b.leave()
+        fail e
+    }
+    let again = start_server(port, data.path()) catch { e => { b.leave(); fail e } }
+    let r = try whole_again(mut p, mut b)
+    again.abort()
+    p.right += b.right
+    p.wrong += b.wrong
+    b.leave()
+    if r is .Err(e) { fail e }
+}
+
+priv fn apart(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
+    a.state_is("a", "Offline")?
+    b.state_is("b", "Offline")?
+    a.box("d", 700, 300)?
+    b.box("o", 300, 300)?
+    b.box("o", 300, 500)?
+    a.has("a goes on", 2)?
+    b.has("b goes on", 3)?
+}
+
+priv fn whole_again(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
+    a.state_is("a", "Shared")?
+    b.state_is("b", "Shared")?
+    a.has("a has all of it", 4)?
+    alike(mut a, mut b, "the same after the break")?
+}

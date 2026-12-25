@@ -23,7 +23,7 @@ priv struct Targets { target_infos: Vec<Target> }
 
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
-priv struct Made { target_id: str }
+pub struct Made { target_id: str }
 
 pub fn cut(text: str, most: u64) -> str {
     if text.len() <= most { text.clone() } else { text[0..text.floor_char_boundary(most)].clone() }

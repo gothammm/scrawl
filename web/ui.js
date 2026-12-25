@@ -68,7 +68,7 @@ const CONTEXT = [
   ["select-all", "check", "nothing"], ["grid", "grid-3x3", "nothing"], ["snap", "magnet", "nothing"], ["zen", "focus", "nothing"], ["view", "eye", "nothing"],
 ];
 const MAIN = [
-  ["page:drawings", "files"], ["page:new", "file-plus"], null, ["page:open", "folder-open"], ["page:save", "download"], ["page:export", "image"], ["page:library", "library"], null,
+  ["page:drawings", "files"], ["page:new", "file-plus"], null, ["page:share", "share-2"], ["page:open", "folder-open"], ["page:save", "download"], ["page:export", "image"], ["page:library", "library"], null,
   ["page:palette", "command"], ["page:find", "search"], ["page:help", "help-circle"], null,
   ["grid", "grid-3x3"], ["snap", "magnet"], ["dark", "moon"], ["zen", "focus"], ["view", "eye"], null, "paper", null, ["clear", "trash-2"],
 ];
@@ -248,9 +248,9 @@ export function buildUi(app) {
     $("zoom").textContent = p.values.zoom;
     $("size").textContent = p.box ? `${p.box[2]} × ${p.box[3]}${p.box[4] ? `, ${p.box[4]}°` : ""}` : "";
     $("welcome").hidden = p.count > 0 || on.has("view") || app.busy;
-    $("leave-zen").hidden = !on.has("zen"); $("leave-view").hidden = !on.has("view");
+    $("leave-zen").hidden = !on.has("zen"); $("leave-view").hidden = !on.has("view") || on.has("guest");
     document.documentElement.classList.toggle("dark", on.has("dark"));
-    document.body.classList.toggle("zen", on.has("zen")); document.body.classList.toggle("view", on.has("view"));
+    document.body.classList.toggle("zen", on.has("zen")); document.body.classList.toggle("view", on.has("view")); document.body.classList.toggle("guest", on.has("guest"));
     document.querySelector('meta[name="theme-color"]').content = p.back;
     document.body.style.background = p.back;
     $("library-add").disabled = !shown.has("chosen");

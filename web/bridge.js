@@ -74,6 +74,15 @@ export async function load() {
     note: () => bytes((at, long) => blood.app_note(...w, at, long)),
     setNote: (text, name) => blood.app_set_note(...w, ...put(input, text), name ? 1 : 0),
     seek: (text, step) => blood.app_seek(...w, ...put(input, text), step),
+    freeBlock: () => blood.app_free_block(...w),
+    share: (block) => blood.app_share(...w, block),
+    unshare: () => blood.app_unshare(...w),
+    onlyLook: () => blood.app_only_look(...w),
+    idsLeft: () => blood.app_ids_left(...w),
+    moreIds: (block) => blood.app_more_ids(...w, block),
+    unsent: () => blood.app_unsent(...w) === 1,
+    shareOut: () => bytes((at, long) => blood.app_share_out(...w, at, long)),
+    shareIn: (text, forget) => blood.app_share_in(...w, ...put(input, text), forget ? 1 : 0),
     save(only, files) {
       const text = put(more, files);
       return bytes((at, long) => blood.app_save(...w, only ? 1 : 0, ...text, at, long));

@@ -4,6 +4,7 @@ import { load } from "./bridge.js";
 import { prepare, play, FAMILIES } from "./paint.js";
 import { buildUi, el, icon } from "./ui.js";
 import { buildFiles } from "./files.js";
+import { buildLive, secretIn } from "./live.js";
 import * as store from "./store.js";
 
 const $ = (id) => document.getElementById(id);
@@ -29,7 +30,7 @@ try {
   app.commands = tool.commands();
   app.pageCommands = [
     ["drawings", "", "My drawings", "File"], ["new", "", "New drawing", "File"], ["open", "ctrl+o", "Open file", "File"], ["save", "ctrl+s", "Save to file", "File"], ["export", "ctrl+shift+e", "Export image", "File"],
-    ["library", "", "Library", "File"], ["add-library", "", "Add to library", "Edit"], ["copy-png", "shift+alt+c", "Copy as PNG", "Edit"], ["copy-svg", "", "Copy as SVG", "Edit"],
+    ["share", "", "Share", "File"], ["library", "", "Library", "File"], ["add-library", "", "Add to library", "Edit"], ["copy-png", "shift+alt+c", "Copy as PNG", "Edit"], ["copy-svg", "", "Copy as SVG", "Edit"],
     ["palette", "ctrl+/ ctrl+shift+p", "All commands", "View"], ["find", "ctrl+f", "Find text", "View"], ["help", "?", "Shortcuts", "View"],
   ].map(([id, keys, name, part]) => ({ id, keys, name, part }));
   start(app.tool);
@@ -85,7 +86,7 @@ async function start(tool) {
       if (!$("words").hidden) placeWords();
     }
     if (news & 4) refresh();
-    if (news & 16) keepSoon();
+    if (news & 16) { keepSoon(); app.live.changed(); }
     measure();
     if (news & 8) app.wake();
   }
@@ -149,10 +150,11 @@ async function start(tool) {
     if (id === "find") return openFind();
     if (id === "palette") return app.ui.palette();
     finishWords();
-    ({ drawings: showDrawings, new: () => newDrawing(), open: app.files.pickFile, save: app.files.save, export: app.files.openExport, library: app.files.toggleLibrary, "add-library": app.files.addToLibrary, "copy-png": () => app.files.copyPng(), "copy-svg": app.files.copySvg, help: app.ui.help })[id]?.();
+    ({ drawings: showDrawings, new: () => newDrawing(), open: app.files.pickFile, save: app.files.save, export: app.files.openExport, share: app.live.openDialog, library: app.files.toggleLibrary, "add-library": app.files.addToLibrary, "copy-png": () => app.files.copyPng(), "copy-svg": app.files.copySvg, help: app.ui.help })[id]?.();
   };
   app.ui = buildUi(app);
   app.files = buildFiles(app);
+  app.live = buildLive(app);
 
   // ── The hand ──
   const board = $("over");
@@ -335,11 +337,14 @@ async function start(tool) {
     if (app.busy || app.broken || !app.current.id) return keeping;
     const news = tool.pass(performance.now()) & 16;
     fully = fully === true;
+    // A board is kept once more when all of it has arrived.
+    if (app.current.unsent) { if (app.live.unsent()) keepSoon(1500); else app.renamed = true; }
     if (!news && !app.renamed && !unkept && !(fully && pictureOld)) return keeping;
     if (news && !words.hidden) { keepSoon(); }
     const c = app.current;
     if (news || app.renamed || unkept) { c.text = tool.save(false, "{}"); c.time = Date.now(); }
     app.renamed = unkept = false;
+    if (c.secret) { c.unsent = app.live.unsent(); if (c.unsent) keepSoon(1500); }
     // The little picture for the list takes longer, so it is made less often.
     pictureOld = true;
     if (fully || Date.now() - pictureTime > 4000) {
@@ -348,17 +353,21 @@ async function start(tool) {
     }
     tool.kept();
     store.choices.write("last", c.id);
-    $("state").textContent = "";
+    app.state();
     keeping = store.put("drawings", { ...c }).then(() => { line?.postMessage({ id: c.id, time: c.time }); return true; }, () => {
       // Tried again in a while, unless another drawing is open by then.
-      if (c === app.current) { unkept = true; $("state").textContent = "Not saved"; keepSoon(5000); }
+      if (c === app.current) { unkept = true; app.state(); keepSoon(5000); }
       return false;
     });
     return keeping;
   }
+  app.keepNow = () => { app.renamed = true; return keep(); };
+  app.state = () => { $("state").textContent = unkept && !app.current.secret ? "Not saved" : app.live.state(); };
+  /// Keeps what is on a board now as a drawing of its own, before it is replaced by what the server has.
+  app.keepCopy = (c, text) => store.put("drawings", { id: store.newId(), name: `${c.name} (not sent)`, time: Date.now(), text, picture: c.picture ?? "" }).catch(() => {});
   line?.addEventListener("message", async (e) => {
     // The same drawing was changed in another window.
-    if (e.data.id !== app.current.id || e.data.time <= (app.current.time ?? 0) || pressed || !words.hidden) return;
+    if (app.current.secret || e.data.id !== app.current.id || e.data.time <= (app.current.time ?? 0) || pressed || !words.hidden) return;
     const other = await store.get("drawings", e.data.id);
     if (other && !pressed && words.hidden) show(other);
   });
@@ -366,7 +375,7 @@ async function start(tool) {
   addEventListener("pagehide", () => keep(true));
 
   /// Whether the drawing that is open can be left: it is kept, or whoever drew it does without it.
-  const canLeave = async () => await keep(true) || await app.ui.ask({ title: "Leave this drawing?", text: "It could not be saved on this device, so your latest changes will be lost. To keep them, save it to a file first.", yes: "Leave" }) === true;
+  const canLeave = async () => (await app.live.flush(), await keep(true)) || await app.ui.ask({ title: "Leave this drawing?", text: "It could not be saved on this device, so your latest changes will be lost. To keep them, save it to a file first.", yes: "Leave" }) === true;
   /// Opens a drawing. One that cannot be read is left as it is, and what was open stays open.
   async function show(drawing) {
     finishWords();
@@ -376,11 +385,23 @@ async function start(tool) {
       app.ui.note("This drawing could not be read");
       return false;
     }
+    app.live.leave();
     app.current = drawing; app.told = false;
     clearTimeout(keepTimer); keepTimer = 0; unkept = false;
-    $("state").textContent = "";
     shapes.clear();
-    $("name").textContent = drawing.name; document.title = drawing.name === NEW_NAME ? "Scrawl" : `${drawing.name} – Scrawl`;
+    showName();
+    if (drawing.secret) {
+      // What did not reach the board last time stays here, because the board comes from the server now.
+      if (drawing.unsent) {
+        await app.keepCopy(drawing, drawing.text);
+        drawing.unsent = false;
+        app.ui.note(`Changes that were not sent are kept in “${drawing.name} (not sent)”.`, 10000);
+      }
+      if (drawing !== app.current) return true;
+      tool.onlyLook();
+      app.live.join(drawing);
+    }
+    app.state();
     store.choices.write("last", drawing.id);
     app.repaint();
     refresh();
@@ -389,6 +410,21 @@ async function start(tool) {
     await measure();
     return true;
   }
+  function showName() {
+    const { name } = app.current;
+    $("name").textContent = name; document.title = name === NEW_NAME ? "Scrawl" : `${name} – Scrawl`;
+  }
+  /// The board has a new name, or the first one that is known here.
+  app.named = (c, name) => { if (c !== app.current || c.name === name) return; c.name = name; app.renamed = true; showName(); keepSoon(); };
+  /// All of the board is here now.
+  app.arrived = (c) => {
+    shapes.clear(); app.repaint();
+    if (c.unseen) { delete c.unseen; tool.act("zoom-fit"); }
+    app.keepNow();
+  };
+  app.open = async (drawing) => await canLeave() && await show(drawing);
+  app.openBoard = async (secret) => { app.files.forgetHandle(); return await app.open({ ...empty(), secret, unseen: true }); };
+  app.copyDrawing = () => app.openNew(tool.save(false, "{}"), `${app.current.name} (copy)`);
   const empty = () => ({ id: store.newId(), name: NEW_NAME, time: 0, text: JSON.stringify({ type: "excalidraw", elements: [], appState: { viewBackgroundColor: "#ffffff" } }), picture: "" });
   async function newDrawing() { $("drawings-dialog").close(); if (!await canLeave()) return; app.files.forgetHandle(); await show(empty()); }
   app.openNew = async (text, name) => {
@@ -402,13 +438,14 @@ async function start(tool) {
   };
   async function rename(drawing, name) {
     if (!name || name === drawing.name) return;
+    if (drawing.secret && !await app.live.rename(drawing, name)) return;
     if (drawing.id === app.current.id) {
-      app.current.name = name; app.renamed = true;
-      $("name").textContent = name; document.title = `${name} – Scrawl`;
-      await keep();
+      app.current.name = name;
+      showName();
+      await app.keepNow();
     } else await store.put("drawings", { ...drawing, name });
   }
-  $("name").addEventListener("click", async () => { const c = app.current; await rename(c, await app.ui.ask({ title: "Rename drawing", value: c.name, yes: "Rename" })); });
+  $("name").addEventListener("click", async () => { const c = app.current; if (!app.panel.on.includes("guest")) await rename(c, await app.ui.ask({ title: "Rename drawing", value: c.name, yes: "Rename" })); });
   $("drawing-new").addEventListener("click", newDrawing);
   // Both are asked on the drawing itself, not in another dialog over the list.
   function askName(d, card) {
@@ -423,13 +460,13 @@ async function start(tool) {
   }
   function askDelete(d, card) {
     const no = el("button", { class: "line", onclick: () => { box.remove(); card.querySelector(".tools").lastChild.focus(); } }, "Cancel");
-    const box = el("div", { class: "instead", role: "group", "aria-label": `Delete ${d.name}?` }, no, el("button", { class: "danger", onclick: () => remove(d) }, "Delete forever"));
+    const box = el("div", { class: "instead", role: "group", "aria-label": `Delete ${d.name}?` }, no, el("button", { class: "danger", onclick: () => remove(d) }, d.secret ? "Remove here" : "Delete forever"));
     card.append(box);
     no.focus();
   }
   async function remove(d) {
     await store.remove("drawings", d.id);
-    if (d.id === app.current.id) { tool.kept(); clearTimeout(keepTimer); keepTimer = 0; app.renamed = unkept = false; app.current = { id: null, name: NEW_NAME }; const next = (await store.list("drawings")).sort((a, b) => b.time - a.time)[0]; await show(next ?? empty()); }
+    if (d.id === app.current.id) { app.live.leave(); tool.kept(); clearTimeout(keepTimer); keepTimer = 0; app.renamed = unkept = false; app.current = { id: null, name: NEW_NAME }; const next = (await store.list("drawings")).sort((a, b) => b.time - a.time)[0]; await show(next ?? empty()); }
     showDrawings();
   }
   async function showDrawings() {
@@ -439,7 +476,7 @@ async function start(tool) {
     $("drawing-list").replaceChildren(...all.map((d) => {
       const card = el("div", { class: `drawing${d.id === app.current.id ? " current" : ""}` },
         el("button", { class: "open", onclick: async () => { $("drawings-dialog").close(); if (d.id !== app.current.id && await canLeave() && await show(await store.get("drawings", d.id))) app.files.forgetHandle(); } },
-          el("span", { class: "picture" }, ...(d.picture ? [el("img", { src: d.picture, alt: "" })] : [])), el("span", { class: "about" }, el("b", {}, d.name), el("small", {}, when(d.time)))),
+          el("span", { class: "picture" }, ...(d.picture ? [el("img", { src: d.picture, alt: "" })] : [])), el("span", { class: "about" }, el("b", {}, d.name), el("small", {}, `${d.secret ? "Shared, " : ""}${when(d.time)}`))),
         el("span", { class: "tools" },
           el("button", { class: "icon", title: "Rename", "aria-label": `Rename ${d.name}`, onclick: () => askName(d, card) }, icon("pencil")),
           el("button", { class: "icon", title: "Delete", "aria-label": `Delete ${d.name}`, onclick: () => askDelete(d, card) }, icon("trash-2"))));
@@ -467,7 +504,9 @@ async function start(tool) {
   const last = store.choices.read("last", null);
   let first = null;
   try { first = last && await store.get("drawings", last); } catch { app.ui.note("This browser does not let Scrawl keep drawings"); }
-  await show(first || empty());
+  const secret = secretIn(location.hash);
+  if (secret) app.live.clearAddress();
+  if (!secret || !await app.live.openLink(secret)) await show(first || empty());
   window.launchQueue?.setConsumer?.(async (e) => { if (e.files[0]) app.files.openFile(await e.files[0].getFile()); });
   navigator.storage?.persist?.().catch(() => {});
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});

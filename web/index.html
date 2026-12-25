@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Scrawl</title>
-<meta name="description" content="A whiteboard for quick, hand-drawn sketches and diagrams. Everything stays on your device.">
+<meta name="description" content="A whiteboard for quick, hand-drawn sketches and diagrams. Drawings stay on your device unless you share them.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
 <meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -26,7 +26,7 @@
 
 <section id="welcome" hidden>
   <h1>Scrawl</h1>
-  <p>Drawings stay on this device.</p>
+  <p>Drawings stay on this device unless you share them.</p>
   <ul>
     <li><button data-page="open"><i data-icon="folder-open"></i>Open file<kbd>Ctrl+O</kbd></button></li>
     <li><button data-page="drawings"><i data-icon="files"></i>My drawings</button></li>
@@ -42,7 +42,8 @@
   <div class="group" id="tools" role="toolbar" aria-label="Tools"></div>
   <div class="group" id="share">
     <button class="icon wide-only" data-page="library" title="Library" aria-pressed="false" id="library-button"><i data-icon="library"></i></button>
-    <button class="main" data-page="export" title="Export image"><i data-icon="download"></i><span class="wide-only">Export</span></button>
+    <button class="icon wide-only" data-page="export" title="Export image"><i data-icon="download"></i></button>
+    <button class="main" data-page="share" title="Share"><i data-icon="share-2"></i><span class="wide-only">Share</span></button>
   </div>
 </header>
 
@@ -102,6 +103,30 @@
         <label><input type="radio" name="scale" value="3"><span>3×</span></label>
       </fieldset>
       <div class="row"><button class="main" id="export-png">Download PNG</button><button class="line" id="export-svg">SVG</button><button class="line" id="export-copy">Copy</button></div>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="share-dialog" aria-labelledby="share-title">
+  <header><h2 id="share-title" tabindex="-1" autofocus>Share</h2><button class="icon" data-close title="Close"><i data-icon="x"></i></button></header>
+  <div id="share-before">
+    <p>Draw together on one board. The drawing is uploaded to the server, and whoever has a link can open it.</p>
+    <div class="row end"><button class="main" id="share-begin">Upload and get links</button></div>
+  </div>
+  <div id="share-after" hidden>
+    <div id="share-edit-row">
+      <label for="share-edit">Can edit</label>
+      <div class="row"><input id="share-edit" readonly><button class="main" id="share-edit-copy">Copy link</button></div>
+    </div>
+    <label for="share-view">Can view</label>
+    <div class="row"><input id="share-view" readonly><button class="line" id="share-view-copy">Copy link</button></div>
+    <div class="row"><button class="line" id="share-copy">Make a copy for myself</button></div>
+    <div id="share-owner">
+      <div class="row"><button class="line" id="share-reset">Make new links</button><button class="danger" id="share-end">Stop sharing</button></div>
+    </div>
+    <div id="share-sure" hidden>
+      <p id="share-sure-text"></p>
+      <div class="row end"><button class="line" id="share-sure-no">Cancel</button><button class="danger" id="share-sure-yes"></button></div>
     </div>
   </div>
 </dialog>

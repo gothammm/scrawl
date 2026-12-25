@@ -147,11 +147,57 @@ pub fn app_note(mut world: [World], mut out: [u8]) -> u32 {
 /// Changes the link of the shape that is meant, or with `name` the name of the frame.
 @export("app_set_note")
 pub fn app_set_note(mut world: [World], text: [u8], name: u32) {
+    if world[0].view_only { return }
     world[0].set_note(text, name == 1)
 }
 
 @export("app_seek")
 pub fn app_seek(mut world: [World], text: [u8], step: i32) { world[0].seek(text, step) }
+
+// ── Drawing together ──
+
+/// The first block of ids that a board can give out when this drawing is shared.
+@export("app_free_block")
+pub fn app_free_block(mut world: [World]) -> u32 { world[0].free_block() }
+
+/// Shares the drawing, with a block of ids from the server, or 0 when it is only looked at.
+@export("app_share")
+pub fn app_share(mut world: [World], block: u32) { world[0].share(block) }
+
+@export("app_unshare")
+pub fn app_unshare(mut world: [World]) { world[0].unshare() }
+
+@export("app_only_look")
+pub fn app_only_look(mut world: [World]) { world[0].only_look() }
+
+@export("app_ids_left")
+pub fn app_ids_left(mut world: [World]) -> u32 { world[0].ids_left() }
+
+@export("app_more_ids")
+pub fn app_more_ids(mut world: [World], block: u32) { world[0].more_ids(block) }
+
+@export("app_unsent")
+pub fn app_unsent(mut world: [World]) -> u32 { if world[0].unsent() { 1 } else { 0 } }
+
+/// The next message for the server. One that did not fit counts as not sent.
+@export("app_share_out")
+pub fn app_share_out(mut world: [World], mut out: [u8]) -> u32 {
+    let marks: Vec<Known> = []
+    for k in 0..world[0].marks_len { marks.push(world[0].marks[k]) }
+    let paper = world[0].share_paper
+    let batch = world[0].batch
+    let text = world[0].share_out()
+    if text.len() > out.len() {
+        for k in 0..marks.len() { world[0].marks[k] = marks[k] }
+        world[0].marks_len = marks.len()
+        world[0].share_paper = paper
+        world[0].batch = batch
+    }
+    give(mut out, text)
+}
+
+@export("app_share_in")
+pub fn app_share_in(mut world: [World], text: [u8], forget: u32) -> u32 { world[0].share_in(read(text), forget == 1) }
 
 // ── Files, the clipboard and pictures ──
 
@@ -168,18 +214,21 @@ pub fn app_open(mut world: [World], text: [u8]) -> u32 { if world[0].open(read(t
 
 @export("app_paste")
 pub fn app_paste(mut world: [World], text: [u8], x: f64, y: f64) -> u32 {
+    if world[0].view_only { return 0 }
     let p = world[0].to_drawing(x, y)
     if world[0].paste(read(text), p.x, p.y) { 1 } else { 0 }
 }
 
 @export("app_paste_text")
 pub fn app_paste_text(mut world: [World], text: [u8], x: f64, y: f64) {
+    if world[0].view_only { return }
     let p = world[0].to_drawing(x, y)
     world[0].paste_text(read(text), p.x, p.y)
 }
 
 @export("app_insert_image")
 pub fn app_insert_image(mut world: [World], name: [u8], wide: f64, high: f64, x: f64, y: f64) {
+    if world[0].view_only { return }
     let p = world[0].to_drawing(x, y)
     world[0].insert_image(read(name), wide, high, p.x, p.y)
 }

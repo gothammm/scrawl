@@ -215,7 +215,7 @@ priv fn Shelf.create(mut s: Shelf, dir: str, name: str, first: u32) -> Links nee
     s.sweep(dir)
     if s.disk > MOST_DISK { fail .ServiceUnavailable }
     let id = new_id()?
-    let b = Board { id: id.clone(), name: tidy_name(name), next: std.num.clamp(first, 1, 200_000), shapes: Map.new<u32, Kept>() }
+    let b = Board { id: id.clone(), name: tidy_name(name), next: std.num.clamp(first, 0, 200_000) + 1, shapes: Map.new<u32, Kept>() }
     std.sys.Fs.make_dir_all("$dir/boards/$id/images") catch { _ => fail .Internal }
     s.write_anew(dir, mut b)?
     // Its links come last: a board that is not whole opens for nobody.

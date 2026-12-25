@@ -5,8 +5,9 @@ set -eu
 cd "$(dirname "$0")"
 mkdir -p checks/out
 blood build checks --release -o checks/out/checks
+blood build server --release -o checks/out/server
 case ${1:-all} in
-  all) set -- editing arranging tying files modes touch touch-pad formats keeping drawings ;;
+  all) set -- editing arranging tying files modes touch touch-pad formats keeping drawings sharing breaks ;;
   pictures) set -- board dark phone ;;
   speed) exec checks/out/checks speed ;;
 esac

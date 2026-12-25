@@ -18,6 +18,8 @@ priv fn play(mut p: Page, name: str, switch: Switch) needs { Machine } fails { B
         "formats" => formats(mut p, switch)?,
         "keeping" => keeping(mut p)?,
         "drawings" => drawings(mut p)?,
+        "sharing" => sharing(mut p)?,
+        "breaks" => breaks(mut p)?,
         "speed" => speed(mut p)?,
         "board" => board(mut p)?,
         "dark" => dark(mut p)?,
@@ -60,7 +62,7 @@ priv fn visit(name: str, view: View, dir: str, until: u64, switch: Switch) -> bo
     wrong == 0 && !threw
 }
 
-priv fn Page.begin(mut p: Page, view: View) needs { Web } fails { Broken } {
+pub fn Page.begin(mut p: Page, view: View) needs { Web } fails { Broken } {
     let _ = p.cmd("Page.enable", "{}")?
     let _ = p.cmd("Runtime.enable", "{}")?
     let _ = p.cmd("Log.enable", "{}")?

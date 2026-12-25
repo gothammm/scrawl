@@ -103,7 +103,8 @@ html:not([data-ready]) .chrome { visibility: hidden; }
 #leave-view { top: max(12px, env(safe-area-inset-top)); bottom: auto; background: var(--main); color: var(--main-ink); font-weight: 700; }
 .zen .chrome { opacity: 0; pointer-events: none !important; }
 .zen .chrome * { pointer-events: none !important; }
-.view #tools, .view #share, .view #panel, .view #library { display: none; }
+.view #tools, .view:not(.guest) #share, .view #panel, .view #library, .guest #library-button { display: none; }
+.guest #share { grid-column: -2; }
 
 #library { position: fixed; right: var(--gap); top: calc(max(12px, env(safe-area-inset-top)) + 56px); bottom: max(12px, env(safe-area-inset-bottom)); width: 264px; background: var(--card); border-radius: 12px; box-shadow: var(--shadow); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 #library > header, dialog > header { display: flex; align-items: center; gap: 8px; }
@@ -173,6 +174,13 @@ dialog .row.end { justify-content: flex-end; }
 #palette-list li small { color: var(--soft); }
 #palette-list li kbd { margin-left: auto; }
 #palette-list li[aria-selected="true"] { background: var(--on); color: var(--on-ink); }
+#share-dialog { width: 460px; }
+#share-dialog p { margin: 10px 0 0; color: var(--soft); }
+#share-dialog .row { margin-top: 16px; }
+#share-dialog label { display: block; margin-top: 14px; font-weight: 700; }
+#share-dialog label + .row { margin-top: 6px; }
+#share-dialog input { flex: 1; min-width: 0; height: 40px; border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; background: none; color: var(--soft); text-overflow: ellipsis; -webkit-user-select: text; user-select: text; }
+#share-owner, #share-sure { border-top: 1px solid var(--line); margin-top: 18px; }
 #question { width: 400px; }
 #question p { margin: 8px 0 0; color: var(--soft); }
 #question p:empty { display: none; }

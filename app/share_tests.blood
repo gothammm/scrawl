@@ -117,8 +117,11 @@ priv fn sees(mut a: World, mut b: World) {
     assert other != mine
     send(mut b, mut d)
     send(mut a, mut d)
+    a.unsaved = false
     hear(mut a, d, mut read_a)
     hear(mut b, d, mut read_b)
+    // What others draw has to be kept on this device too.
+    assert a.unsaved
     assert a.count == 3 && a.gist() == b.gist()
     assert a.fault() == "" && b.fault() == ""
 }
@@ -368,3 +371,52 @@ priv fn one_turn(mut w: World, mut d: Desk, mut read: u64, mut luck: Dice, doing
     }
 }
 
+
+test "who may only look changes nothing, and can again once it is their own drawing" {
+    let a = someone()
+    looks_on(mut a[0])
+}
+
+priv fn looks_on(mut w: World) {
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    w.only_look()
+    w.share(0)
+    w.act("view")
+    assert w.view_only
+    w.act("select-all")
+    w.act("delete")
+    w.act("clear")
+    assert w.count == 1
+    assert w.share_out() == ""
+    assert !w.unsent()
+    w.unshare()
+    assert !w.view_only
+    w.act("select-all")
+    w.act("delete")
+    assert w.count == 0
+}
+
+test "tells whether the board has everything" {
+    let a = someone()
+    counts_unsent(mut a[0])
+}
+
+priv fn counts_unsent(mut w: World) {
+    let d = desk()
+    let read: u64 = 0
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    w.share(w.free_block())
+    assert w.unsent()
+    send(mut w, mut d)
+    assert w.unsent()
+    hear(mut w, d, mut read)
+    assert !w.unsent()
+    w.act("select-all")
+    w.act("delete")
+    assert w.unsent()
+    send(mut w, mut d)
+    hear(mut w, d, mut read)
+    assert !w.unsent()
+}

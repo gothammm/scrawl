@@ -18,9 +18,8 @@ export function buildFiles(app) {
     if (pictures.has(name)) return pictures.get(name);
     pictures.set(name, null);
     (async () => {
-      const file = images.get(name) ?? await store.get("images", name).catch(() => null);
+      const file = await imageFile(name);
       if (!file) return;
-      images.set(name, file);
       const picture = new Image();
       picture.src = file.dataURL;
       await picture.decode();
@@ -28,6 +27,20 @@ export function buildFiles(app) {
       app.repaint();
     })().catch(() => {});
     return null;
+  }
+  /// An image with this name: from memory, from this device, or from the board that is open.
+  async function imageFile(name) {
+    if (!images.has(name)) {
+      const file = await store.get("images", name).catch(() => null);
+      if (file) images.set(name, file);
+      else for (let k = 0; k < 4 && !images.has(name); k++) {
+        if (k) await new Promise((done) => setTimeout(done, 3000 * k));
+        const sent = await app.live.image(name).catch(() => null);
+        if (sent) learn({ [name]: sent });
+        else if (!app.current.secret) break;
+      }
+    }
+    return images.get(name);
   }
   function learn(files) {
     for (const file of Object.values(files ?? {})) {
@@ -314,6 +327,6 @@ export function buildFiles(app) {
     $("library").hidden = $("library-button").getAttribute("aria-pressed") !== "true";
   }
 
-  return { image, images, drop, learn, filesFor, insertImages, openFile, pickFile, save, openExport, copy, copyPng, copySvg, clipText, pasteText, pasteFromMenu, addToLibrary, toggleLibrary, small, forgetHandle: () => { handle = null; } };
+  return { image, images, imageFile, drop, learn, filesFor, insertImages, openFile, pickFile, save, openExport, copy, copyPng, copySvg, clipText, pasteText, pasteFromMenu, addToLibrary, toggleLibrary, small, forgetHandle: () => { handle = null; } };
 }
 export { FAMILIES };

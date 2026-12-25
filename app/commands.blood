@@ -241,6 +241,7 @@ priv fn World.act_view(mut w: World, id: str, value: str) -> bool {
     } else if id == "zen" {
         w.zen = !w.zen
     } else if id == "view" {
+        if w.guest { return true }
         w.view_only = !w.view_only
         w.select_none()
         w.set_tool(if w.view_only { PAN_TOOL } else { SELECT })

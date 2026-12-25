@@ -139,6 +139,7 @@ pub fn World.panel(mut w: World) -> str {
     if w.dark { on.push("dark") }
     if w.zen { on.push("zen") }
     if w.view_only { on.push("view") }
+    if w.guest { on.push("guest") }
     if locked { on.push("lock") }
     on.push("paper:${colour_name(w.paper)}")
     for k in 0..looks.names.len() {
@@ -159,6 +160,7 @@ pub fn World.panel(mut w: World) -> str {
     out.begin_array()
     if w.undo_to == w.undo_from { out.str("undo") }
     if w.redo_to == w.undo_to { out.str("redo") }
+    if w.guest { out.str("view") }
     out.end_array()
     out.key("values")
     out.begin_object()

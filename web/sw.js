@@ -1,6 +1,6 @@
 // Keeps the page on the device, so that it opens without a connection. Each build has its own store.
 const STORE = "scrawl-BUILD_ID";
-const FILES = ["./", "style.css", "page.js", "bridge.js", "paint.js", "store.js", "ui.js", "files.js", "scrawl.wasm", "icons.svg", "icon.svg", "manifest.webmanifest",
+const FILES = ["./", "style.css", "page.js", "bridge.js", "paint.js", "store.js", "ui.js", "files.js", "live.js", "scrawl.wasm", "icons.svg", "icon.svg", "manifest.webmanifest",
   "fonts/code-cyrillic.woff2", "fonts/code-latin-ext.woff2", "fonts/code-latin.woff2", "fonts/plain-bold.woff2", "fonts/plain-cyrillic.woff2", "fonts/plain-latin-ext.woff2", "fonts/plain-latin.woff2", "fonts/script-cyrillic.woff2", "fonts/script-latin-ext.woff2", "fonts/script-latin.woff2"];
 
 addEventListener("install", (e) => {
@@ -15,6 +15,8 @@ addEventListener("activate", (e) => {
 addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
+  // Boards that are shared come from the server only.
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/mcp")) return;
   if (e.request.mode === "navigate") {
     // The newest page when there is a connection, and the kept one when there is none.
     e.respondWith(fetch(e.request).catch(() => caches.match("./", { ignoreSearch: true })));

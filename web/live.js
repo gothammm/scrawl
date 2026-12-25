@@ -1,0 +1,349 @@
+// Drawing together: keeps an open board in step with the server. The drawing tool decides what a message says and what
+// comes of one, and here they only travel. See `app/share.blood`.
+//
+// A board is opened by a secret at the end of its link. That part of an address is never sent to a server, and here it
+// only goes out as a header.
+import * as store from "./store.js";
+
+const $ = (id) => document.getElementById(id);
+const LINK = /^#board=([A-Za-z0-9_-]{32})$/;
+const JSON_TYPE = "application/json";
+/// The server says something at least every 20 seconds. After this long without a word, the connection is dead.
+const SILENCE = 50000;
+/// How long a message may take, in milliseconds.
+const PATIENCE = 60000;
+
+export const secretIn = (address) => LINK.exec(address)?.[1];
+
+/// The server's answer when it is a no.
+class Refused extends Error { constructor(status) { super(`refused: ${status}`); this.status = status; } }
+
+export function buildLive(app) {
+  const { tool, ui } = app;
+  // The board that is open: its drawing `c`, whether it may be changed, the last message it knows, and what waits.
+  let now = null;
+
+  async function ask(secret, method, path, { body, type, signal } = {}) {
+    const headers = { authorization: `Bearer ${secret}`, ...(type && { "content-type": type }) };
+    const answer = await fetch(`api/board${path}`, { method, headers, body, signal, cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" });
+    if (!answer.ok) throw new Refused(answer.status);
+    return answer;
+  }
+  const pause = (b, time) => new Promise((done) => { b.wake = done; setTimeout(done, time); });
+  const nameOf = (text) => [...text.matchAll(/"fileId":"([^"]+)"/g)].map((m) => m[1]);
+
+  // ── The connection ──
+  function join(c, first) {
+    leave();
+    now = { c, first, fresh: first !== undefined, joined: false, edit: false, ready: false, seq: -1, inbox: [], sent: new Set(), tries: 0, since: 0 };
+    keepUp(now);
+    app.state();
+  }
+  function leave() {
+    const b = now;
+    now = null;
+    if (b) { b.line?.abort(); clearTimeout(b.later); clearTimeout(b.soon); b.wake?.(); }
+  }
+  /// Stays connected until the board is left.
+  async function keepUp(b) {
+    while (b === now) {
+      b.line = new AbortController();
+      Object.assign(b, { ready: false, seq: -1, inbox: [], again: false });
+      try { await connect(b); } catch (e) {
+        if (b !== now) return;
+        // A board that this link does not open, or not any more.
+        if (e.status === 404) return over(b);
+      }
+      b.line.abort(); clearTimeout(b.later);
+      // Its links are being changed from here.
+      while (b === now && b.moving) await pause(b, 50);
+      if (b !== now) return;
+      const lasted = b.since && Date.now() - b.since > 10000;
+      b.ready = false; b.since = 0;
+      app.state();
+      if (b.again && !b.tries) { b.tries = 1; continue; }
+      b.tries = lasted ? 1 : b.tries + 1;
+      await pause(b, Math.min(30000, 500 * 2 ** b.tries) * (0.7 + Math.random() * 0.6));
+    }
+  }
+  /// Listens first and then asks for the whole board, so that nothing is missed in between.
+  async function connect(b) {
+    const { secret } = b.c, { signal } = b.line;
+    const events = await ask(secret, "GET", "/events", { signal });
+    const heard = listen(b, events.body);
+    heard.catch(() => {});
+    if (b.fresh && !b.joined) {
+      // Made here a moment ago, so it is empty, and everything goes there now.
+      Object.assign(b, { edit: true, joined: true, seq: 0 });
+      tool.share(b.first);
+    } else {
+      const text = await (await ask(secret, "GET", "", { signal })).text(), whole = JSON.parse(text);
+      const forget = !b.joined || b.forget === true;
+      if (!b.joined) {
+        const block = whole.edit ? (await (await ask(secret, "POST", "/block", { signal })).json()).n : 0;
+        if (b !== now) return;
+        b.edit = whole.edit; b.joined = true;
+        tool.share(block);
+      }
+      if (b !== now) return;
+      b.forget = false;
+      for (const name of nameOf(text)) b.sent.add(name);
+      b.inbox.unshift({ seq: whole.seq, name: whole.name, text, all: true, forget });
+    }
+    drain(b);
+    await heard;
+  }
+  /// Reads the events of one connection until it ends.
+  async function listen(b, body) {
+    const reader = body.getReader(), decoder = new TextDecoder(), { line } = b;
+    let text = "", watch;
+    try {
+      for (;;) {
+        clearTimeout(watch);
+        watch = setTimeout(() => line.abort(), SILENCE);
+        const { done, value } = await reader.read();
+        if (done || b !== now) return;
+        text += decoder.decode(value, { stream: true });
+        for (let end; (end = text.indexOf("\n\n")) >= 0; text = text.slice(end + 2)) {
+          const lines = text.slice(0, end).split("\n"), of = (key) => lines.find((l) => l.startsWith(`${key}: `))?.slice(key.length + 2);
+          if (of("event") === "over") { if (!b.moving) over(b); return; }
+          if (of("event") !== "change") continue;
+          const data = of("data"), { seq, name } = JSON.parse(data);
+          b.inbox.push({ seq, name, text: data });
+        }
+        if (b.seq >= 0) drain(b);
+      }
+    } finally { clearTimeout(watch); }
+  }
+  /// Begins the connection anew: something was missed, or nobody knows whether a message arrived.
+  function restart(b) { b.ready = false; b.again = true; b.line.abort(); b.wake?.(); app.state(); }
+
+  // ── Coming in ──
+  function drain(b) {
+    clearTimeout(b.later);
+    while (b === now && b.inbox.length) {
+      const m = b.inbox[0];
+      if (!m.all && m.seq <= b.seq) { b.inbox.shift(); continue; }
+      if (!m.all && m.seq !== b.seq + 1) return restart(b);
+      // While something is being drawn or moved here, others wait.
+      if (tool.shareIn(m.text, m.forget) === 2) { b.later = setTimeout(() => drain(b), 60); break; }
+      b.inbox.shift();
+      b.seq = m.seq;
+      if (m.name) app.named(b.c, m.name);
+      if (m.all) app.arrived(b.c);
+    }
+    if (b !== now) return;
+    if (!b.ready && !b.inbox.length) { b.ready = true; b.since = Date.now(); app.state(); }
+    app.wake();
+    send(b);
+  }
+
+  // ── Going out ──
+  /// Something was changed here.
+  function changed() { const b = now; if (b?.ready && b.edit && !b.soon) b.soon = setTimeout(() => { b.soon = 0; send(b); }, 40); }
+  /// Sends one message after the other, each once the server has the last.
+  async function send(b) {
+    if (b !== now || !b.ready || !b.edit) return;
+    if (b.sending) { b.more = true; return; }
+    b.sending = true;
+    const { line } = b, { secret } = b.c;
+    const patience = () => setTimeout(() => line.abort(), PATIENCE);
+    let watch;
+    try {
+      do {
+        b.more = false;
+        for (let text; b === now && b.ready && line === b.line && (text = tool.shareOut());) {
+          watch = patience();
+          await sendImages(b, nameOf(text), line.signal);
+          await ask(secret, "POST", "/changes", { body: text, type: JSON_TYPE, signal: line.signal });
+          clearTimeout(watch);
+          b.tries = 0;
+          await pause(b, 120);
+        }
+        if (b === now && b.ready && line === b.line && tool.idsLeft() < 8192) tool.moreIds((await (await ask(secret, "POST", "/block", { signal: line.signal })).json()).n);
+      } while (b === now && b.ready && b.more);
+      if (b === now && b.ready) b.fresh = false;
+    } catch (e) {
+      if (b === now && line === b.line) {
+        if ([400, 409, 413, 415].includes(e.status)) await refused(b);
+        if (b === now) restart(b);
+      }
+    } finally {
+      clearTimeout(watch);
+      b.sending = false;
+      if (b === now && b.ready && tool.unsent()) changed();
+    }
+  }
+  /// The board does not take this change, mostly because it is full.
+  async function refused(b) {
+    if (b.fresh) {
+      leave();
+      tool.unshare();
+      $("share-dialog").close();
+      ask(await forget(b.c), "DELETE", "").catch(() => {});
+      ui.note("This drawing is too large to share", 8000);
+      return;
+    }
+    // Nothing that was drawn may get lost, so it stays here as a drawing of its own.
+    if (!b.copied) { b.copied = true; await app.keepCopy(b.c, tool.save(false, "{}")); }
+    b.forget = true;
+    ui.note(`This board is full. Your last changes are kept in “${b.c.name} (not sent)”.`, 10000);
+  }
+  async function sendImages(b, names, signal) {
+    for (const name of names) {
+      if (b.sent.has(name)) continue;
+      const file = await app.files.imageFile(name);
+      if (file) {
+        try { await ask(b.c.secret, "PUT", `/images/${encodeURIComponent(name)}`, { body: file.dataURL, type: "text/plain", signal }); } catch (e) {
+          if (![400, 409, 413].includes(e.status)) throw e;
+          ui.note("A picture is too large to share. Others will not see it.", 8000);
+        }
+      }
+      b.sent.add(name);
+    }
+  }
+  /// A picture that somebody else put on the board.
+  async function image(name) {
+    const b = now;
+    if (!b) return null;
+    const dataURL = await (await ask(b.c.secret, "GET", `/images/${encodeURIComponent(name)}`, { signal: b.line.signal })).text();
+    return { id: name, mimeType: dataURL.slice(5, dataURL.indexOf(";")), dataURL, created: Date.now() };
+  }
+
+  /// Gives a board another name. Says whether it did.
+  async function rename(c, name) {
+    try { await ask(c.secret, "POST", "/name", { body: JSON.stringify({ name }), type: JSON_TYPE }); return true; } catch (e) {
+      if (e.status === 403) ui.note("You can only view this board"); else failed(e);
+      return false;
+    }
+  }
+
+  // ── The end of it ──
+  /// Makes a board a drawing like any other, which is only here.
+  async function forget(c) {
+    const { secret } = c;
+    delete c.secret; delete c.unsent;
+    await app.keepNow();
+    app.state();
+    return secret;
+  }
+  async function over(b) {
+    if (b !== now) return;
+    leave();
+    tool.unshare();
+    $("share-dialog").close();
+    await forget(b.c);
+    ui.note("This board is not shared any more. You have a copy of it.", 8000);
+  }
+
+  // ── Opening a link ──
+  /// Opens the board that a link is for. Says whether it did.
+  async function openLink(secret) {
+    const kept = (await store.list("drawings").catch(() => [])).find((d) => d.secret === secret);
+    if (kept) return kept.id === app.current.id || await app.open(kept);
+    try { await ask(secret, "GET", "/links"); } catch (e) {
+      // Whoever may only look is not told the links.
+      if (e.status !== 403) { ui.note(e.status === 404 ? "This link does not open a board any more" : e.status ? "Too many people are asking for boards right now. Try again later." : "No connection", 8000); return false; }
+    }
+    return await app.openBoard(secret);
+  }
+  addEventListener("hashchange", () => {
+    const secret = secretIn(location.hash);
+    if (secret) { clearAddress(); openLink(secret); }
+  });
+  /// Takes the secret out of the address, so that it does not stay in the history of the browser.
+  function clearAddress() { history.replaceState(null, "", location.pathname + location.search); }
+
+  // ── The dialog ──
+  const linkTo = (secret) => `${location.origin}${location.pathname}#board=${secret}`;
+  const failed = (e) => ui.note(e.status === 429 ? "That is too much at once. Try again in a while." : e.status ? "The server cannot do that right now" : "No connection");
+  const guard = (work) => async (e) => {
+    const button = e.currentTarget;
+    button.disabled = true;
+    try { await work(); } catch (error) { failed(error); } finally { button.disabled = false; }
+  };
+  function showLinks(links) {
+    $("share-edit-row").hidden = !links.edit;
+    $("share-edit").value = links.edit ? linkTo(links.edit) : "";
+    $("share-view").value = linkTo(links.view);
+  }
+  function showParts(shared) {
+    $("share-before").hidden = shared; $("share-after").hidden = !shared;
+    $("share-owner").hidden = !now?.edit; $("share-sure").hidden = true;
+  }
+  async function openDialog() {
+    if (!now) { showParts(false); $("share-dialog").showModal(); return; }
+    const b = now;
+    let links = { view: b.c.secret };
+    try { links = await (await ask(b.c.secret, "GET", "/links")).json(); } catch (e) { if (e.status !== 403) return failed(e); }
+    if (b !== now) return;
+    showLinks(links); showParts(true);
+    $("share-dialog").showModal();
+  }
+  $("share-begin").addEventListener("click", guard(async () => {
+    const c = app.current, first = tool.freeBlock();
+    const answer = await fetch("api/boards", { method: "POST", headers: { "content-type": JSON_TYPE }, body: JSON.stringify({ name: c.name, first }), credentials: "omit" });
+    if (!answer.ok) throw new Refused(answer.status);
+    const links = await answer.json();
+    if (c !== app.current) return;
+    c.secret = links.edit;
+    join(c, first);
+    now.edit = true;
+    showLinks(links); showParts(true);
+    await app.keepNow();
+  }));
+  for (const which of ["edit", "view"]) {
+    $(`share-${which}`).addEventListener("focus", (e) => e.target.select());
+    $(`share-${which}-copy`).addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText($(`share-${which}`).value); ui.note("Link copied"); } catch { $(`share-${which}`).select(); ui.note("The browser did not allow copying"); }
+    });
+  }
+  // Both are asked once more, because others lose the board by them.
+  let wish = null;
+  function sure(text, yes, work) {
+    wish = work;
+    $("share-sure-text").textContent = text; $("share-sure-yes").textContent = yes;
+    $("share-owner").hidden = true; $("share-sure").hidden = false;
+    $("share-sure-no").focus();
+  }
+  $("share-sure-no").addEventListener("click", () => showParts(true));
+  $("share-sure-yes").addEventListener("click", guard(async () => { await wish(); }));
+  $("share-reset").addEventListener("click", () => sure("The links that you gave out stop working, and whoever has the board open loses it.", "Make new links", async () => {
+    const b = now;
+    await flush();
+    b.moving = true;
+    let links;
+    try { links = await (await ask(b.c.secret, "POST", "/links")).json(); } finally { b.moving = false; }
+    if (b !== now) return;
+    b.c.secret = links.edit;
+    join(b.c);
+    now.edit = true;
+    showLinks(links); showParts(true);
+    await app.keepNow();
+    ui.note("The old links do not work any more");
+  }));
+  $("share-end").addEventListener("click", () => sure("The board is deleted from the server, and its links stop working. This drawing stays on your device.", "Stop sharing", async () => {
+    const b = now;
+    // Pictures that others put in are only there until now.
+    for (const name of nameOf(tool.save(false, "{}"))) await app.files.imageFile(name);
+    b.moving = true;
+    try { await ask(b.c.secret, "DELETE", "").catch((e) => { if (e.status !== 404) throw e; }); } catch (e) { b.moving = false; throw e; }
+    if (b === now) { leave(); tool.unshare(); await forget(b.c); }
+    $("share-dialog").close();
+    ui.note("Not shared any more");
+  }));
+  $("share-copy").addEventListener("click", async () => { $("share-dialog").close(); await app.copyDrawing(); });
+
+  // ── Not losing anything ──
+  const unsent = () => !!now && tool.unsent();
+  /// Waits a moment for what is still on its way.
+  async function flush(most = 2000) { for (const until = Date.now() + most; unsent() && now.ready && Date.now() < until;) await new Promise((done) => setTimeout(done, 40)); }
+  addEventListener("beforeunload", (e) => { if (unsent()) e.preventDefault(); });
+  const wakeUp = () => { if (now && !now.ready) { now.tries = 0; now.wake?.(); } };
+  addEventListener("online", wakeUp);
+  addEventListener("visibilitychange", () => { if (!document.hidden) wakeUp(); });
+
+  /// What to say about it next to the name.
+  const state = () => (!now ? "" : now.ready ? (now.edit ? "Shared" : "View only") : now.tries ? "Offline" : "Connecting");
+  return { join, leave, changed, image, rename, openLink, openDialog, unsent, flush, state, clearAddress };
+}

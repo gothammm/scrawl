@@ -30,8 +30,25 @@ pub struct Known {
 
 // ── Beginning ──
 
+/// Lets whoever has this open only look, until it is shared with a block of ids or something else is opened.
+pub fn World.only_look(mut w: World) {
+    w.guest = true
+    w.view_only = true
+    w.select_none()
+    w.set_tool(PAN_TOOL)
+}
+
+priv fn World.may_draw(mut w: World) {
+    if !w.guest { return }
+    w.guest = false
+    w.view_only = false
+    w.set_tool(SELECT)
+}
+
 /// Shares the drawing. New shapes get ids from block `n`, and all that is there goes out with the next messages.
+/// Without a block, which is 0, this one only listens.
 pub fn World.share(mut w: World, n: u32) {
+    if n > 0 { w.may_draw() }
     w.shared = true
     w.share_by = n
     w.batch = 0
@@ -47,6 +64,19 @@ pub fn World.share(mut w: World, n: u32) {
 pub fn World.unshare(mut w: World) {
     w.shared = false
     w.marks_len = 0
+    w.may_draw()
+}
+
+/// Whether the board does not have everything yet that was drawn here.
+pub fn World.unsent(w: World) -> bool {
+    if !w.shared || w.guest { return false }
+    if w.paper != w.share_paper || w.marks_len != w.old_count { return true }
+    let known = w.mark_places()
+    for i in 0..w.old_count {
+        let .Some(k) = known.lookup(w.old[i].id) else { return true }
+        if w.marks[k].batch != 0 || w.marks[k].rev != w.old[i].rev { return true }
+    }
+    false
 }
 
 /// Another block of ids, for when these are used up.
@@ -91,7 +121,7 @@ priv fn World.set_mark(mut w: World, at: Option<u64>, m: Known) {
 
 /// What was changed in finished steps and not sent yet, as a message. Empty when there is nothing.
 pub fn World.share_out(mut w: World) -> str {
-    if !w.shared { return "" }
+    if !w.shared || w.guest { return "" }
     let known = w.mark_places()
     let batch = w.batch + 1
     let any = false
@@ -286,6 +316,8 @@ pub fn World.share_in(mut w: World, text: str, forget: bool) -> u32 {
     w.tidy()
     w.open_group = 0
     w.redraw()
+    // The copy on this device is out of date.
+    w.unsaved = true
     1
 }
 

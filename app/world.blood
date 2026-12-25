@@ -305,6 +305,8 @@ pub struct World {
     pub snap: bool = false
     pub zen: bool = false
     pub view_only: bool = false
+    /// Whether whoever looks at this may only look, because the drawing is someone else's board.
+    pub guest: bool = false
 
     pub tool: u32 = 0
     /// Whether the tool stays after a shape is drawn.
