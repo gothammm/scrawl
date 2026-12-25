@@ -304,6 +304,9 @@ pub struct World {
     pub grid: bool = false
     pub snap: bool = false
     pub zen: bool = false
+    /// Whether a theme is only for what is drawn from then on, and whether it changes the colours of what is there.
+    pub theme_ahead: bool = false
+    pub theme_colours: bool = false
     pub view_only: bool = false
     /// Whether whoever looks at this may only look, because the drawing is someone else's board.
     pub guest: bool = false

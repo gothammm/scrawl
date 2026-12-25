@@ -142,6 +142,8 @@ pub fn World.panel(mut w: World) -> str {
     if w.guest { on.push("guest") }
     if locked { on.push("lock") }
     on.push("theme:${w.theme_now()}")
+    on.push(if w.theme_ahead { "theme-for:new" } else { "theme-for:all" })
+    if !w.theme_colours { on.push("theme-keep") }
     on.push("paper:${colour_name(w.paper)}")
     for k in 0..looks.names.len() {
         if !looks.mixed[k] { on.push("${looks.names[k]}:${looks.values[k]}") }

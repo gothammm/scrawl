@@ -7,6 +7,7 @@ test "a theme is for what is selected and for all that comes" {
     assert w.theme_now() == "sketch"
     assert w.draw_asked("{\"shapes\":[{\"type\":\"rectangle\",\"text\":\"A\"},{\"type\":\"ellipse\"}]}").wrong.is_empty()
     w.act("select-all")
+    w.act("theme-keep")
     w.act("theme:neat")
     assert w.shapes[0].rough == 0 && w.shapes[0].fill == 2 && w.theme_now() == "neat" && w.panel().contains("\"theme:neat\"")
     w.select_none()
@@ -14,6 +15,71 @@ test "a theme is for what is selected and for all that comes" {
     assert command_list().contains("\"theme:neat\"")
     w.act("undo")
     assert w.shapes[0].rough == 1
+}
+
+/// A blue box with white words on blue, a red one without any, and an arrow between them.
+priv fn coloured(mut w: World) {
+    w.begin(1)
+    assert w.open_named("{\"elements\":[]}")
+    assert w.draw_asked("{\"shapes\":[{\"id\":\"a\",\"type\":\"rectangle\",\"text\":\"A\",\"color\":\"blue\",\"background\":\"blue\"},{\"id\":\"b\",\"type\":\"ellipse\",\"color\":\"red\"},{\"type\":\"arrow\",\"from\":\"a\",\"to\":\"b\",\"color\":\"red\"}]}").wrong.is_empty()
+    w.shapes[w.find(w.shapes[0].label)].stroke = 0xffffffff
+    w.select_none()
+}
+
+test "a theme changes the whole drawing when nothing is selected, and keeps its colours" {
+    let w = World {}
+    coloured(mut w)
+    let was: Vec<Shape> = []
+    for i in 0..w.count { was.push(w.shapes[i]) }
+    w.act("theme:simple")
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        assert s.stroke == was[i].stroke && s.back == was[i].back && s.fill == was[i].fill
+        if s.kind == TEXT { assert s.font == PLAIN_FONT } else { assert s.rough == 0 && s.thick == 1.5 }
+        if s.kind == ARROW { assert s.head1 == TRIANGLE && s.head0 == PLAIN }
+    }
+    // What is drawn next looks all like the theme.
+    assert w.pen.stroke == 0xff000000 && w.pen.back == 0xffffffff && w.theme_now() == "simple" && w.ask == 0
+    w.act("undo")
+    for i in 0..w.count { assert w.shapes[i].thick == was[i].thick && w.shapes[i].font == was[i].font }
+}
+
+test "a theme changes the colours when asked to, and words stay easy to read" {
+    let w = World {}
+    coloured(mut w)
+    let label = w.shapes[0].label
+    w.act("theme-keep")
+    w.act("theme:marker")
+    for i in 0..w.count { if w.shapes[i].kind != TEXT { assert w.shapes[i].stroke == 0xff1e1e1e } }
+    assert w.shapes[0].back == 0xffffec99 && w.shapes[0].fill == 2 && w.shapes[w.find(label)].stroke == 0xff1e1e1e
+}
+
+test "a theme can be only for what comes, or for what is selected" {
+    let w = World {}
+    coloured(mut w)
+    w.act("theme-for:new")
+    w.act("theme:marker")
+    for i in 0..w.count { assert w.shapes[i].thick != 4.0 }
+    assert w.pen.thick == 4.0 && w.panel().contains("\"theme-for:new\"")
+    w.act("theme-for:all")
+    w.shapes[0].on = true
+    w.act("theme:marker")
+    assert w.shapes[0].thick == 4.0 && w.shapes[w.count - 1].thick != 4.0 && w.panel().contains("\"theme-for:all\"")
+    assert w.theme_now() == "marker"
+}
+
+test "a theme that differs only in the colours that are kept says so" {
+    let w = World {}
+    coloured(mut w)
+    w.act("theme:pastel")
+    assert w.ask == ASK_COLOURS
+    w.ask = 0
+    w.act("theme-keep")
+    w.act("theme:pastel")
+    assert w.ask == 0 && w.shapes[w.count - 1].stroke == 0xff6741d9
+    w.act("theme-keep")
+    w.act("theme:pastel")
+    assert w.ask == 0
 }
 
 test "an agent draws in one look, and leaves no trace on the pen" {
@@ -29,18 +95,6 @@ test "an agent draws in one look, and leaves no trace on the pen" {
     assert w.shapes[n + 1].stroke == 0xff1e1e1e && w.shapes[n + 1].back == 0
     assert w.draw_asked("{\"theme\":\"nice\"}").wrong.len() == 1 && w.draw_asked("{\"theme\":{\"font\":\"nice\"}}").wrong.len() == 1
 }
-
-priv fn light(c: u32) -> f64 {
-    let sum = 0.0
-    let parts: [(u32, f64); 3] = [(16, 0.2126), (8, 0.7152), (0, 0.0722)]
-    for part in parts {
-        let v = ((c >> part.0) & 255).to_f64() / 255.0
-        sum += part.1 * (if v <= 0.04045 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) })
-    }
-    sum
-}
-
-priv fn contrast(a: u32, b: u32) -> f64 { (std.f64.max(light(a), light(b)) + 0.05) / (std.f64.min(light(a), light(b)) + 0.05) }
 
 test "every theme is easy to see in the light and in the dark" {
     for t in THEMES {

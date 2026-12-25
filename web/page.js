@@ -127,8 +127,8 @@ async function start(tool) {
   app.measureFor = measureAll;
 
   // ── Commands ──
-  app.act = (command) => { tool.act(command); after(); };
-  function after() {
+  app.act = (command) => { tool.act(command); after(command); };
+  function after(command) {
     // What only the browser can do.
     const ask = tool.ask();
     if (ask === 1) openWords();
@@ -138,6 +138,7 @@ async function start(tool) {
     if (ask === 5) app.files.pasteFromMenu(...middle());
     if (ask === 6) { $("pick-image").value = ""; $("pick-image").click(); }
     if (ask === 7) app.ui.ask({ title: "Link", text: "Leave empty to remove it.", value: tool.note(), yes: "Save" }).then((link) => { if (link !== null) { tool.setNote(link, false); app.wake(); } });
+    if (ask === 9) app.ui.note("Only the colours of this theme are different, and you keep yours.", 8000, { label: "Change the colours", run: () => { if (app.panel.on.includes("theme-keep")) app.act("theme-keep"); app.act(command); } });
     if (ask === 8) app.files.copy().then((done) => { if (done) app.act("delete"); });
     app.wake();
   }
@@ -363,7 +364,7 @@ async function start(tool) {
     return keeping;
   }
   app.keepNow = () => { app.renamed = true; return keep(); };
-  app.state = () => { $("state").textContent = unkept && !app.current.secret ? "Not saved" : app.live.state(); };
+  app.state = () => { document.body.classList.toggle("shared", !!app.current.secret); $("state").textContent = unkept && !app.current.secret ? "Not saved" : app.live.state(); };
   /// Keeps what is on a board now as a drawing of its own, before it is replaced by what the server has.
   app.keepCopy = (c, text) => store.put("drawings", { id: store.newId(), name: `${c.name} (not sent)`, time: Date.now(), text, picture: c.picture ?? "" }).catch(() => {});
   line?.addEventListener("message", async (e) => {
@@ -588,7 +589,7 @@ async function start(tool) {
   let lasting = "";
   function remember() {
     if (app.busy || app.panel.chosen || app.panel.count === undefined) return;
-    const now = { style: Object.fromEntries(LASTING.filter((k) => app.panel.values[k]).map((k) => [k, app.panel.values[k]])), dark: app.panel.on.includes("dark"), snap: app.panel.on.includes("snap") };
+    const now = { style: Object.fromEntries(LASTING.filter((k) => app.panel.values[k]).map((k) => [k, app.panel.values[k]])), dark: app.panel.on.includes("dark"), snap: app.panel.on.includes("snap"), themeAhead: app.panel.on.includes("theme-for:new"), themeColours: !app.panel.on.includes("theme-keep") };
     const text = JSON.stringify(now);
     if (Object.keys(now.style).length === LASTING.length && text !== lasting) { lasting = text; store.choices.write("choices", now); }
   }
@@ -599,6 +600,8 @@ async function start(tool) {
   for (const [name, value] of Object.entries(choices.style)) tool.act(`${name}:${value}`);
   if (choices.dark) tool.act("dark");
   if (choices.snap) tool.act("snap");
+  if (choices.themeAhead) tool.act("theme-for:new");
+  if (choices.themeColours) tool.act("theme-keep");
   // The address knows which drawing this was, also when another window opened one since.
   await sweepArchive();
   const last = history.state?.id ?? store.choices.read("last", null);

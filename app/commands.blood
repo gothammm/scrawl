@@ -10,6 +10,7 @@ pub const ASK_PASTE: u32 = 5
 pub const ASK_IMAGE: u32 = 6
 pub const ASK_EDIT_LINK: u32 = 7
 pub const ASK_CUT: u32 = 8
+pub const ASK_COLOURS: u32 = 9
 
 /// A command, the keys that call it, and what it is called in lists. An empty name keeps it out of them.
 pub struct Command {
@@ -245,6 +246,10 @@ priv fn World.act_view(mut w: World, id: str, value: str) -> bool {
         w.view_only = !w.view_only
         w.select_none()
         w.set_tool(if w.view_only { PAN_TOOL } else { SELECT })
+    } else if id == "theme-for" {
+        w.theme_ahead = value == "new"
+    } else if id == "theme-keep" {
+        w.theme_colours = !w.theme_colours
     } else if id == "paper" {
         w.paper = colour_of(value)
         w.unsaved = true

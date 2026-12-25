@@ -418,13 +418,26 @@ pub fn World.new_shape(mut w: World, kind: u8, a: Area) -> Shape {
 /// Lets `change` make a change to everything that is selected and to the next shape that is drawn.
 /// It gets the shape, and whether that is only the next one.
 pub fn World.restyle(mut w: World, change: (mut Shape) -> ()) {
+    w.restyle_these(w.to_restyle(), change)
+}
+
+/// What a change of looks is for: all that is selected.
+pub fn World.to_restyle(mut w: World) -> Vec<bool> {
     let marked = w.with_parts()
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        // What is within a frame does not change with it.
+        if s.frame != 0 && !s.on && s.inside == 0 { marked[i] = false }
+    }
+    marked
+}
+
+/// Lets `change` make a change to everything that is marked and to the next shape that is drawn.
+pub fn World.restyle_these(mut w: World, marked: Vec<bool>, change: (mut Shape) -> ()) {
     change(mut w.pen)
     for i in 0..w.count {
         if !marked[i] { continue }
         let s = w.shapes[i]
-        // What is within a frame does not change with it.
-        if s.frame != 0 && !s.on && s.inside == 0 { continue }
         change(mut s)
         w.shapes[i] = s
         w.touch(i)

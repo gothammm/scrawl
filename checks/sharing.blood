@@ -45,11 +45,11 @@ priv fn Page.leave(move p: Page) needs { Web } {
     line.close()
 }
 
-/// Waits until JavaScript says true.
+/// Waits until JavaScript says true. While the page loads, what it asks for may not be there yet.
 pub fn Page.until(mut p: Page, name: str, code: str, most: u64) needs { Web, std.sys.Stdio } fails { Broken } {
     let good = false
     for _i in 0..most / 50 {
-        good = p.get<bool>(code)?
+        good = p.get<bool>("(()=>{try{return $code}catch{return false}})()")?
         if good { break }
         wait(50)
     }
@@ -126,6 +126,17 @@ pub fn sharing(mut p: Page) needs { Room } fails { Broken } {
     p.ok("sharing says that it worked", told)
     let there = p.get<bool>("location.href===${quote(edit)}")?
     p.ok("the address is the board's link", there && edit != view && edit.contains("/b/"))
+
+    p.press("#menu-button")?
+    let everyone = p.shows(".everyone")?
+    p.ok("a theme says that everyone sees it", everyone)
+    p.shot("t10_theme")?
+    p.press("[data-do='theme-for:new']")?
+    wait(200)
+    everyone = p.shows(".everyone")?
+    p.ok("not when it is for new shapes", !everyone)
+    p.press("[data-do='theme-for:all']")?
+    p.key("Escape")?
 
     let b = p.someone_else(edit)?
     let r = try two(mut p, mut b)

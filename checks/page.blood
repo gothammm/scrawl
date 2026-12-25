@@ -40,6 +40,7 @@ pub struct Shape {
     @std.Json(default) group_ids: Vec<str>,
     @std.Json(default) points: Vec<Vec<f64>>,
     stroke_color: Option<str>,
+    stroke_width: Option<f64>,
     roughness: Option<f64>,
     elbowed: Option<bool>,
     text: Option<str>,

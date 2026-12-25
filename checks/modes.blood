@@ -161,6 +161,44 @@ pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
     p.key("Escape")?
     p.key("Escape")?
 
+    // A theme changes what is there and keeps its colours, unless it is told not to.
+    p.clear()?
+    p.box("r", 300, 300)?
+    p.act("stroke:#e03131")?
+    p.key("Escape")?
+    p.press("#menu-button")?
+    p.press("[data-do='theme:marker']")?
+    wait(200)
+    e = p.shapes()?
+    p.ok("a theme changes the whole drawing", first(e, "rectangle")?.stroke_width == .Some(4.0) && (first(e, "rectangle")?.stroke_color.clone() ?? "") == "#e03131")
+    let kept_open = p.hidden("#main-menu")?
+    p.ok("the menu stays, to try another", !kept_open)
+    p.shot("t3_whole")?
+    p.press("[data-do='theme-keep']")?
+    p.press("[data-do='theme:marker']")?
+    wait(200)
+    e = p.shapes()?
+    p.ok("with its colours", (first(e, "rectangle")?.stroke_color.clone() ?? "") == "#1e1e1e")
+    p.press("[data-do='theme-keep']")?
+    p.press("[data-do='theme-for:new']")?
+    p.press("[data-do='theme:pastel']")?
+    wait(200)
+    e = p.shapes()?
+    p.ok("only for new shapes", first(e, "rectangle")?.stroke_width == .Some(4.0))
+    p.press("[data-do='theme-for:all']")?
+    p.act("theme:sketch")?
+    p.press("[data-do='theme:pastel']")?
+    wait(200)
+    let said = p.words("#note")?
+    p.ok("it says when only colours differ", said.contains("Only the colours"))
+    p.press("#note button")?
+    wait(200)
+    e = p.shapes()?
+    p.ok("and changes them then", (first(e, "rectangle")?.stroke_color.clone() ?? "") == "#6741d9")
+    p.press("[data-do='theme-keep']")?
+    p.press("[data-do='theme:sketch']")?
+    p.key("Escape")?
+
     // A theme is for all that comes, also in other drawings and after the page was closed.
     p.clear()?
     p.press("#menu-button")?
