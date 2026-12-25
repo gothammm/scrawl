@@ -46,6 +46,7 @@ priv fn loggable(path: str) -> str {
 priv fn answer(req: bl.Req, who: str, site: str) -> bl.Resp needs { std.sys.Fs, Boards, Gate, Easel, bl.Live } fails { bl.Fail } {
     if req.path == "/health" { return bl.Resp.text(200, "ok") }
     if !Gate.is_open() { fail .ServiceUnavailable }
+    if req.path == "/api/build" { return bl.Resp.text(200, build_of(site)).with_header("cache-control", "no-store") }
     if req.path.starts_with("/api/") { return api(req, who)? }
     if wants_guide(req) { return guide(req) }
     if req.path == "/mcp" || req.path.starts_with("/mcp/") { return mcp(req, who)? }
@@ -60,6 +61,13 @@ priv fn answer(req: bl.Req, who: str, site: str) -> bl.Resp needs { std.sys.Fs, 
         .with_header("cache-control", "no-cache")
         .with_header("content-security-policy", POLICY)
         .with_header("strict-transport-security", "max-age=31536000")
+}
+
+/// Which build of the page is served. A page that was opened before asks for this, to know when it is out of date.
+priv fn build_of(site: str) -> str needs { std.sys.Fs } {
+    let parts = (std.sys.Fs.read_text("$site/index.html") ?? "").split("page.js?v=")
+    if parts.len() < 2 { return "" }
+    parts[1].split("\"")[0].clone()
 }
 
 pub fn main() -> u8 {
@@ -117,6 +125,10 @@ test "the site is served, and nothing else" {
         std.sys.Fs.write("site/scrawl.wasm", std.slice.to_vec(b"\0asm\xff"))?
         let home = bl.Web.respond(bl.Req.get("/"))
         assert home.body == "home"
+        assert bl.Web.respond(bl.Req.get("/api/build")).body == ""
+        std.sys.write_text("site/index.html", "<script src=\"/page.js?v=12ab\"></script>")?
+        assert bl.Web.respond(bl.Req.get("/api/build")).body == "12ab"
+        std.sys.write_text("site/index.html", "home")?
         assert (home.header("content-security-policy") ?? "") == POLICY
         assert bl.Web.respond(bl.Req.get("/scrawl.wasm")).data == b"\0asm\xff"
         assert bl.Web.respond(bl.Req.get("/health")).body == "ok"

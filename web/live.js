@@ -36,12 +36,13 @@ export function buildLive(app) {
   // ── Who is here ──
   // Who has the board open tell each other what they are called, where they point, and what they are drawing before it
   // is finished. See `app/here.blood`.
-  const me = 1 + Math.floor(Math.random() * 4294967294);
+  /// Another number each time a board is opened, so that nothing from before is taken for this.
+  let me = 0;
+  const introduce = () => tool.me(me, name ?? "");
   let name = store.choices.read("me", null);
   /// A file of one's own that the command-line tool shows, where nobody needs to ask.
   const own = new URLSearchParams(location.search).has("own");
-  if (name !== null || own) tool.me(me, name ?? "");
-  function call(text) { name = text.trim(); store.choices.write("me", name); tool.me(me, name); app.wake(); say(); }
+  function call(text) { name = text.trim(); store.choices.write("me", name); introduce(); app.wake(); say(); }
   /// Tells the others what is new, when it is time for that.
   function say() {
     const b = now;
@@ -49,14 +50,18 @@ export function buildLive(app) {
     const text = tool.hereOut();
     if (!text) return;
     b.saying = true;
-    ask(b.c.secret, "POST", "/here", { body: text, type: JSON_TYPE, signal: AbortSignal.timeout(10000) })
+    ask(b.c.secret, "POST", "/here", { body: text, type: JSON_TYPE, signal: AbortSignal.timeout?.(10000) })
       .catch(() => { b.silent = Date.now() + 3000; }).finally(() => { b.saying = false; if (b === now) app.wake(); });
   }
-  function hear(text) { tool.pass(performance.now()); tool.hereIn(text); app.wake(); }
+  function hear(text) {
+    tool.pass(performance.now()); tool.hereIn(text); app.wake();
+    // The browser hardly lets time pass in a tab that nobody looks at, so it answers at once.
+    if (document.hidden) { tool.pass(performance.now() + 500); say(); }
+  }
   // While nothing is drawn there are no frames, and time still passes.
   setInterval(() => { if (now?.joined) { if (tool.pass(performance.now())) app.wake(); say(); } }, 1000);
   function bye(b) {
-    if (b?.joined) ask(b.c.secret, "POST", "/here", { body: JSON.stringify({ id: me, gone: true }), type: JSON_TYPE, keepalive: true }).catch(() => {});
+    if (b?.joined) ask(b.c.secret, "POST", "/here", { body: JSON.stringify({ id: b.me, gone: true }), type: JSON_TYPE, keepalive: true }).catch(() => {});
   }
   addEventListener("pagehide", () => bye(now));
   addEventListener("pageshow", (e) => { if (e.persisted) tool.greet(); });
@@ -80,9 +85,24 @@ export function buildLive(app) {
     $("join-name").focus();
   }
   $("join-form").addEventListener("submit", () => call($("join-name").value));
-  // Without an answer it is a guest, and is asked again next time.
-  $("join-dialog").addEventListener("close", () => { if (name === null) { name = ""; tool.me(me, ""); say(); } });
+  // Until there is an answer it is a guest. Without one, it is asked again next time.
+  $("join-dialog").addEventListener("close", () => { name ??= ""; });
   $("share-name").addEventListener("change", () => call($("share-name").value));
+
+  // ── A newer Scrawl ──
+  const build = new URL(import.meta.url).searchParams.get("v");
+  let old = false, asked = Date.now();
+  /// Whoever has a board open for days would not see what others see with a newer version.
+  async function lookForNew() {
+    asked = Date.now();
+    if (old || !build) return;
+    const there = await fetch("/api/build", { cache: "no-store" }).then((r) => (r.ok ? r.text() : ""), () => "");
+    if (!/^[0-9a-f]{10}$/.test(there) || there === build) return;
+    old = true;
+    if (document.hidden) return reload();
+    ui.note("There is a new version of Scrawl.", 600000, { label: "Reload", run: reload });
+  }
+  async function reload() { await flush(); if (unsent()) return; await app.keepNow(); location.reload(); }
 
   const pause = (b, time) => new Promise((done) => { b.wake = done; setTimeout(done, time); });
   const nameOf = (text) => [...text.matchAll(/"fileId":"([^"]+)"/g)].map((m) => m[1]);
@@ -90,9 +110,10 @@ export function buildLive(app) {
   // ── The connection ──
   function join(c, first) {
     leave(now?.moved);
-    now = { c, first, fresh: first !== undefined, joined: false, edit: false, ready: false, seq: -1, inbox: [], sent: new Set(), tries: 0, since: 0 };
+    now = { c, first, fresh: first !== undefined, joined: false, edit: false, ready: false, seq: -1, inbox: [], sent: new Set(), tries: 0, since: 0, me: me = 1 + Math.floor(Math.random() * 4294967294) };
+    introduce();
     keepUp(now);
-    if (now.fresh) { if (name === null) tool.me(me, ""); } else askName();
+    if (!now.fresh) askName();
     app.state();
   }
   /// With `gone`, the server knows nothing of the board any more, so nobody is told.
@@ -135,6 +156,7 @@ export function buildLive(app) {
       Object.assign(b, { edit: true, joined: true, seq: 0 });
       tool.share(b.first);
     } else {
+      if (b.joined) lookForNew();
       const text = await (await ask(secret, "GET", "", { signal })).text(), whole = JSON.parse(text);
       const forget = !b.joined || b.forget === true;
       if (!b.joined) {
@@ -163,6 +185,7 @@ export function buildLive(app) {
         watch = setTimeout(() => line.abort(), SILENCE);
         const { done, value } = await reader.read();
         if (done || b !== now) return;
+        b.heard = Date.now();
         text += decoder.decode(value, { stream: true });
         for (let end; (end = text.indexOf("\n\n")) >= 0; text = text.slice(end + 2)) {
           const lines = text.slice(0, end).split("\n"), of = (key) => lines.find((l) => l.startsWith(`${key}: `))?.slice(key.length + 2);
@@ -482,7 +505,13 @@ export function buildLive(app) {
   addEventListener("beforeunload", (e) => { if (unsent()) e.preventDefault(); });
   const wakeUp = () => { if (now && !now.ready) { now.tries = 0; now.wake?.(); } };
   addEventListener("online", wakeUp);
-  addEventListener("visibilitychange", () => { if (!document.hidden) wakeUp(); });
+  addEventListener("visibilitychange", () => {
+    if (document.hidden) { if (old) reload(); return; }
+    // A phone cuts the connection while it sleeps, and does not tell. The server says something every 20 seconds.
+    if (now?.ready && Date.now() - now.heard > 25000) restart(now);
+    wakeUp();
+    if (now && Date.now() - asked > 300000) lookForNew();
+  });
 
   /// What to say about it next to the name.
   const state = () => (!now ? "" : now.ready ? (now.edit ? "Shared" : "View only") : now.tries ? "Offline" : "Connecting");

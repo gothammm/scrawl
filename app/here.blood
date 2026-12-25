@@ -220,9 +220,12 @@ pub fn World.here_in(mut w: World, text: str) {
     let k: u64 = 0
     while k < w.people_len && w.people[k].id != id { k += 1 }
     if yes_in(root, "gone", false) {
+        w.left[w.left_len % 16] = id
+        w.left_len += 1
         if k < w.people_len { w.drop_person(k) }
         return
     }
+    for one in w.left { if one == id { return } }
     let new = k == w.people_len
     if new && k == MOST_PEOPLE { return }
     let p = if new { Person { id, colour: w.free_colour(id) } } else { w.people[k] }

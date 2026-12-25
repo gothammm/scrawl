@@ -368,6 +368,9 @@ pub struct World {
     pub hand_away: bool = false
     pub people: [Person; 64] = [Person {}; 64]
     pub people_len: u64 = 0
+    /// Those who left last. What they said before can still come after that.
+    pub left: [u32; 16] = [0; 16]
+    pub left_len: u64 = 0
     pub stale_people: bool = false
     pub drafts: [Draft; 200] = [Draft {}; 200]
     pub drafts_len: u64 = 0

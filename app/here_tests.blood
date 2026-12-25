@@ -51,6 +51,8 @@ priv fn names(mut a: World, mut b: World) {
     a.away()
     assert meet(mut a, mut b, 8000.0) != "" && !b.people[0].points
     b.here_in("{\"id\":5,\"gone\":true}")
+    // What was on its way when they left does not bring them back.
+    b.here_in("{\"id\":5,\"name\":\"Ada\",\"x\":1,\"y\":2}")
     assert b.people_text() == "[]"
     // Those who are not heard of any more go too.
     b.here_in("{\"id\":9,\"name\":\"Cleo\"}")

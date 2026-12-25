@@ -217,6 +217,8 @@ priv fn together(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
 priv fn two(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     b.state_is("b", "Shared")?
     b.until("b is told that others see it", "document.getElementById('note').textContent.includes('shared board')")?
+    b.until("b is asked for a name", "document.getElementById('join-dialog').open")?
+    a.meets("Guest can edit")?
     b.join("Ben")?
     b.has("b sees what was there", 2)?
     together(mut a, mut b)?
@@ -293,7 +295,12 @@ priv fn agent(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     a.has("a sees what the agent draws", before + 5)?
     a.meets("Robin")?
     b.meets("Robin")?
-    b.press("#people [title^=Robin]")?
+    // Nobody is there twice after a reload.
+    b.run("location.reload()")?
+    b.until("b is back", "document.documentElement.dataset.ready==='true'&&document.getElementById('state').textContent==='Shared'")?
+    b.meets("Ada")?
+    a.until("b is there once", "[...document.querySelectorAll('#people .face')].filter(f=>f.title.startsWith('Ben')).length===1")?
+    b.until("b has everything", "document.querySelectorAll('#people .face').length>=1")?
     b.shot("t17_agent")?
     b.has("b sees what the agent draws", before + 5)?
     alike(mut a, mut b, "the same after an agent")?
@@ -467,11 +474,14 @@ priv fn apart(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
 }
 
 priv fn whole_again(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
+    // b was opened with an older version, which it learns when it is connected again.
+    b.run("(f=>{window.fetch=(u,o)=>u==='/api/build'?Promise.resolve(new Response('0123456789')):f(u,o)})(window.fetch)")?
     // As when the network comes back, so that nobody waits for the next try.
     a.run("dispatchEvent(new Event('online'))")?
     b.run("dispatchEvent(new Event('online'))")?
     a.state_is("a", "Shared")?
     b.state_is("b", "Shared")?
+    b.until("b is told of the new version", "document.getElementById('note').textContent.includes('new version')&&!!document.querySelector('#note button')")?
     a.has("a has all of it", 4)?
     alike(mut a, mut b, "the same after the break")?
 }
