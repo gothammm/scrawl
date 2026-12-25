@@ -1,4 +1,5 @@
 /// Tries the built site in a headless Chrome. `./check.sh` builds and runs it.
+/// Each `_scenario.blood` file is one or more groups of checks; the other files are what they are built on, and the runs for speed and pictures.
 Package {
     name: "checks"
     entry: "checks.main"
