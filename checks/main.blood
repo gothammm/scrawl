@@ -25,7 +25,7 @@ priv fn play(mut p: Page, name: str, switch: Switch) needs { Machine } fails { B
         "speed" => speed(mut p)?,
         "board" => board(mut p)?,
         "dark" => dark(mut p)?,
-        "phone" => phone(mut p)?,
+        "phone" => phone(mut p)?, "together" => people(mut p)?,
         _ => fail Broken { why: "no checks are called $name" },
     }
 }
@@ -93,7 +93,7 @@ priv fn view_of(name: str) -> View {
     match name {
         "touch" => View { wide: 390.0, high: 844.0, scale: 2.0, mobile: true },
         "touch-pad" => View { wide: 1180.0, high: 820.0, scale: 2.0, mobile: true },
-        "board" => View { high: 860.0, scale: 2.0 },
+        "board" | "together" => View { high: 860.0, scale: 2.0 },
         "dark" => View { high: 860.0, scale: 2.0, light: false },
         "phone" => View { wide: 390.0, high: 844.0, scale: 2.0, mobile: true },
         _ => View {},

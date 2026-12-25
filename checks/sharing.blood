@@ -3,7 +3,7 @@ namespace checks
 
 const DATA_URL: str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
-priv bundle Room = { Web, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process }
+pub bundle Room = { Web, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process }
 
 /// A port that nobody uses.
 pub fn free_port() -> u64 needs { std.sys.Net } fails { Broken } {
@@ -100,7 +100,7 @@ priv fn alike(mut a: Page, mut b: Page, name: str) needs { Web, std.sys.Stdio } 
 }
 
 /// Shares what is open, and gives the links for editing and for viewing.
-priv fn Page.share(mut p: Page) -> (str, str) needs { Web, std.sys.Stdio } fails { Broken } {
+fn Page.share(mut p: Page) -> (str, str) needs { Web, std.sys.Stdio } fails { Broken } {
     p.press("[data-page=share]")?
     p.press("#share-begin")?
     p.until("links are there", "document.getElementById('share-view').value!==''")?

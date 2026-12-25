@@ -47,3 +47,29 @@ pub fn phone(mut p: Page) needs { Web, std.sys.Fs } fails { Broken } {
     p.example()?
     p.for_docs("phone", "")?
 }
+
+/// Tells the board of somebody who points at a place, and maybe draws there.
+priv fn Page.somebody(mut p: Page, about: str) needs { Web } fails { Broken } {
+    p.run("fetch('/api/board/here',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+location.pathname.slice(3)},body:JSON.stringify($about)}).then(r=>r.status)")?
+}
+
+/// A shared board with two people and an agent on it.
+pub fn people(mut p: Page) needs { Room } fails { Broken } {
+    let port = free_port()?
+    let data = make_folder()?
+    defer std.test.TempDir.close_quiet(move data)
+    let server = start_server(port, data.path())?
+    defer server.abort()
+    p.url = "http://127.0.0.1:$port/"
+    p.go()?
+    p.example()?
+    let _ = p.share()?
+    p.press("#share-dialog [data-close]")?
+    p.until("it is shared", "document.getElementById('state').textContent==='Shared'")?
+    let bees = "{id:'s900001',type:'ellipse',x:318,y:228,width:86,height:76,z:900,seed:7,strokeColor:'#e8590c',backgroundColor:'#ffec99',fillStyle:'hachure',strokeWidth:2,roughness:1}"
+    p.somebody("{id:9,name:'Maya',x:408,y:306,draws:true,put:[$bees]}")?
+    p.somebody("{id:10,name:'Tom',x:190,y:330}")?
+    p.somebody("{id:12,name:'Claude',agent:true,x:445,y:84}")?
+    p.until("they are there", "document.querySelectorAll('#people .face').length===3")?
+    p.for_docs("together", "")?
+}

@@ -12,7 +12,7 @@ wait $two
 wait $three
 case ${1:-all} in
   all) set -- editing arranging tying gliding files modes touch touch-pad formats keeping drawings sharing breaks tool ;;
-  pictures) set -- board dark phone ;;
+  pictures) set -- board dark phone together ;;
   speed) exec checks/out/checks speed ;;
 esac
 bad=0

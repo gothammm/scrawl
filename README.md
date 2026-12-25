@@ -13,6 +13,10 @@ Drawings are saved in your browser, and uploaded only when you share them. After
 
 **Share** uploads the drawing to the server and gives you links: one to edit and one to only view. A board has an address of its own, such as `/b/…`, which stays in the address bar: it is the link that you opened, and allows whoever gets it the same as you. Whoever has a link can open the board, without an account, and sees changes as they happen. You can make new links at any time, which stops the old ones, or stop sharing, which deletes the board from the server. A shared board is also deleted when nobody has opened it for 90 days; everyone who edited it keeps a copy in their browser.
 
+The first time you open a shared board, it asks for your name. Everyone who has the board open sees who else is there, where they point, and what they draw while they are still drawing it. Click a face at the top to go to that person. Agents and the command line show up under their names too. The server passes names and pointers on and keeps none of it.
+
+<img src="docs/together.png" alt="The plan as a shared board. Maya is drawing a new bed, and the pointers of Tom and of the agent Claude are there with their names.">
+
 ## Agents
 
 An AI agent comes to a board as a person does: you give it the link, or it makes a new board and gives you the link. It cannot see which boards there are.
@@ -24,7 +28,7 @@ An AI agent comes to a board as a person does: you give it the link, or it makes
 claude mcp add --transport http --scope user scrawl https://scrawl-board.fly.dev/mcp
 ```
 
-One request makes a board with a drawing on it. Agents say what connects to what, and Scrawl lays it out; they can also look at a picture of the board, export it, move things and take them away.
+One request makes a board with a drawing on it. Agents say what connects to what, and Scrawl lays it out; they say who they are, so that you see them on the board, and they can also look at a picture of the board, export it, move things and take them away.
 
 ## Command line
 
@@ -41,7 +45,7 @@ scrawl open plan.scrawl                   # the whole app, on this computer
 scrawl share plan.scrawl                  # puts it online and prints its links
 ```
 
-A board is a file or the link of a shared board, and every command takes both. Files need no internet. While a file is open in the browser it is saved as you draw, and what commands draw on it shows up at once. `scrawl mcp` gives agents on your computer the same: `claude mcp add --scope user scrawl -- scrawl mcp`. `scrawl help` lists everything.
+A board is a file or the link of a shared board, and every command takes both. Files need no internet. While a file is open in the browser it is saved as you draw, and what commands draw on it shows up at once. `scrawl mcp` gives agents on your computer the same: `claude mcp add --scope user scrawl -- scrawl mcp`. `scrawl help` lists everything. On shared boards the tool shows up as “Command line”, or as what you set in `SCRAWL_NAME`.
 
 The connection to shared boards is encrypted by Blood's own TLS, which its authors call unaudited.
 
