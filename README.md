@@ -35,6 +35,6 @@ node checks/pictures.mjs  # retake the pictures above
 
 You need the Blood compiler. The last three also need Chrome and Node 22.
 
-## Licences
+## Licence
 
-Most icons come from [Lucide](https://lucide.dev). The fonts are Shantell Sans, Nunito and JetBrains Mono. Their licences are in `web/`.
+Scrawl is under the [MIT licence](LICENSE). The icons, mostly from [Lucide](https://lucide.dev), and the fonts Shantell Sans, Nunito and JetBrains Mono have licences of their own, which are in `web/`.

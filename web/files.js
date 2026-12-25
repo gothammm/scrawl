@@ -5,7 +5,7 @@ import * as store from "./store.js";
 import { el, icon } from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
-const FILE_TYPE = "application/vnd.excalidraw+json";
+const FILE_TYPE = "application/json", FILE_END = ".scrawl";
 
 export function buildFiles(app) {
   const { tool, ui } = app;
@@ -95,14 +95,14 @@ export function buildFiles(app) {
     const bare = tool.save(false, "{}"), text = tool.save(false, JSON.stringify(await filesFor(bare)));
     if (window.showSaveFilePicker) {
       try {
-        handle ??= await showSaveFilePicker({ suggestedName: `${fileName()}.excalidraw`, types: [{ description: "Drawing", accept: { [FILE_TYPE]: [".excalidraw"] } }] });
+        handle ??= await showSaveFilePicker({ suggestedName: `${fileName()}${FILE_END}`, types: [{ description: "Drawing", accept: { [FILE_TYPE]: [FILE_END] } }] });
         const out = await handle.createWritable();
         await out.write(text); await out.close();
         ui.note(`Saved as ${handle.name}`);
         return;
       } catch (e) { if (e.name === "AbortError") return; handle = null; }
     }
-    download(new Blob([text], { type: FILE_TYPE }), `${fileName()}.excalidraw`);
+    download(new Blob([text], { type: FILE_TYPE }), `${fileName()}${FILE_END}`);
     ui.note("Saved to Downloads");
   }
   function pickFile() { $("pick-file").value = ""; $("pick-file").click(); }

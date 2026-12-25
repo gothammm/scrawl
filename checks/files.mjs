@@ -7,7 +7,9 @@ try{
  await c.key("p");await c.drag([[300,450],[380,420],[450,480],[520,430]],0,8);await c.key("t");await c.click(600,450);await sleep(100);await c.type("Plain text");await c.key("Escape");
  e=await els();ok("seven things",e.length===7,e.map(q=>q.type));await c.shot("t2_all");
  // save and reopen
- await c.key("s",2);await sleep(400);const text=await c.ev("D.at(-1).text()");ok("save file",JSON.parse(text).elements.length===7&&JSON.parse(text).type==="excalidraw",text.slice(0,200));ok("file name",await c.ev("D.name")==="New drawing.excalidraw");fs.writeFileSync(S+"/saved.excalidraw",text);
+ await c.key("s",2);await sleep(400);const text=await c.ev("D.at(-1).text()");ok("save file",JSON.parse(text).elements.length===7&&JSON.parse(text).type==="excalidraw",text.slice(0,200));ok("file name",await c.ev("D.name")==="New drawing.scrawl");fs.writeFileSync(S+"/saved.scrawl",text);
+ // where the browser asks for a place
+ await c.ev("window.showSaveFilePicker=async o=>{window.O=o;throw new DOMException('','AbortError')}");await c.key("s",2);await sleep(300);ok("asks for a place",await c.ev("O.suggestedName+' '+JSON.stringify(O.types[0].accept)")==='New drawing.scrawl {"application/json":[".scrawl"]}');await c.ev("window.showSaveFilePicker=undefined");
  // export
  await c.key("E",10,"KeyE");await sleep(400);ok("export dialog",await vis("#export-dialog"));await c.shot("t2_export");
  await c.ev("document.getElementById('export-png').click()");await sleep(900);const png=await c.ev("(async()=>{const b=new Uint8Array(await D.at(-1).arrayBuffer());let t='';for(const x of b)t+=String.fromCharCode(x);return btoa(t)})()");fs.writeFileSync(S+"/t2_png.png",Buffer.from(png,"base64"));
