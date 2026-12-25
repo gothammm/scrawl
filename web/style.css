@@ -105,6 +105,7 @@ html:not([data-ready]) .chrome { visibility: hidden; }
 .zen .chrome * { pointer-events: none !important; }
 .view #tools, .view:not(.guest) #share, .view #panel, .view #library, .guest #library-button { display: none; }
 .guest #share { grid-column: -2; }
+.guest #steps, .view #style-group { display: none !important; }
 
 #library { position: fixed; right: var(--gap); top: calc(max(12px, env(safe-area-inset-top)) + 56px); bottom: max(12px, env(safe-area-inset-bottom)); width: 264px; background: var(--card); border-radius: 12px; box-shadow: var(--shadow); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 #library > header, dialog > header { display: flex; align-items: center; gap: 8px; }
@@ -208,7 +209,7 @@ dialog .row.end { justify-content: flex-end; }
 #question p:empty { display: none; }
 #question input { width: 100%; height: 40px; margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; background: none; -webkit-user-select: text; user-select: text; }
 #question .row { margin-top: 16px; }
-#note { position: fixed; inset: auto auto 76px 50%; margin: 0; border: 0; transform: translateX(-50%); background: var(--ink); color: var(--card); padding: 9px 16px; border-radius: 10px; z-index: 9; max-width: calc(100vw - 24px); }
+#note { position: fixed; inset: auto auto 76px 50%; margin: 0; border: 0; transform: translateX(-50%); background: var(--ink); color: var(--card); padding: 9px 16px; border-radius: 10px; z-index: 9; width: max-content; max-width: calc(100vw - 24px); }
 #note button { margin: -4px -8px -4px 10px; padding: 4px 8px; border-radius: 6px; color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 #problem { position: fixed; inset: 0; margin: auto; width: 320px; height: max-content; background: var(--card); padding: 22px; border-radius: 14px; box-shadow: var(--shadow); text-align: center; z-index: 10; }
 .narrow-only { display: none !important; }
@@ -234,6 +235,9 @@ dialog .row.end { justify-content: flex-end; }
   #export-view { height: 30dvh; }
   #export-view canvas { max-height: calc(30dvh - 22px); }
   #note { bottom: 130px; }
+  /* Where nobody draws, there are no tools to leave room for. */
+  .view #bottom { bottom: max(8px, env(safe-area-inset-bottom)); }
+  .view #note { bottom: calc(max(8px, env(safe-area-inset-bottom)) + 64px); }
   #welcome { padding-bottom: 150px; }
   #find { left: 8px; right: 8px; } #find input { flex: 1; min-width: 0; }
   input { font-size: 16px; }
