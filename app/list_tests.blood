@@ -1,0 +1,49 @@
+namespace scrawl
+
+/// The 25th of December 2026, at noon.
+const NOON: f64 = 1_798_200_000_000.0
+
+priv fn listed(id: str, name: str, days_ago: f64, archived_ago: f64, shared: bool) -> Listed {
+    Listed { id: id.clone(), name: name.clone(), time: NOON - days_ago * DAY, archived: if archived_ago < 0.0 { 0.0 } else { NOON - archived_ago * DAY }, shared }
+}
+
+priv fn list_of(words: str, move drawings: Vec<Listed>) -> DrawingList fails { std.json.Bad } {
+    std.json.decode<DrawingList>(drawing_list(std.json.encode(ListAsked { now: NOON, zone: 0.0, words: words.clone(), drawings })))?
+}
+
+test "drawings are in groups, the latest first" {
+    let l = list_of("", [listed("a", "Old", 3.0, -1.0, false), listed("b", "New", 0.01, -1.0, false), listed("c", "Board", 0.2, -1.0, true), listed("d", "Away", 0.0, 2.0, true)])?
+    assert l.groups.len() == 3 && l.empty == "" && l.over.is_empty() && l.latest == "b" && l.days == 30
+    assert l.groups[0].key == "shared" && l.groups[0].rows[0].id == "c" && l.groups[0].rows[0].note == "4h"
+    assert l.groups[1].rows[0].id == "b" && l.groups[1].rows[0].note == "14m" && l.groups[1].rows[1].note == "3d"
+    assert l.groups[2].key == "archived" && l.groups[2].rows[0].archived && l.groups[2].rows[0].note == "Deleted in 28 days"
+}
+
+test "a search looks at names, large letters or small" {
+    let all: Vec<Listed> = [listed("a", "Kitchen plan", 0.0, -1.0, false), listed("b", "Büro", 0.0, -1.0, false)]
+    let l = list_of(" KIT", all.clone())?
+    assert l.groups.len() == 1 && l.groups[0].rows.len() == 1 && l.groups[0].rows[0].id == "a"
+    assert list_of("büro", all.clone())?.groups[0].rows[0].id == "b"
+    assert list_of("boat", all.clone())?.empty == "No drawing has that name."
+    assert list_of("", [])?.empty == "Your drawings appear here."
+}
+
+test "archived drawings are kept for thirty days, and not a day less" {
+    let l = list_of("", [listed("a", "Nearly", 40.0, 29.9, false), listed("b", "Over", 40.0, 30.1, false), listed("c", "Old, but not archived", 900.0, -1.0, false)])?
+    assert l.over.len() == 1 && l.over[0] == "b" && l.latest == "c"
+    assert l.groups[1].rows.len() == 1 && l.groups[1].rows[0].note == "Deleted in 1 day"
+    // A search changes nothing about that.
+    assert list_of("nothing", [listed("b", "Over", 40.0, 31.0, false)])?.over.len() == 1
+    // A clock that was set back deletes nothing.
+    assert list_of("", [listed("a", "Later", 0.0, 0.0, false)])?.over.is_empty()
+}
+
+test "after a week it is the day, and the year when it is another" {
+    assert ago(NOON, NOON - 8.0 * DAY, 0.0) == "17 Dec"
+    assert ago(NOON, NOON - 365.0 * DAY, 0.0) == "25 Dec 2025"
+    // Shortly before midnight it is another day further east.
+    assert ago(NOON, NOON - 8.0 * DAY + 11.5 * HOUR, 0.0) == "17 Dec" && ago(NOON, NOON - 8.0 * DAY + 11.5 * HOUR, -60.0) == "18 Dec"
+    assert ago(NOON, NOON + DAY, 0.0) == "now"
+}
+
+test "what is no list gives nothing" { assert drawing_list("{") == "{}" && drawing_list("[]") == "{}" }

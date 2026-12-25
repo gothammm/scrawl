@@ -103,10 +103,14 @@ pub fn touch(mut p: Page, small: bool) needs { Web, std.sys.Fs, std.sys.Stdio } 
     wait(400)
     p.shot("${on}_export")?
     p.press("dialog[open] [data-close]")?
-    p.press("#main-menu [data-page=drawings]")?
+    p.tap_on("#side-button")?
     wait(400)
     p.shot("${on}_list")?
-    p.press("dialog[open] [data-close]")?
+    p.tap_on("#sidebar .drawing .open")?
+    wait(300)
+    hidden = p.hidden("#sidebar")?
+    p.ok("the list goes when it covers the drawing", hidden == small)
+    if !hidden { p.press("#sidebar [data-page=drawings]")? }
     p.size(high.to_f64(), wide.to_f64(), 2.0, true)?
     wait(300)
     p.shot("${on}_turned")?

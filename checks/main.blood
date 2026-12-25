@@ -32,10 +32,9 @@ priv fn play(mut p: Page, name: str, switch: Switch) needs { Machine } fails { B
 /// Opens the page and plays `name`. True when all of it was right and the page threw nothing.
 priv fn trial(name: str, view: View, site: Site, dir: str) -> bool needs { Machine } fails { Broken } {
     let switch = Switch.new()
-    let until = std.sys.Clock.now() + LIMIT_NS
     let r: Result<bool, Broken> = scope {
         let server = fork { serve(site, switch) }
-        let r = try visit(name, view, dir, until, switch)
+        let r = try visit(name, view, dir, switch)
         switch.off()
         server.join_ok()
         r
@@ -43,14 +42,16 @@ priv fn trial(name: str, view: View, site: Site, dir: str) -> bool needs { Machi
     match move r { .Ok(good) => good, .Err(e) => fail e }
 }
 
-priv fn visit(name: str, view: View, dir: str, until: u64, switch: Switch) -> bool needs { Machine } fails { Broken } {
+priv fn visit(name: str, view: View, dir: str, switch: Switch) -> bool needs { Machine } fails { Broken } {
     while switch.port.load(.Acquire) == 0 {
         if switch.gone.load(.Acquire) { fail Broken { why: "no free port" } }
         wait(5)
     }
     let child = try { start(dir)? } catch { std.sys.IoError { path, .. } => fail Broken { why: "cannot start $path" } }
     defer child.abort()
-    let chrome = find(dir, until)?
+    // Many browsers that start at once on a small computer take their time, which is not taken from the checks.
+    let chrome = find(dir, std.sys.Clock.now() + 60_000_000_000)?
+    let until = std.sys.Clock.now() + LIMIT_NS
     let line = chrome.first_page(until)?
     let p = Page { line: move line, chrome: move chrome, url: "http://127.0.0.1:${switch.port.load(.Acquire)}/" }
     let r = try { p.begin(view)?; play(mut p, name, switch)?; p.run("1")? }

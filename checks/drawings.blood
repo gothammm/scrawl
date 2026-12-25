@@ -1,4 +1,4 @@
-/// The list of drawings: names and deleting are asked on the drawing itself, never in a dialog over the list.
+/// The list of drawings at the side: names and deleting are asked on the drawing itself, never in a dialog.
 namespace checks
 
 pub fn drawings(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broken } {
@@ -15,7 +15,7 @@ pub fn drawings(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Br
 
     p.press(".drawing [title=Rename]")?
     let open = p.count("dialog[open]")?
-    p.ok("one dialog", open == 1)
+    p.ok("no dialog", open == 0)
     p.shot("t9_rename")?
     p.chord("a", META)?
     p.write("Plan")?
@@ -30,12 +30,12 @@ pub fn drawings(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Br
     wait(300)
     listed = p.words(".drawing b")?
     open = p.count("dialog[open]")?
-    p.ok("escape keeps name and list", listed == "Plan" && open == 1)
+    p.ok("escape keeps name and list", listed == "Plan" && open == 0)
 
     p.press(".drawing [title=Delete]")?
     p.shot("t9_delete")?
     open = p.count("dialog[open]")?
-    p.ok("still one dialog", open == 1)
+    p.ok("still no dialog", open == 0)
     p.press(".drawing .instead .line")?
     n = p.count(".drawing")?
     let asked = p.count(".instead")?
@@ -46,10 +46,69 @@ pub fn drawings(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Br
     n = p.count(".drawing")?
     name = p.words("#name")?
     p.ok("deleted", n == 1 && name == "New drawing")
-    p.press("#drawing-new")?
+    p.press("#sidebar [data-page=new]")?
+    p.box("d", 700, 300)?
+    wait(1900)
+    n = p.count(".drawing")?
+    p.ok("a new one gets into the list", n == 2)
+    p.shot("t9_side")?
+
+    // Archived, a drawing is out of the way, and can be brought back.
+    p.press(".drawing.current [title=Archive]")?
+    wait(500)
+    n = p.count("[data-group=own] .drawing")?
+    let away = p.count("[data-group=archived] .drawing")?
+    let folded = p.get<bool>("!document.querySelector('[data-group=archived]').open&&document.querySelector('[data-group=archived] small').textContent.length>0")?
+    p.ok("archived", n == 1 && away == 1 && folded)
+    p.press("#note button")?
     wait(300)
-    open = p.count("dialog[open]")?
-    p.ok("new closes", open == 0)
+    away = p.count("[data-group=archived] .drawing")?
+    p.ok("undone", away == 0)
+    p.press(".drawing:not(.current) [title=Archive]")?
+    wait(400)
+    // Long ago, it is gone the next time.
+    p.run("new Promise(r=>{const q=indexedDB.open('scrawl',1);q.onsuccess=()=>{const s=q.result.transaction('drawings','readwrite').objectStore('drawings'),g=s.getAll();g.onsuccess=()=>{const d=g.result.find(d=>d.archived);d.archived-=29*864e5;s.put(d).onsuccess=()=>{q.result.close();r()}}}})")?
+    p.go()?
+    away = p.count("[data-group=archived] .drawing")?
+    let said = p.words("[data-group=archived] .drawing small")?
+    p.ok("nearly over: $said", away == 1 && said == "Deleted in 1 day")
+    p.shot("t9_archive")?
+    p.run("document.querySelector('[data-group=archived] .open').click()")?
+    wait(900)
+    away = p.count("[data-group=archived] .drawing")?
+    p.ok("opening brings it back", away == 0)
+    p.press(".drawing:not(.current) [title=Archive]")?
+    wait(400)
+    p.run("new Promise(r=>{const q=indexedDB.open('scrawl',1);q.onsuccess=()=>{const s=q.result.transaction('drawings','readwrite').objectStore('drawings'),g=s.getAll();g.onsuccess=()=>{const d=g.result.find(d=>d.archived);d.archived-=31*864e5;s.put(d).onsuccess=()=>{q.result.close();r()}}}})")?
+    p.go()?
+    n = p.count(".drawing")?
+    p.ok("after its time it is deleted, and nothing else", n == 1)
+
+    // Searching, folding, and what is remembered.
+    p.press(".drawing [title=Rename]")?
+    p.chord("a", META)?
+    p.write("Kitchen")?
+    p.key("Enter")?
+    wait(300)
+    p.run("(i=>{i.value='kit';i.dispatchEvent(new Event('input'))})(document.getElementById('side-text'))")?
+    wait(200)
+    n = p.count(".drawing")?
+    p.ok("search finds one", n == 1)
+    p.run("(i=>{i.value='';i.dispatchEvent(new Event('input'))})(document.getElementById('side-text'))")?
+    wait(200)
+    p.press("#drawing-list summary")?
+    wait(200)
+    p.go()?
+    let there = p.get<bool>("!document.getElementById('sidebar').hidden&&!document.querySelector('#drawing-list details').open&&document.getElementById('top').getBoundingClientRect().left>270")?
+    p.ok("it stays open and folded after a reload", there)
+    p.press("#drawing-list summary")?
+    p.press("#sidebar [data-page=drawings]")?
+    let closed = p.hidden("#sidebar")?
+    p.ok("it closes", closed)
+    p.chord("b", CTRL)?
+    closed = p.hidden("#sidebar")?
+    p.ok("a key opens it", !closed)
+    p.chord("b", CTRL)?
 
     p.press("[data-page=library]")?
     wait(200)

@@ -29,7 +29,7 @@ try {
   app.tool = new Proxy(tool, { get: (t, name) => (...all) => { try { return t[name](...all); } catch (e) { broken(e); } } });
   app.commands = tool.commands();
   app.pageCommands = [
-    ["drawings", "", "My drawings", "File"], ["new", "", "New drawing", "File"], ["open", "ctrl+o", "Open file", "File"], ["save", "ctrl+s", "Save to file", "File"], ["export", "ctrl+shift+e", "Export image", "File"],
+    ["drawings", "ctrl+b", "My drawings", "File"], ["new", "", "New drawing", "File"], ["open", "ctrl+o", "Open file", "File"], ["save", "ctrl+s", "Save to file", "File"], ["export", "ctrl+shift+e", "Export image", "File"],
     ["share", "", "Share", "File"], ["agent", "", "Connect an AI agent", "File"], ["library", "", "Library", "File"], ["add-library", "", "Add to library", "Edit"], ["copy-png", "shift+alt+c", "Copy as PNG", "Edit"], ["copy-svg", "", "Copy as SVG", "Edit"],
     ["palette", "ctrl+/ ctrl+shift+p", "All commands", "View"], ["find", "ctrl+f", "Find text", "View"], ["help", "?", "Help and shortcuts", "View"],
   ].map(([id, keys, name, part]) => ({ id, keys, name, part }));
@@ -151,7 +151,7 @@ async function start(tool) {
     if (id === "find") return openFind();
     if (id === "palette") return app.ui.palette();
     finishWords();
-    ({ drawings: showDrawings, new: () => newDrawing(), open: app.files.pickFile, save: app.files.save, export: app.files.openExport, share: app.live.openDialog, agent: app.live.openAgent, library: app.files.toggleLibrary, "add-library": app.files.addToLibrary, "copy-png": () => app.files.copyPng(), "copy-svg": app.files.copySvg, help: app.ui.help })[id]?.();
+    ({ drawings: () => openSide($("sidebar").hidden), new: () => newDrawing(), open: app.files.pickFile, save: app.files.save, export: app.files.openExport, share: app.live.openDialog, agent: app.live.openAgent, library: app.files.toggleLibrary, "add-library": app.files.addToLibrary, "copy-png": () => app.files.copyPng(), "copy-svg": app.files.copySvg, help: app.ui.help })[id]?.();
   };
   app.ui = buildUi(app);
   app.files = buildFiles(app);
@@ -355,7 +355,7 @@ async function start(tool) {
     tool.kept();
     store.choices.write("last", c.id);
     app.state();
-    keeping = store.put("drawings", { ...c }).then(() => { line?.postMessage({ id: c.id, time: c.time }); return true; }, () => {
+    keeping = store.put("drawings", { ...c }).then(() => { line?.postMessage({ id: c.id, time: c.time }); listSoon(); return true; }, () => {
       // Tried again in a while, unless another drawing is open by then.
       if (c === app.current) { unkept = true; app.state(); keepSoon(5000); }
       return false;
@@ -367,6 +367,7 @@ async function start(tool) {
   /// Keeps what is on a board now as a drawing of its own, before it is replaced by what the server has.
   app.keepCopy = (c, text) => store.put("drawings", { id: store.newId(), name: `${c.name} (not sent)`, time: Date.now(), text, picture: c.picture ?? "" }).catch(() => {});
   line?.addEventListener("message", async (e) => {
+    listSoon();
     // The same drawing was changed in another window.
     if (app.current.secret || e.data.id !== app.current.id || e.data.time <= (app.current.time ?? 0) || pressed || !words.hidden) return;
     const other = await store.get("drawings", e.data.id);
@@ -388,7 +389,9 @@ async function start(tool) {
     }
     app.live.leave();
     app.current = drawing; app.told = false;
-    clearTimeout(keepTimer); keepTimer = 0; unkept = false;
+    clearTimeout(keepTimer); keepTimer = 0; unkept = false; pictureTime = 0;
+    // Whoever opens a drawing wants to have it again.
+    if (drawing.archived) { delete drawing.archived; app.renamed = true; keepSoon(); }
     shapes.clear();
     showName();
     if (drawing.secret) {
@@ -406,6 +409,7 @@ async function start(tool) {
     app.state();
     store.choices.write("last", drawing.id);
     app.repaint();
+    listSoon();
     refresh();
     const { lost } = app.panel;
     if (lost) { app.ui.note(`This drawing is too large. ${lost} of its shapes were left out.`, 8000); }
@@ -459,7 +463,7 @@ async function start(tool) {
     app.ui.note("This is your own copy. Only you see it.", 10000, { label: "Back to the shared board", run: async () => { const kept = await store.get("drawings", board.id); if (kept) await app.open(kept); } });
   };
   const empty = () => ({ id: store.newId(), name: NEW_NAME, time: 0, text: JSON.stringify({ type: "excalidraw", elements: [], appState: { viewBackgroundColor: "#ffffff" } }), picture: "" });
-  async function newDrawing() { $("drawings-dialog").close(); if (!await canLeave()) return; app.files.forgetHandle(); await show(empty()); }
+  async function newDrawing() { if (!await canLeave()) return; app.files.forgetHandle(); await show(empty()); chosen(); }
   app.openNew = async (text, name) => {
     if (!await canLeave()) return false;
     if (!await show({ ...empty(), text, name: name || NEW_NAME })) return false;
@@ -479,11 +483,10 @@ async function start(tool) {
     } else await store.put("drawings", { ...drawing, name });
   }
   $("name").addEventListener("click", async () => { const c = app.current; if (!app.panel.on.includes("guest")) await rename(c, await app.ui.ask({ title: "Rename drawing", value: c.name, yes: "Rename" })); });
-  $("drawing-new").addEventListener("click", newDrawing);
   // Both are asked on the drawing itself, not in another dialog over the list.
   function askName(d, card) {
     let over = false;
-    const end = async (name) => { if (over) return; over = true; await rename(d, name); await showDrawings(); };
+    const end = async (name) => { if (over) return; over = true; await rename(d, name); card.querySelector(".instead")?.remove(); await showDrawings(); };
     const input = el("input", { value: d.name, "aria-label": "Name", autocomplete: "off", onblur: () => end(input.value.trim()), onkeydown: (e) => {
       if (e.key === "Enter") end(input.value.trim());
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); end(""); }
@@ -497,26 +500,88 @@ async function start(tool) {
     card.append(box);
     no.focus();
   }
+  /// The drawing that is open goes away, and the latest of the others comes.
+  async function leaveFor(d) {
+    if (d.id !== app.current.id) return;
+    app.live.leave(); tool.kept(); clearTimeout(keepTimer); keepTimer = 0; app.renamed = unkept = false; app.current = { id: null, name: NEW_NAME };
+    const next = listOf(await store.list("drawings")).latest;
+    travelling = true; await show(next ? await store.get("drawings", next) : empty()); travelling = false;
+  }
+  /// Puts a drawing away. After a while it is deleted.
+  async function archive(d) {
+    if (d.id === app.current.id && !await canLeave()) return;
+    const kept = await store.get("drawings", d.id);
+    if (!kept) return;
+    await store.put("drawings", { ...kept, archived: Date.now() });
+    await leaveFor(d);
+    await showDrawings(false);
+    app.ui.note(`“${d.name}” is archived. It is deleted in ${listOf([]).days} days.`, 8000, { label: "Undo", run: () => bringBack(d) });
+  }
+  async function bringBack(d) {
+    const kept = await store.get("drawings", d.id);
+    if (!kept) return;
+    delete kept.archived;
+    await store.put("drawings", kept);
+    showDrawings(false);
+  }
+  /// What the list is made of. `app/list.blood` decides that.
+  const listOf = (all, words = "") => tool.list(JSON.stringify({ now: Date.now(), zone: new Date().getTimezoneOffset(), words, drawings: all.map(({ id, name, time, archived = 0, secret }) => ({ id, name, time, archived, shared: !!secret })) }));
+  async function sweepArchive() {
+    for (const id of listOf(await store.list("drawings").catch(() => [])).over) await store.remove("drawings", id);
+  }
   async function remove(d) {
     await store.remove("drawings", d.id);
-    if (d.id === app.current.id) { app.live.leave(); tool.kept(); clearTimeout(keepTimer); keepTimer = 0; app.renamed = unkept = false; app.current = { id: null, name: NEW_NAME }; const next = (await store.list("drawings")).sort((a, b) => b.time - a.time)[0]; travelling = true; await show(next ?? empty()); travelling = false; }
+    $("drawing-list").querySelector(".instead")?.remove();
+    await leaveFor(d);
     showDrawings();
   }
-  async function showDrawings() {
-    await keep(true);
-    const all = (await store.list("drawings").catch(() => [])).sort((a, b) => b.time - a.time);
-    const when = (t) => new Date(t).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-    $("drawing-list").replaceChildren(...all.map((d) => {
+
+  // ── The list of drawings at the side ──
+  const NARROW = matchMedia("(max-width: 860px)");
+  /// On a phone the list lies over the drawing, and goes once something was chosen.
+  function chosen() { if (NARROW.matches) openSide(false); }
+  function openSide(open, still = false) {
+    $("sidebar").hidden = !open; $("side-button").setAttribute("aria-pressed", String(open));
+    $("side-shade").hidden = !open;
+    document.body.classList.toggle("side", open);
+    if (!still && !NARROW.matches) store.choices.write("side", open);
+    if (open) return showDrawings();
+    $("side-text").value = "";
+  }
+  $("side-shade").addEventListener("click", () => openSide(false));
+  $("side-text").addEventListener("input", () => showDrawings(false));
+  $("sidebar").addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented) { openSide(false); $("side-button").focus(); } });
+  const folded = new Set(store.choices.read("folded", ["archived"]));
+  async function showDrawings(asked = true) {
+    if ($("sidebar").hidden) return;
+    if (asked) await keep(true);
+    const all = await store.list("drawings").catch(() => []), words = $("side-text").value;
+    // A name that is being typed, or a question, is left alone.
+    if ($("drawing-list").querySelector(".instead")) return;
+    const row = ({ id, note, archived }) => {
+      const d = all.find((d) => d.id === id);
       const card = el("div", { class: `drawing${d.id === app.current.id ? " current" : ""}` },
-        el("button", { class: "open", onclick: async () => { $("drawings-dialog").close(); if (d.id !== app.current.id && await canLeave() && await show(await store.get("drawings", d.id))) app.files.forgetHandle(); } },
-          el("span", { class: "picture" }, ...(d.picture ? [el("img", { src: d.picture, alt: "" })] : [])), el("span", { class: "about" }, el("b", {}, d.name), el("small", {}, `${d.secret ? "Shared, " : ""}${when(d.time)}`))),
+        el("button", { class: "open", title: `${d.name}\n${new Date(d.time).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`, "aria-current": d.id === app.current.id && "true", onclick: async () => { chosen(); if (d.id !== app.current.id && await canLeave() && await show(await store.get("drawings", d.id))) { app.files.forgetHandle(); showDrawings(); } } },
+          el("span", { class: "picture" }, ...(d.picture ? [el("img", { src: d.picture, alt: "" })] : [])), el("span", { class: "about" }, el("b", {}, d.name), el("small", {}, note))),
         el("span", { class: "tools" },
-          el("button", { class: "icon", title: "Rename", "aria-label": `Rename ${d.name}`, onclick: () => askName(d, card) }, icon("pencil")),
+          ...(archived ? [el("button", { class: "icon", title: "Bring back", "aria-label": `Bring back ${d.name}`, onclick: () => bringBack(d) }, icon("undo-2"))] : [
+            el("button", { class: "icon", title: "Rename", "aria-label": `Rename ${d.name}`, onclick: () => askName(d, card) }, icon("pencil")),
+            el("button", { class: "icon", title: "Archive", "aria-label": `Archive ${d.name}`, onclick: () => archive(d) }, icon("archive"))]),
           el("button", { class: "icon", title: "Delete", "aria-label": `Delete ${d.name}`, onclick: () => askDelete(d, card) }, icon("trash-2"))));
       return card;
-    }));
-    if (!$("drawings-dialog").open) $("drawings-dialog").showModal();
+    };
+    const { groups, empty: nothing } = listOf(all, words);
+    const list = $("drawing-list"), at = list.scrollTop;
+    list.replaceChildren(...groups.map(({ key, name, rows }) => {
+      const box = el("details", { "data-group": key, open: !folded.has(key) || !!words }, el("summary", {}, icon("chevron-down"), name, el("small", {}, String(rows.length))), ...rows.map(row));
+      box.addEventListener("toggle", () => { if ($("side-text").value) return; if (box.open) folded.delete(key); else folded.add(key); store.choices.write("folded", [...folded]); });
+      return box;
+    }), ...(nothing ? [el("p", {}, nothing)] : []));
+    list.scrollTop = at;
   }
+  let listTimer = 0;
+  /// Something in the list has changed.
+  function listSoon() { if (!$("sidebar").hidden && !listTimer) listTimer = setTimeout(() => { listTimer = 0; showDrawings(false); }, 1000); }
 
   // ── What was chosen last is chosen again next time ──
   const LASTING = ["stroke", "back", "fill", "thick", "dash", "rough", "round", "opacity", "arrow-kind", "head0", "head1", "font", "size", "align"];
@@ -535,6 +600,7 @@ async function start(tool) {
   if (choices.dark) tool.act("dark");
   if (choices.snap) tool.act("snap");
   // The address knows which drawing this was, also when another window opened one since.
+  await sweepArchive();
   const last = history.state?.id ?? store.choices.read("last", null);
   let first = null;
   try { first = last && await store.get("drawings", last); } catch { app.ui.note("This browser does not let Scrawl keep drawings"); }
@@ -545,5 +611,6 @@ async function start(tool) {
   window.launchQueue?.setConsumer?.(async (e) => { if (e.files[0]) app.files.openFile(await e.files[0].getFile()); });
   navigator.storage?.persist?.().catch(() => {});
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("/sw.js").catch(() => {});
+  if (!NARROW.matches && store.choices.read("side", false)) openSide(true, true);
   document.documentElement.dataset.ready = "true";
 }

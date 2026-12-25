@@ -43,8 +43,7 @@ pub fn start(dir: str) -> std.sys.IoChild needs { std.sys.Process, std.sys.Env }
 
 /// Chrome writes the port it took, and its own address there, into the profile.
 pub fn find(dir: str, until: u64) -> Chrome needs { std.sys.Fs, std.sys.Clock } fails { Broken } {
-    let from = std.sys.Clock.now()
-    while std.sys.Clock.now() < std.num.min(until, from + 15_000_000_000) {
+    while std.sys.Clock.now() < until {
         let text = std.sys.Fs.read_text("$dir/DevToolsActivePort") ?? ""
         let lines = text.lines()
         if lines.len() >= 2 && lines[1].starts_with("/devtools/") {

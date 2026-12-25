@@ -31,7 +31,7 @@
   <p>Drawings stay on this device unless you share them.</p>
   <ul>
     <li><button data-page="open"><i data-icon="folder-open"></i>Open file<kbd>Ctrl+O</kbd></button></li>
-    <li><button data-page="drawings"><i data-icon="files"></i>My drawings</button></li>
+    <li><button data-page="drawings"><i data-icon="panel-left"></i>My drawings</button></li>
     <li><button data-page="agent"><i data-icon="bot"></i>Connect an AI agent</button></li>
     <li><button data-page="help"><i data-icon="help-circle"></i>Help<kbd>?</kbd></button></li>
   </ul>
@@ -39,7 +39,7 @@
 
 <header id="top" class="chrome">
   <div class="group" id="corner">
-    <button class="icon" id="menu-button" aria-haspopup="menu" aria-expanded="false" aria-controls="main-menu" title="Menu"><i data-icon="menu"></i></button>
+    <button class="icon" data-page="drawings" id="side-button" aria-pressed="false" aria-controls="sidebar" title="My drawings"><i data-icon="panel-left"></i></button>
     <button id="name" title="Rename this drawing"></button>
     <span id="state" role="status"></span>
   </div>
@@ -49,8 +49,16 @@
     <button class="icon wide-only" data-page="export" title="Export image"><i data-icon="download"></i></button>
     <button class="icon wide-only" data-page="agent" title="Connect an AI agent"><i data-icon="bot"></i></button>
     <button class="main" data-page="share" title="Share"><i data-icon="share-2"></i><span class="wide-only">Share</span></button>
+    <button class="icon" id="menu-button" aria-haspopup="menu" aria-expanded="false" aria-controls="main-menu" title="Menu"><i data-icon="square-menu"></i></button>
   </div>
 </header>
+
+<div id="side-shade" hidden></div>
+<aside id="sidebar" class="chrome" aria-labelledby="sidebar-title" hidden>
+  <header><h2 id="sidebar-title">My drawings</h2><button class="icon" data-page="new" title="New drawing"><i data-icon="file-plus"></i></button><button class="icon" data-page="drawings" title="Close"><i data-icon="panel-left"></i></button></header>
+  <label id="side-search"><i data-icon="search"></i><input id="side-text" type="search" placeholder="Search" aria-label="Search drawings" autocomplete="off"></label>
+  <div id="drawing-list"></div>
+</aside>
 
 <aside id="panel" class="chrome" aria-label="Style" hidden></aside>
 
@@ -163,11 +171,6 @@
   <p>Agents cannot see which boards there are. They can open only those whose link they have.</p>
 </dialog>
 
-<dialog id="drawings-dialog" aria-labelledby="drawings-title">
-  <header><h2 id="drawings-title" tabindex="-1" autofocus>My drawings</h2><button class="main" id="drawing-new"><i data-icon="plus"></i>New</button><button class="icon" data-close title="Close"><i data-icon="x"></i></button></header>
-  <div id="drawing-list"></div>
-</dialog>
-
 <dialog id="help-dialog" aria-labelledby="help-title">
   <header><h2 id="help-title" tabindex="-1" autofocus>Help</h2><button class="icon" data-close title="Close"><i data-icon="x"></i></button></header>
   <div id="help-scroll">
@@ -187,6 +190,7 @@
       <section>
         <h3>Where drawings are kept</h3>
         <p>Your drawings are in this browser only, until you share them. They go when you clear the browser's data, so save what matters as a file.</p>
+        <p>Archived drawings can be brought back for 30 days. Then they are deleted.</p>
         <p>Shared boards are also on the server. One that nobody opens for 90 days is deleted there.</p>
         <button class="line" data-page="save"><i data-icon="save"></i>Save to file</button>
       </section>

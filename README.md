@@ -7,7 +7,7 @@ A whiteboard for hand-drawn sketches and diagrams: https://scrawl-board.fly.dev/
   <img src="docs/board.png" alt="A plan of an allotment drawn in Scrawl. The tomato bed is selected and its style panel is open.">
 </picture>
 
-Drawings are saved in your browser, and uploaded only when you share them. After the first visit it works offline. Press `?` in the app for help and the keyboard shortcuts.
+Drawings are saved in your browser, and uploaded only when you share them. After the first visit it works offline. The sidebar lists them: shared boards, those only on this device, and archived ones, which can be brought back for 30 days before they are deleted. Press `?` in the app for help and the keyboard shortcuts.
 
 ## Drawing together
 

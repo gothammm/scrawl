@@ -61,6 +61,7 @@ export async function load() {
     over: () => words((at, long) => blood.app_over(...w, at, long)),
     shape: (i) => words((at, long) => blood.app_shape(...w, i, at, long)),
     panel: () => JSON.parse(bytes((at, long) => blood.app_panel(...w, at, long))),
+    list(text) { const given = put(input, text); return JSON.parse(bytes((at, long) => blood.app_list(...given, at, long))); },
     commands: () => JSON.parse(bytes((at, long) => blood.app_commands(at, long))),
     wanted: () => words((at, long) => blood.app_wanted(...w, at, long)),
     measured(wide) {

@@ -68,7 +68,7 @@ const CONTEXT = [
   ["select-all", "check", "nothing"], ["grid", "grid-3x3", "nothing"], ["snap", "magnet", "nothing"], ["zen", "focus", "nothing"], ["view", "eye", "nothing"],
 ];
 const MAIN = [
-  ["page:drawings", "files"], ["page:new", "file-plus"], null, ["page:share", "share-2"], ["page:agent", "bot"], ["page:open", "folder-open"], ["page:save", "download"], ["page:export", "image"], ["page:library", "library"], null,
+  ["page:new", "file-plus"], ["page:share", "share-2"], ["page:agent", "bot"], ["page:open", "folder-open"], ["page:save", "download"], ["page:export", "image"], ["page:library", "library"], null,
   ["page:palette", "command"], ["page:find", "search"], ["page:help", "help-circle"], null,
   ["grid", "grid-3x3"], ["snap", "magnet"], ["dark", "moon"], ["zen", "focus"], ["view", "eye"], null, "paper", null, ["clear", "trash-2"],
 ];

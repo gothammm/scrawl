@@ -1,0 +1,102 @@
+/// The list of drawings at the side: what is in it, in which order, and when an archived drawing is over.
+namespace scrawl
+
+/// How long archived drawings are kept.
+pub const DAYS_ARCHIVED: u64 = 30
+
+const MINUTE: f64 = 60_000.0
+const HOUR: f64 = 3_600_000.0
+const DAY: f64 = 86_400_000.0
+
+const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/// A drawing as the page keeps it. Times are in milliseconds, and `archived` is 0 for one that is not.
+@derive(std.Json)
+struct Listed {
+    id: str
+    name: str
+    time: f64
+    @std.Json(default) archived: f64
+    @std.Json(default) shared: bool
+}
+
+@derive(std.Json)
+struct ListAsked {
+    now: f64
+    /// How many minutes the clock here is behind that of the whole world.
+    @std.Json(default) zone: f64
+    @std.Json(default) words: str
+    drawings: Vec<Listed>
+}
+
+@derive(std.Json)
+struct ListRow { id: str, note: str, archived: bool }
+
+@derive(std.Json)
+struct ListGroup { key: str, name: str, rows: Vec<ListRow> }
+
+@derive(std.Json)
+struct DrawingList {
+    groups: Vec<ListGroup>
+    /// What to say when there is nothing in it.
+    empty: str
+    /// Which drawings are to be deleted, because they were archived long ago.
+    over: Vec<str>
+    /// The drawing to open when none is.
+    latest: str
+    days: u64
+}
+
+/// Answers the page, which gives all drawings and the words that are looked for.
+pub fn drawing_list(text: str) -> str {
+    let asked = std.json.decode<ListAsked>(text) catch { std.json.Bad { .. } => { return "{}" } }
+    let ListAsked { now, zone, words, drawings } = move asked
+    drawings.sort_by({ (a: Listed, b: Listed) -> Ordering => if a.time > b.time { .Less } else if a.time < b.time { .Greater } else { .Equal } })
+    let sought = std.text.lower(words.trim())
+    let shared: Vec<ListRow> = []
+    let own: Vec<ListRow> = []
+    let archived: Vec<ListRow> = []
+    let over: Vec<str> = []
+    let latest = ""
+    for d in drawings {
+        if d.archived > 0.0 && now - d.archived > DAYS_ARCHIVED.to_f64() * DAY {
+            over.push(d.id.clone())
+            continue
+        }
+        if d.archived <= 0.0 && latest == "" { latest = d.id.clone() }
+        if !std.text.lower(d.name).contains(sought) { continue }
+        if d.archived > 0.0 { archived.push(ListRow { id: d.id.clone(), note: time_left(now - d.archived), archived: true }) } else {
+            let row = ListRow { id: d.id.clone(), note: ago(now, d.time, zone), archived: false }
+            if d.shared { shared.push(row) } else { own.push(row) }
+        }
+    }
+    let groups: Vec<ListGroup> = []
+    if !shared.is_empty() { groups.push(ListGroup { key: "shared", name: "Shared boards", rows: shared }) }
+    if !own.is_empty() { groups.push(ListGroup { key: "own", name: "Only on this device", rows: own }) }
+    if !archived.is_empty() { groups.push(ListGroup { key: "archived", name: "Archived", rows: archived }) }
+    let empty = if !groups.is_empty() { "" } else if sought != "" { "No drawing has that name." } else { "Your drawings appear here." }
+    std.json.encode(DrawingList { groups, empty: empty.clone(), over, latest, days: DAYS_ARCHIVED })
+}
+
+/// How long ago that was, in few letters. After a week it is the day.
+priv fn ago(now: f64, time: f64, zone: f64) -> str {
+    let gone = now - time
+    if gone < MINUTE { return "now" }
+    if gone < HOUR { return "${(gone / MINUTE).to_u64()}m" }
+    if gone < DAY { return "${(gone / HOUR).to_u64()}h" }
+    if gone < 7.0 * DAY { return "${(gone / DAY).to_u64()}d" }
+    let then = day_of(time - zone * MINUTE)
+    let year = if then.0 == day_of(now - zone * MINUTE).0 { "" } else { " ${then.0}" }
+    "${then.2} ${MONTHS[then.1 - 1]}$year"
+}
+
+priv fn time_left(gone: f64) -> str {
+    let days = std.f64.max(1.0, std.f64.ceil(DAYS_ARCHIVED.to_f64() - gone / DAY)).to_u64()
+    "Deleted in $days day${if days == 1 { "" } else { "s" }}"
+}
+
+/// Year, month and day of a time.
+priv fn day_of(time: f64) -> (i64, u64, u64) {
+    let d = std.time.utc(std.time.Timestamp { ns: (std.f64.max(time, 0.0) * 1_000_000.0).to_i64() }).date
+    (d.year.to_i64(), d.month.to_u64(), d.day.to_u64())
+}

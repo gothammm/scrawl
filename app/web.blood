@@ -123,6 +123,10 @@ pub fn app_panel(mut world: [World], mut out: [u8]) -> u32 {
 @export("app_commands")
 pub fn app_commands(mut out: [u8]) -> u32 { give(mut out, command_list()) }
 
+/// The list of drawings at the side. See `list.blood`.
+@export("app_list")
+pub fn app_list(asked: [u8], mut out: [u8]) -> u32 { give(mut out, drawing_list(read(asked))) }
+
 // ── Words ──
 
 /// Letters whose width is wanted, each with its font in the upper byte.

@@ -347,7 +347,16 @@ pub fn breaks(mut p: Page) needs { Room } fails { Broken } {
         }
     }
     p.press("#share-dialog [data-close]") ?? ()
-    let made = try p.someone_else(edit)
+    let made = try {
+        let b = p.someone_else(edit)?
+        // Without the board, there would be nothing to go on with.
+        let r = try b.state_is("b has it", "Shared")
+        if r is .Err(e) {
+            b.leave()
+            fail e
+        }
+        b
+    }
     server.abort()
     let b = match move made { .Ok(b) => b, .Err(e) => fail e }
     let r = try apart(mut p, mut b)
