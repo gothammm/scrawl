@@ -1,0 +1,136 @@
+/// What goes out of the page and comes back: saved files, pictures, the clipboard, other drawings.
+namespace checks
+
+const WORDS: str = "Büro 好 😀 <&>\""
+
+/// Keeps what the page saves in the list D instead of on the disk.
+pub const CATCH: str = r#"window.D=[];const U=URL.createObjectURL;URL.createObjectURL=b=>{D.push(b);return U.call(URL,b)};HTMLAnchorElement.prototype.click=function(){D.name=this.download};delete window.showSaveFilePicker;window.showSaveFilePicker=undefined"#
+
+@derive(std.Json)
+priv struct Saved { @std.Json(rename: "type") kind: str, elements: Vec<Shape> }
+
+priv fn paste(mut p: Page, text: str) needs { Web } fails { Broken } {
+    p.run("(()=>{const d=new DataTransfer();d.setData('text/plain',${quote(text)});document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}))})()")?
+}
+
+pub fn files(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broken } {
+    p.run(CATCH)?
+    p.clear()?
+    p.box("r", 300, 200)?
+    p.key("Enter")?
+    wait(120)
+    p.write(WORDS)?
+    p.key("Escape")?
+    p.box_of("o", 600, 200, 150, 100)?
+    p.key("Escape")?
+    p.key("a")?
+    p.drag([(360, 245), (675, 250)])?
+    p.key("Enter")?
+    wait(120)
+    p.write("arrow words")?
+    p.key("Escape")?
+    p.key("p")?
+    p.drag_with([(300, 450), (380, 420), (450, 480), (520, 430)], NONE, 8)?
+    p.key("t")?
+    p.click((600, 450))?
+    wait(100)
+    p.write("Plain text")?
+    p.key("Escape")?
+    let e = p.shapes()?
+    p.ok("seven things", e.len() == 7)
+    p.shot("t2_all")?
+
+    p.chord("s", CTRL)?
+    wait(400)
+    let text = p.get<str>("D.at(-1).text()")?
+    let saved = read<Saved>(text)?
+    p.ok("save file", saved.elements.len() == 7 && saved.kind == "excalidraw")
+    let name = p.get<str>("D.name")?
+    p.ok("file name", name == "New drawing.scrawl")
+    save("checks/out/saved.scrawl", std.bytes.of_str(text))?
+    // Where the browser asks for a place.
+    p.run("window.showSaveFilePicker=async o=>{window.O=o;throw new DOMException('','AbortError')}")?
+    p.chord("s", CTRL)?
+    wait(300)
+    let place = p.get<str>("O.suggestedName+' '+JSON.stringify(O.types[0].accept)")?
+    p.ok("asks for a place", place == r#"New drawing.scrawl {"application/json":[".scrawl"]}"#)
+    p.run("window.showSaveFilePicker=undefined")?
+
+    p.chord("E", CTRL | SHIFT)?
+    wait(400)
+    let shown = p.shows("#export-dialog")?
+    p.ok("export dialog", shown)
+    p.shot("t2_export")?
+    p.press("#export-png")?
+    wait(900)
+    let png = p.get<str>("(async()=>{const b=new Uint8Array(await D.at(-1).arrayBuffer());let t='';for(const x of b)t+=String.fromCharCode(x);return btoa(t)})()")?
+    save_base64("checks/out/t2_png.png", png)?
+    p.press("#export-svg")?
+    wait(900)
+    let svg = p.get<str>("D.at(-1).text()")?
+    save("checks/out/t2_svg.svg", std.bytes.of_str(svg))?
+    let good = p.get<bool>("(async()=>!new DOMParser().parseFromString(await D.at(-1).text(),'image/svg+xml').querySelector('parsererror'))()")?
+    p.ok("svg is good xml", good)
+    p.key("Escape")?
+    wait(150)
+    shown = p.shows("#export-dialog")?
+    p.ok("dialog closes", !shown)
+
+    // Both pictures hold the drawing itself.
+    p.drop_file("D[2]??D.at(-1)", "fromsvg.svg", "image/svg+xml")?
+    wait(500)
+    e = p.shapes()?
+    p.ok("open svg", e.len() == 7)
+    name = p.words("#name")?
+    p.ok("name from file", name == "fromsvg")
+    p.drop_file("D[1]", "frompng.png", "image/png")?
+    wait(500)
+    e = p.shapes()?
+    p.ok("open png", e.len() == 7 && e.any { q => (q.original_text.clone() ?? "") == WORDS })
+    p.shot("t2_reopened")?
+    p.drop_file("'nonsense'", "bad.excalidraw", "application/json")?
+    wait(500)
+    let note = p.words("#note")?
+    p.ok("bad file tells", note.contains("could not"))
+
+    // A picture without a drawing in it must not break anything.
+    p.drop_file("await (await fetch('icon.svg')).blob()", "p.svg", "image/svg+xml")?
+    wait(500)
+    note = p.words("#note")?
+    p.ok("svg without drawing", note != "")
+    p.run("(async()=>{const k=document.createElement('canvas');k.width=300;k.height=200;const x=k.getContext('2d');x.fillStyle='tomato';x.fillRect(0,0,300,200);x.fillStyle='white';x.fillRect(50,50,100,100);const b=await new Promise(r=>k.toBlob(r));const d=new DataTransfer();d.items.add(new File([b],'x.png',{type:'image/png'}));const t=document.getElementById('pick-image');t.files=d.files;t.dispatchEvent(new Event('change'))})()")?
+    wait(600)
+    e = p.shapes()?
+    p.ok("image in", e.any { q => q.kind == "image" && near(q.width / q.height, 1.5, 0.05) })
+    p.shot("t2_image")?
+    let clip = p.get<str>("(()=>{const d=new DataTransfer();document.dispatchEvent(new ClipboardEvent('copy',{clipboardData:d,bubbles:true,cancelable:true}));return d.getData('text/plain')})()")?
+    p.ok("copied image", clip.contains("excalidraw/clipboard") && clip.contains(r#""files":{""#))
+    let n = e.len()
+    paste(mut p, clip)?
+    e = p.shapes()?
+    p.ok("pasted", e.len() == n + 1)
+    paste(mut p, "some words\nfrom elsewhere")?
+    e = p.shapes()?
+    p.ok("pasted words", (last(e)?.text.clone() ?? "") == "some words\nfrom elsewhere")
+
+    p.key("Escape")?
+    p.press("#menu-button")?
+    wait(200)
+    p.shot("t2_menu")?
+    p.key("Escape")?
+    p.press("[data-page=drawings]")?
+    wait(500)
+    p.shot("t2_list")?
+    n = p.count(".drawing")?
+    p.ok("three drawings", n == 3)
+    p.run("[...document.querySelectorAll('.drawing .open')].at(-1).click()")?
+    wait(400)
+    name = p.words("#name")?
+    p.ok("switched", name == "New drawing")
+    p.go()?
+    name = p.words("#name")?
+    p.ok("reload keeps", name == "New drawing")
+    p.chord("a", CTRL)?
+    wait(200)
+    p.shot("t2_reload")?
+}

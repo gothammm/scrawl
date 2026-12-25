@@ -1,0 +1,205 @@
+/// Shapes under the mouse and the keyboard, in three groups that run side by side.
+namespace checks
+
+priv const TURN: f64 = 1.5707963267948966
+
+/// Move, size and turn.
+pub fn editing(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broken } {
+    p.clear()?
+    p.box("r", 400, 200)?
+    let e = p.shapes()?
+    p.ok("one box", e.len() == 1 && e[0].kind == "rectangle")
+    let x0 = nth(e, 0)?.x
+    let y0 = nth(e, 0)?.y
+    p.drag([(460, 245), (560, 295)])?
+    e = p.shapes()?
+    p.ok("move", near(nth(e, 0)?.x - x0, 100.0, 1.5) && near(nth(e, 0)?.y - y0, 50.0, 1.5))
+    p.chord("z", CTRL)?
+    e = p.shapes()?
+    p.ok("undo move", near(nth(e, 0)?.x, x0, 1.5) && near(nth(e, 0)?.y, y0, 1.5))
+    p.chord("Z", CTRL | SHIFT)?
+    e = p.shapes()?
+    p.ok("redo move", near(nth(e, 0)?.x - x0, 100.0, 1.5))
+
+    // From its lower right corner: the box is now at 500,250 to 620,340.
+    p.drag([(623, 343), (683, 403)])?
+    e = p.shapes()?
+    p.ok("resize", near(nth(e, 0)?.width, 180.0, 3.0) && near(nth(e, 0)?.height, 150.0, 3.0))
+    p.drag_with([(683, 403), (743, 403)], SHIFT, 6)?
+    e = p.shapes()?
+    p.ok("resize shift keeps shape", nth(e, 0)?.width > 200.0 && near(nth(e, 0)?.width / nth(e, 0)?.height, 1.2, 0.03))
+    // By the handle above its middle.
+    let cx = (nth(e, 0)?.x - x0 + 400.0 + nth(e, 0)?.width / 2.0).to_i64()
+    let cy = (250.0 + nth(e, 0)?.height / 2.0).to_i64()
+    p.drag([(cx, 222), (cx + 120, 230), (cx + 200, cy)])?
+    e = p.shapes()?
+    p.ok("rotate", near(nth(e, 0)?.angle, TURN, 0.1))
+    p.shot("t1_rot")?
+}
+
+/// Groups, copies, lining up, locks, colours, order and flipping.
+pub fn arranging(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broken } {
+    p.clear()?
+    p.box("r", 300, 200)?
+    p.box("o", 500, 200)?
+    p.box("d", 700, 200)?
+    p.chord("a", CTRL)?
+    p.chord("g", CTRL)?
+    let e = p.shapes()?
+    p.ok("group", e.len() == 3 && e.all { q => q.group_ids.len() == 1 && q.group_ids[0] == e[0].group_ids[0] })
+    p.key("Escape")?
+    p.drag([(360, 245), (360, 345)])?
+    e = p.shapes()?
+    let y = nth(e, 0)?.y
+    p.ok("group moves", e.all { q => near(q.y, y, 1.5) } && near(y, 300.0, 300.0))
+    // A double click goes into the group.
+    p.key("Escape")?
+    p.double((360, 345))?
+    wait(400)
+    p.key("Escape")?
+    p.shot("t1_group")?
+    p.chord("a", CTRL)?
+    p.chord("G", CTRL | SHIFT)?
+    e = p.shapes()?
+    p.ok("ungroup", e.all { q => q.group_ids.is_empty() })
+    p.key("Escape")?
+    p.drag_with([(360, 345), (360, 445)], ALT, 6)?
+    e = p.shapes()?
+    p.ok("alt duplicate", e.len() == 4)
+    p.chord("d", CTRL)?
+    e = p.shapes()?
+    p.ok("ctrl d", e.len() == 5)
+    p.key("Backspace")?
+    e = p.shapes()?
+    p.ok("delete", e.len() == 4)
+
+    p.chord("a", CTRL)?
+    p.act("align-top")?
+    e = p.shapes()?
+    y = nth(e, 0)?.y
+    p.ok("align top", e.all { q => near(q.y, y, 0.1) })
+    p.chord("z", CTRL)?
+    p.act("spread-across")?
+
+    p.clear()?
+    p.box("r", 300, 200)?
+    p.chord("L", CTRL | SHIFT)?
+    e = p.shapes()?
+    p.ok("lock", nth(e, 0)?.locked)
+    let x = nth(e, 0)?.x
+    p.drag([(360, 245), (460, 245)])?
+    e = p.shapes()?
+    p.ok("locked stays", near(nth(e, 0)?.x, x, 0.1))
+    p.act("unlock-all")?
+    e = p.shapes()?
+    p.ok("unlock", !nth(e, 0)?.locked)
+
+    p.clear()?
+    p.box("r", 400, 300)?
+    p.press("[data-colour=stroke]")?
+    wait(150)
+    p.run("(()=>{const i=document.querySelector('#colours input');i.value='ff8800';i.dispatchEvent(new Event('change'))})()")?
+    e = p.shapes()?
+    p.ok("typed colour", (nth(e, 0)?.stroke_color.clone() ?? "") == "#ff8800")
+    p.key("Escape")?
+
+    p.clear()?
+    p.box("r", 300, 200)?
+    p.act("back:#a5d8ff")?
+    p.box("o", 340, 220)?
+    e = p.shapes()?
+    p.ok("order", nth(e, 1)?.kind == "ellipse")
+    p.act("to-back")?
+    e = p.shapes()?
+    p.ok("to back", nth(e, 0)?.kind == "ellipse")
+    p.act("forward")?
+    e = p.shapes()?
+    p.ok("forward", nth(e, 1)?.kind == "ellipse")
+
+    p.clear()?
+    p.key("a")?
+    p.drag([(300, 300), (500, 400)])?
+    p.act("flip-across")?
+    e = p.shapes()?
+    let (tx, ty) = nth(e, 0)?.tip()?
+    p.ok("flip arrow", nth(e, 0)?.points[0][0] > tx && ty > 0.0)
+}
+
+/// Ties between shapes, wiping, picking many, words and labels.
+pub fn tying(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broken } {
+    p.clear()?
+    p.box("r", 300, 300)?
+    p.box("r", 700, 300)?
+    p.key("a")?
+    p.drag([(360, 345), (760, 345)])?
+    let e = p.shapes()?
+    p.ok("bound", first(e, "arrow")?.start_binding.is_some() && first(e, "arrow")?.end_binding.is_some())
+    p.key("Escape")?
+    p.drag([(760, 320), (760, 520)])?
+    e = p.shapes()?
+    p.ok("arrow follows", first(e, "arrow")?.tip()?.1 > 60.0)
+    p.shot("t1_bound")?
+
+    p.clear()?
+    p.box("r", 300, 300)?
+    p.box("r", 700, 300)?
+    p.key("e")?
+    p.drag([(250, 345), (460, 345)])?
+    e = p.shapes()?
+    p.ok("eraser", e.len() == 1)
+    p.chord("z", CTRL)?
+    e = p.shapes()?
+    p.ok("undo eraser", e.len() == 2)
+    p.key("Escape")?
+    p.act("lasso")?
+    p.drag([(270, 270), (450, 270), (450, 420), (270, 420), (270, 270)])?
+    p.key("Delete")?
+    e = p.shapes()?
+    p.ok("lasso", e.len() == 1)
+    p.key("v")?
+    p.drag([(650, 250), (860, 430)])?
+    p.key("Delete")?
+    e = p.shapes()?
+    p.ok("marquee", e.is_empty())
+
+    p.key("t")?
+    p.click((400, 300))?
+    wait(150)
+    p.write("Hello there")?
+    p.key("Enter")?
+    p.write("second row")?
+    p.shot("t1_writing")?
+    p.key("Escape")?
+    wait(100)
+    p.shot("t1_written")?
+    e = p.shapes()?
+    p.ok("text", e.len() == 1 && (e[0].text.clone() ?? "") == "Hello there\nsecond row")
+    p.clear()?
+    p.box_of("r", 400, 300, 200, 100)?
+    p.key("Enter")?
+    wait(150)
+    p.write("A label that has to wrap over rows")?
+    p.key("Escape")?
+    e = p.shapes()?
+    p.ok("label", e.len() == 2 && (first(e, "text")?.container_id.clone() ?? "") == first(e, "rectangle")?.id)
+    p.shot("t1_label")?
+    p.key("Delete")?
+    e = p.shapes()?
+    p.ok("label goes with box", e.is_empty())
+
+    p.clear()?
+    p.box("r", 300, 300)?
+    p.chord("ArrowRight", CTRL)?
+    e = p.shapes()?
+    p.ok("branch", e.len() == 3)
+    p.chord("ArrowRight", CTRL)?
+    p.shot("t1_branch")?
+    p.clear()?
+    p.box("r", 300, 300)?
+    e = p.shapes()?
+    let x = nth(e, 0)?.x
+    p.key("ArrowRight")?
+    p.chord("ArrowRight", SHIFT)?
+    e = p.shapes()?
+    p.ok("nudge", near(nth(e, 0)?.x - x, 6.0, 0.1))
+}

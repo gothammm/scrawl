@@ -1,0 +1,157 @@
+/// Everything around the drawing: menus, links, grid, search, dark, library, frames, the laser.
+namespace checks
+
+pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broken } {
+    wait(300)
+    p.shot("t3_welcome")?
+    p.clear()?
+    p.box("r", 300, 200)?
+    p.box("o", 600, 260)?
+    p.key("Escape")?
+    p.press_button((360, 245), "right", 2)?
+    p.release_button((360, 245), "right", 0)?
+    wait(200)
+    let shown = p.shows("#context")?
+    p.ok("context menu", shown)
+    p.shot("t3_context")?
+    p.key("Escape")?
+    wait(100)
+
+    p.click((360, 245))?
+    p.chord("k", CTRL)?
+    wait(250)
+    shown = p.shows("#question")?
+    p.ok("link asks", shown)
+    p.write("example.org/page")?
+    p.key("Enter")?
+    wait(200)
+    let e = p.shapes()?
+    p.ok("link kept", (first(e, "rectangle")?.link.clone() ?? "").contains("example.org/page"))
+    p.shot("t3_link")?
+    p.key("Escape")?
+
+    // The ellipse is taken near the middle of the rectangle.
+    p.drag_with([(660, 305), (660, 262), (660, 247)], NONE, 8)?
+    p.move_to((660, 247))?
+    e = p.shapes()?
+    p.ok("snap to middle", near(nth(e, 1)?.y, nth(e, 0)?.y, 0.5))
+    p.down((660, 247))?
+    p.move_to((655, 300))?
+    p.move_to((650, 340))?
+    wait(60)
+    p.shot("t3_snap")?
+    p.up((650, 340))?
+
+    p.chord("'", CTRL)?
+    wait(100)
+    p.box_of("r", 905, 405, 93, 87)?
+    e = p.shapes()?
+    p.ok("grid", last(e)?.x % 20.0 == 0.0 && last(e)?.width % 20.0 == 0.0)
+    p.shot("t3_grid")?
+    p.chord("'", CTRL)?
+
+    p.key("Escape")?
+    p.key("t")?
+    p.click((1000, 700))?
+    wait(100)
+    p.write("needle in hay")?
+    p.key("Escape")?
+    p.chord("f", CTRL)?
+    wait(150)
+    p.write("NEEDLE")?
+    wait(500)
+    p.shot("t3_find")?
+    let found = p.words("#find-count")?
+    p.ok("find", found.contains("1"))
+    p.key("Escape")?
+    shown = p.shows("#find")?
+    p.ok("find closes", !shown)
+
+    p.chord("/", CTRL)?
+    wait(150)
+    shown = p.shows("#palette-dialog")?
+    p.ok("palette", shown)
+    p.write("dark")?
+    wait(100)
+    p.shot("t3_palette")?
+    p.key("Enter")?
+    wait(300)
+    let dark = p.get<bool>("document.documentElement.classList.contains('dark')||document.body.classList.contains('dark')")?
+    p.ok("dark by palette", dark)
+    p.shot("t3_dark")?
+    p.act("dark")?
+    p.chord("?", SHIFT)?
+    wait(200)
+    shown = p.shows("#help-dialog")?
+    p.ok("help", shown)
+    p.shot("t3_help")?
+    p.key("Escape")?
+    wait(100)
+
+    p.act("zen")?
+    wait(150)
+    p.shot("t3_zen")?
+    p.act("zen")?
+    p.act("view")?
+    wait(150)
+    p.shot("t3_view")?
+    let n = p.shapes()?.len()
+    p.key("r")?
+    p.drag([(300, 600), (400, 700)])?
+    e = p.shapes()?
+    p.ok("view draws nothing", e.len() == n)
+    p.act("view")?
+    p.act("zoom-reset")?
+
+    p.chord("a", CTRL)?
+    p.act("group")?
+    p.press("#library-button")?
+    wait(200)
+    p.press("#library-add")?
+    wait(500)
+    let items = p.count("#library-items img")?
+    p.ok("library item", items == 1)
+    p.shot("t3_library")?
+    n = p.shapes()?.len()
+    p.press("#library-items button")?
+    e = p.shapes()?
+    p.ok("library puts in", e.len() == n * 2)
+
+    p.clear()?
+    p.box("r", 400, 300)?
+    p.key("f")?
+    p.drag([(350, 250), (700, 600)])?
+    e = p.shapes()?
+    p.ok("frame takes in", (first(e, "rectangle")?.frame_id.clone() ?? "") == first(e, "frame")?.id)
+    p.key("Escape")?
+    p.drag([(350, 400), (450, 400)])?
+    e = p.shapes()?
+    p.ok("frame moves contents", near(first(e, "rectangle")?.x - first(e, "frame")?.x, 50.0, 2.0))
+    p.shot("t3_frame")?
+
+    p.clear()?
+    p.act("back:#a5d8ff")?
+    p.box("r", 400, 300)?
+    p.key("Escape")?
+    p.act("back:#ffec99")?
+    p.key("i")?
+    p.click((460, 345))?
+    p.shot("t3_pick")?
+    p.key("Escape")?
+    p.key("k")?
+    p.down((500, 500))?
+    for i in 0..20 {
+        let wave = (i.to_f64() / 2.0).sin() * 40.0
+        p.move_to((500 + i.to_i64() * 12, 500 + wave.to_i64()))?
+    }
+    p.shot("t3_laser")?
+    p.up((740, 500))?
+    e = p.shapes()?
+    p.ok("laser leaves nothing", e.len() == 1)
+    p.key("Escape")?
+    p.click((460, 345))?
+    wait(400)
+    p.press("[data-colour=stroke]")?
+    wait(150)
+    p.shot("t3_colours")?
+}

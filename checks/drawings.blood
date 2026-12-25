@@ -1,0 +1,62 @@
+/// The list of drawings: names and deleting are asked on the drawing itself, never in a dialog over the list.
+namespace checks
+
+pub fn drawings(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broken } {
+    p.box("r", 500, 300)?
+    let _ = p.shapes()?
+    p.press("[data-page=new]")?
+    wait(300)
+    p.box("o", 500, 300)?
+    let _ = p.shapes()?
+    p.press("[data-page=drawings]")?
+    wait(300)
+    let n = p.count(".drawing")?
+    p.ok("two", n == 2)
+
+    p.press(".drawing [title=Rename]")?
+    let open = p.count("dialog[open]")?
+    p.ok("one dialog", open == 1)
+    p.shot("t9_rename")?
+    p.chord("a", META)?
+    p.write("Plan")?
+    p.key("Enter")?
+    wait(300)
+    let listed = p.words(".drawing b")?
+    let name = p.words("#name")?
+    p.ok("renamed", listed == "Plan" && name == "Plan")
+    p.press(".drawing [title=Rename]")?
+    p.write("zzz")?
+    p.key("Escape")?
+    wait(300)
+    listed = p.words(".drawing b")?
+    open = p.count("dialog[open]")?
+    p.ok("escape keeps name and list", listed == "Plan" && open == 1)
+
+    p.press(".drawing [title=Delete]")?
+    p.shot("t9_delete")?
+    open = p.count("dialog[open]")?
+    p.ok("still one dialog", open == 1)
+    p.press(".drawing .instead .line")?
+    n = p.count(".drawing")?
+    let asked = p.count(".instead")?
+    p.ok("cancel", n == 2 && asked == 0)
+    p.press(".drawing [title=Delete]")?
+    p.press(".drawing .danger")?
+    wait(400)
+    n = p.count(".drawing")?
+    name = p.words("#name")?
+    p.ok("deleted", n == 1 && name == "New drawing")
+    p.press("#drawing-new")?
+    wait(300)
+    open = p.count("dialog[open]")?
+    p.ok("new closes", open == 0)
+
+    p.press("[data-page=library]")?
+    wait(200)
+    let hidden = p.hidden("#library")?
+    p.ok("library opens", !hidden)
+    p.press("[data-page=library]")?
+    wait(100)
+    hidden = p.hidden("#library")?
+    p.ok("library closes", hidden)
+}

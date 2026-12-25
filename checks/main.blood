@@ -1,0 +1,103 @@
+/// Runs one group of checks in a browser of its own: checks editing
+namespace checks
+
+/// No group may take longer than this, start and end included.
+priv const LIMIT_NS: u64 = 55_000_000_000
+
+priv bundle Machine = { Web, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.tasks.Tasks }
+
+priv fn play(mut p: Page, name: str, switch: Switch) needs { Machine } fails { Broken } {
+    match name {
+        "editing" => editing(mut p)?,
+        "arranging" => arranging(mut p)?,
+        "tying" => tying(mut p)?,
+        "files" => files(mut p)?,
+        "modes" => modes(mut p)?,
+        "touch" => touch(mut p, true)?,
+        "touch-pad" => touch(mut p, false)?,
+        "formats" => formats(mut p, switch)?,
+        "keeping" => keeping(mut p)?,
+        "drawings" => drawings(mut p)?,
+        "speed" => speed(mut p)?,
+        "board" => board(mut p)?,
+        "dark" => dark(mut p)?,
+        "phone" => phone(mut p)?,
+        _ => fail Broken { why: "no checks are called $name" },
+    }
+}
+
+/// Opens the page and plays `name`. True when all of it was right and the page threw nothing.
+priv fn trial(name: str, view: View, site: Site, dir: str) -> bool needs { Machine } fails { Broken } {
+    let switch = Switch.new()
+    let until = std.sys.Clock.now() + LIMIT_NS
+    let r: Result<bool, Broken> = scope {
+        let server = fork { serve(site, switch) }
+        let r = try visit(name, view, dir, until, switch)
+        switch.off()
+        server.join_ok()
+        r
+    }
+    match move r { .Ok(good) => good, .Err(e) => fail e }
+}
+
+priv fn visit(name: str, view: View, dir: str, until: u64, switch: Switch) -> bool needs { Machine } fails { Broken } {
+    while switch.port.load(.Acquire) == 0 {
+        if switch.gone.load(.Acquire) { fail Broken { why: "no free port" } }
+        wait(5)
+    }
+    let child = try { start(dir)? } catch { std.sys.IoError { path, .. } => fail Broken { why: "cannot start $path" } }
+    defer child.abort()
+    let chrome = find(dir, until)?
+    let line = chrome.first_page(until)?
+    let p = Page { line: move line, chrome: move chrome, url: "http://127.0.0.1:${switch.port.load(.Acquire)}/" }
+    let r = try { p.begin(view)?; play(mut p, name, switch)?; p.run("1")? }
+    if r is .Err(e) { p.ok("runs to its end: ${e.why}", false) }
+    let Page { line, right, wrong, .. } = move p
+    say("$right right $wrong wrong; page errors ${line.bad.len()}")
+    let threw = false
+    for b in line.bad { say("  $b"); if b.contains("exceptionDetails") { threw = true } }
+    line.close()
+    wrong == 0 && !threw
+}
+
+priv fn Page.begin(mut p: Page, view: View) needs { Web } fails { Broken } {
+    let _ = p.cmd("Page.enable", "{}")?
+    let _ = p.cmd("Runtime.enable", "{}")?
+    let _ = p.cmd("Log.enable", "{}")?
+    p.size(view.wide, view.high, view.scale, view.mobile)?
+    let scheme = if view.light { "light" } else { "dark" }
+    let _ = p.cmd("Emulation.setEmulatedMedia", "{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"$scheme\"}]}")?
+    p.go()?
+}
+
+priv fn group(name: str, view: View) -> bool needs { Machine } fails { std.sys.IoError } {
+    let site = Site.read("site")?
+    let dir = std.test.TempDir.with_prefix("scrawl-check-")?
+    let r = try trial(name, view, site, dir.path())
+    // Chrome may still be writing its profile for a moment.
+    wait(200)
+    std.sys.Fs.remove_tree(dir.path()) ?? ()
+    std.test.TempDir.close(move dir) ?? ()
+    match move r { .Ok(good) => good, .Err(e) => { say(e.why); false } }
+}
+
+priv fn view_of(name: str) -> View {
+    match name {
+        "touch" => View { wide: 390.0, high: 844.0, scale: 2.0, mobile: true },
+        "touch-pad" => View { wide: 1180.0, high: 820.0, scale: 2.0, mobile: true },
+        "board" => View { high: 860.0, scale: 2.0 },
+        "dark" => View { high: 860.0, scale: 2.0, light: false },
+        "phone" => View { wide: 390.0, high: 844.0, scale: 2.0, mobile: true },
+        _ => View {},
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let good = try { args.len() == 1 && group(args[0], view_of(args[0]))? } catch {
+            std.sys.IoError { path, .. } => { say("cannot use $path"); false },
+        }
+        if good { 0 } else { 1 }
+    }
+}

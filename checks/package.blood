@@ -1,0 +1,6 @@
+/// Tries the built site in a headless Chrome. `./check.sh` builds and runs it.
+Package {
+    name: "checks"
+    entry: "checks.main"
+    deps: [Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
+}

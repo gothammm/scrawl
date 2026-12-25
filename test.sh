@@ -3,4 +3,4 @@
 set -eu
 cd "$(dirname "$0")"
 ulimit -s 65520
-blood test --release "$@"
+blood test scrawl --release "$@"

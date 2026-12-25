@@ -1,0 +1,113 @@
+/// Fingers on a phone and on a tablet.
+namespace checks
+
+priv fn Page.fingers(mut p: Page, kind: str, at: [(i64, i64)]) needs { Web } fails { Broken } {
+    let points = ""
+    for i in 0..at.len() {
+        if i > 0 { points.push(",") }
+        points.push("{\"x\":${at[i].0},\"y\":${at[i].1},\"id\":$i,\"force\":0.5}")
+    }
+    let _ = p.cmd("Input.dispatchTouchEvent", "{\"type\":\"$kind\",\"touchPoints\":[$points]}")?
+}
+
+priv fn Page.swipe(mut p: Page, a: (i64, i64), b: (i64, i64)) needs { Web } fails { Broken } {
+    p.fingers("touchStart", [a])?
+    for i in 1i64..=8 { p.fingers("touchMove", [(a.0 + (b.0 - a.0) * i / 8, a.1 + (b.1 - a.1) * i / 8)])? }
+    p.fingers("touchEnd", [])?
+}
+
+priv fn Page.tap(mut p: Page, at: (i64, i64)) needs { Web } fails { Broken } {
+    p.fingers("touchStart", [at])?
+    p.fingers("touchEnd", [])?
+}
+
+/// Taps the middle of what `query` finds.
+priv fn Page.tap_on(mut p: Page, query: str) needs { Web } fails { Broken } {
+    let at = p.get<Vec<f64>>("(r=>[r.x+r.width/2,r.y+r.height/2])(document.querySelector(${quote(query)}).getBoundingClientRect())")?
+    p.tap((at[0].to_i64(), at[1].to_i64()))?
+    wait(120)
+}
+
+pub fn touch(mut p: Page, small: bool) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broken } {
+    let wide: i64 = if small { 390 } else { 1180 }
+    let high: i64 = if small { 844 } else { 820 }
+    let on = if small { "phone" } else { "pad" }
+    let o: i64 = if small { 0 } else { 350 }
+    wait(200)
+    p.shot("${on}_welcome")?
+    p.tap_on("#tools [data-do=rectangle]")?
+    p.swipe((60 + o, 200), (200 + o, 300))?
+    let e = p.shapes()?
+    p.ok("touch draws", e.len() == 1 && near(e[0].width, 140.0, 3.0))
+    p.shot("${on}_box")?
+    p.swipe((130 + o, 250), (180 + o, 350))?
+    e = p.shapes()?
+    p.ok("touch moves", near(nth(e, 0)?.width, 140.0, 3.0) && nth(e, 0)?.y > 250.0)
+    p.swipe((252 + o, 402), (300 + o, 450))?
+    e = p.shapes()?
+    p.ok("touch resizes", nth(e, 0)?.width > 160.0)
+
+    p.fingers("touchStart", [(150 + o, 500)])?
+    p.fingers("touchStart", [(150 + o, 500), (250 + o, 500)])?
+    for i in 1i64..=8 { p.fingers("touchMove", [(150 + o - i * 6, 500), (250 + o + i * 6, 500)])? }
+    p.fingers("touchEnd", [])?
+    wait(100)
+    let zoom = p.get<u64>("parseInt(document.getElementById('zoom').textContent)")?
+    p.ok("pinch zooms", zoom > 150)
+    e = p.shapes()?
+    p.ok("pinch draws nothing", e.len() == 1)
+    let hidden = p.hidden("#panel")?
+    p.ok("pinch keeps selection", !hidden)
+    p.shot("${on}_pinch")?
+    p.tap_on("[data-do=\"zoom-reset\"]")?
+    p.tap_on("[data-do=\"zoom-fit\"]")?
+
+    let middle = (wide / 2, high / 2)
+    p.act("select-all")?
+    wait(500)
+    if small {
+        p.tap_on("#style-button")?
+        wait(150)
+        p.shot("${on}_style")?
+        p.tap_on("#style-button")?
+    }
+    p.tap(middle)?
+    p.tap(middle)?
+    wait(300)
+    hidden = p.hidden("#words")?
+    p.ok("double tap writes", !hidden)
+    p.write("Hi there")?
+    p.shot("${on}_write")?
+    p.tap((wide - 30, high - 190))?
+    wait(200)
+    hidden = p.hidden("#words")?
+    p.ok("tap outside ends", hidden)
+    e = p.shapes()?
+    p.ok("words kept", e.any { q => (q.text.clone() ?? "") == "Hi there" })
+
+    p.tap_on("#tools [data-do=select]")?
+    p.fingers("touchStart", [middle])?
+    wait(700)
+    p.fingers("touchEnd", [])?
+    wait(200)
+    hidden = p.hidden("#context")?
+    p.ok("long press", !hidden)
+    p.shot("${on}_context")?
+    p.tap((wide - 20, 120))?
+    wait(150)
+    p.tap_on("#menu-button")?
+    p.shot("${on}_menu")?
+    p.tap((wide - 10, high / 2 + 100))?
+    wait(100)
+    p.press("[data-page=export]")?
+    wait(400)
+    p.shot("${on}_export")?
+    p.press("dialog[open] [data-close]")?
+    p.press("#main-menu [data-page=drawings]")?
+    wait(400)
+    p.shot("${on}_list")?
+    p.press("dialog[open] [data-close]")?
+    p.size(high.to_f64(), wide.to_f64(), 2.0, true)?
+    wait(300)
+    p.shot("${on}_turned")?
+}

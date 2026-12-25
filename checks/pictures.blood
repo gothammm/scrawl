@@ -1,0 +1,49 @@
+/// Takes the pictures in README.md from docs/example.scrawl: ./check.sh pictures
+namespace checks
+
+@derive(std.Json)
+priv struct Part { x: f64, y: f64, width: f64, height: f64, scale: f64 }
+
+priv fn Page.example(mut p: Page) needs { Web, std.sys.Fs } fails { Broken } {
+    let text = std.sys.Fs.read_text("docs/example.scrawl") ?? fail Broken { why: "cannot read docs/example.scrawl" }
+    let _ = p.cmd("Emulation.setScrollbarsHidden", "{\"hidden\":true}")?
+    p.drop_file(quote(text), "Allotment.scrawl", "")?
+    wait(900)
+    p.key("Escape")?
+    p.act("zoom-fit")?
+    wait(300)
+}
+
+priv fn Page.for_docs(mut p: Page, name: str, clip: str) needs { Web, std.sys.Fs } fails { Broken } {
+    wait(300)
+    p.picture("docs/$name.png", clip)?
+}
+
+/// Picks the first box of the example, which is fitted into the middle of the page.
+priv fn Page.pick_first(mut p: Page) needs { Web } fails { Broken } {
+    let zoom = p.get<f64>("parseInt(document.getElementById('zoom').textContent)/100")?
+    p.click(((720.0 + (75.0 - 450.0) * zoom).to_i64(), (430.0 + (85.0 - 260.0) * zoom).to_i64()))?
+}
+
+pub fn board(mut p: Page) needs { Web, std.sys.Fs } fails { Broken } {
+    p.example()?
+    p.pick_first()?
+    p.for_docs("board", "")?
+    p.key("Escape")?
+    wait(100)
+    p.press("[data-page=export]")?
+    wait(300)
+    let part = p.get<Part>("(({x,y,width,height})=>({x,y,width,height,scale:1}))(document.getElementById('export-dialog').getBoundingClientRect())")?
+    p.for_docs("export", std.json.encode(part))?
+}
+
+pub fn dark(mut p: Page) needs { Web, std.sys.Fs } fails { Broken } {
+    p.example()?
+    p.pick_first()?
+    p.for_docs("dark", "")?
+}
+
+pub fn phone(mut p: Page) needs { Web, std.sys.Fs } fails { Broken } {
+    p.example()?
+    p.for_docs("phone", "")?
+}

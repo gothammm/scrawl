@@ -1,0 +1,161 @@
+/// A headless Chrome and the debugging connection to it. All it takes and gives is JSON over a WebSocket.
+namespace checks
+
+pub bundle Web = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, http.HostLookup }
+
+/// Why a check cannot go on.
+pub struct Broken { why: str }
+
+/// One connection: to a page, or to the browser as a whole.
+pub linear struct Line { conn: http.WsConn, id: u64 = 0, until: u64, bad: Vec<str> }
+
+pub struct Chrome { address: str, browser: str }
+
+priv const MB: u64 = 1048576
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Target { target_id: str, @std.Json(rename: "type") kind: str }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Targets { target_infos: Vec<Target> }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Made { target_id: str }
+
+pub fn cut(text: str, most: u64) -> str {
+    if text.len() <= most { text.clone() } else { text[0..text.floor_char_boundary(most)].clone() }
+}
+
+pub fn wait(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
+
+/// Starts Chrome with an empty profile in `dir`. CHROME can name another one.
+pub fn start(dir: str) -> std.sys.IoChild needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let program = std.sys.Env.var("CHROME") ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    let args: Vec<str> = ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=$dir", "--no-first-run", "about:blank"]
+    std.sys.spawn_io(
+        std.sys.Command { program, args, cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 },
+        std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true },
+    )?
+}
+
+/// Chrome writes the port it took, and its own address there, into the profile.
+pub fn find(dir: str, until: u64) -> Chrome needs { std.sys.Fs, std.sys.Clock } fails { Broken } {
+    let from = std.sys.Clock.now()
+    while std.sys.Clock.now() < std.num.min(until, from + 15_000_000_000) {
+        let text = std.sys.Fs.read_text("$dir/DevToolsActivePort") ?? ""
+        let lines = text.lines()
+        if lines.len() >= 2 && lines[1].starts_with("/devtools/") {
+            return Chrome { address: "ws://127.0.0.1:${lines[0]}", browser: lines[1].clone() }
+        }
+        wait(50)
+    }
+    fail Broken { why: "Chrome did not start" }
+}
+
+pub fn Line.open(url: str, until: u64) -> Line needs { Web } fails { Broken } {
+    let config = http.WsDialConfig {
+        allow_insecure: true,
+        allow_private_ips: true,
+        client: http.WsClientConfig { max_frame_bytes: 256 * MB, max_message_bytes: 256 * MB },
+    }
+    let conn = try { http.WsConn.connect_with_roots(url, [], .None, config, tls.TrustStore.new())? } catch {
+        err => fail Broken { why: "cannot connect to $url: ${std.text.show(err)}" },
+    }
+    Line { conn: move conn, until, bad: [] }
+}
+
+pub fn Line.close(move l: Line) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let Line { conn, id: _, until: _, bad: _ } = move l
+    conn.abort()
+}
+
+/// Sends one command and gives its result as JSON. What the page reports in between is kept in `bad` when it is an error.
+pub fn Line.cmd(mut l: Line, method: str, params: str) -> str needs { Web } fails { Broken } {
+    l.id += 1
+    let text = "{\"id\":${l.id},\"method\":\"$method\",\"params\":$params}"
+    try { l.conn.send_text(text, l.until)? } catch { err => fail Broken { why: "$method: ${std.text.show(err)}" } }
+    loop {
+        let event = try { l.conn.next_event(l.until)? } catch {
+            err => fail Broken { why: "no answer to $method ${cut(params, 200)}: ${std.text.show(err)}" },
+        }
+        match move event {
+            .None => fail Broken { why: "the browser closed the connection at $method" },
+            .Some(.Message(.Text(m))) => {
+                let got = try { l.take(m)? } catch { std.json.Bad { .. } => fail Broken { why: "not JSON: ${cut(m, 200)}" }, Broken { why } => fail Broken { why: why.clone() } }
+                if got is .Some(result) { return result.clone() }
+            },
+            .Some(_) => (),
+        }
+    }
+}
+
+/// The result, when `m` is the answer to the last command.
+priv fn Line.take(mut l: Line, m: str) -> Option<str> fails { Broken, std.json.Bad } {
+    let c = std.json.Cursor.new(m)
+    if c.opt_u64("id")? is .Some(id) {
+        if id != l.id { return .None }
+        if c.opt_field("error")? is .Some(e) { fail Broken { why: std.bytes.to_str(e.raw()?) ?? "" } }
+        return .Some(std.bytes.to_str(c.field("result")?.raw()?) ?? "")
+    }
+    let method = c.str_or("method", "")?
+    let error = method == "Runtime.exceptionThrown"
+        || (method == "Log.entryAdded" && c.field("params")?.field("entry")?.str_or("level", "")? == "error")
+    if error { l.bad.push(cut(m, 900)) }
+    .None
+}
+
+/// Runs JavaScript in the page, waits for what it promises, and gives the value as JSON.
+pub fn Line.ask(mut l: Line, code: str) -> str needs { Web } fails { Broken } {
+    let r = l.cmd("Runtime.evaluate", "{\"expression\":${std.json.encode(code)},\"returnByValue\":true,\"awaitPromise\":true,\"userGesture\":true}")?
+    try {
+        let c = std.json.Cursor.new(r)
+        if c.opt_field("exceptionDetails")? is .Some(e) {
+            fail Broken { why: "${cut(code, 120)}: ${cut(std.bytes.to_str(e.raw()?) ?? "", 500)}" }
+        }
+        match c.field("result")?.opt_field("value")? {
+            .Some(v) => std.bytes.to_str(v.raw()?) ?? "",
+            .None => "null",
+        }
+    } catch {
+        std.json.Bad { .. } => fail Broken { why: "not JSON: ${cut(r, 200)}" },
+        Broken { why } => fail Broken { why: why.clone() },
+    }
+}
+
+/// Reads JSON into the type that is asked for.
+pub fn read<T: std.Json>(text: str) -> T fails { Broken } {
+    try { std.json.decode<T>(text)? } catch { err => fail Broken { why: "${err.format()} in ${cut(text, 300)}" } }
+}
+
+/// The page that Chrome opens with.
+pub fn Chrome.first_page(c: Chrome, until: u64) -> Line needs { Web } fails { Broken } {
+    let l = Line.open("${c.address}${c.browser}", until)?
+    let r = try l.cmd("Target.getTargets", "{}")
+    l.close()
+    let all = read<Targets>(match move r { .Ok(v) => v, .Err(e) => fail e })?
+    for t in all.target_infos {
+        if t.kind == "page" { return c.page(t.target_id, until)? }
+    }
+    fail Broken { why: "Chrome has no page" }
+}
+
+pub fn Chrome.page(c: Chrome, id: str, until: u64) -> Line needs { Web } fails { Broken } {
+    Line.open("${c.address}/devtools/page/$id", until)?
+}
+
+/// Opens another window on `url` and gives its id.
+pub fn Chrome.new_page(c: Chrome, url: str, until: u64) -> str needs { Web } fails { Broken } {
+    let r = c.tell("Target.createTarget", "{\"url\":${std.json.encode(url)}}", until)?
+    read<Made>(r)?.target_id.clone()
+}
+
+/// Sends one command to the browser as a whole.
+pub fn Chrome.tell(c: Chrome, method: str, params: str, until: u64) -> str needs { Web } fails { Broken } {
+    let l = Line.open("${c.address}${c.browser}", until)?
+    let r = try l.cmd(method, params)
+    l.close()
+    match move r { .Ok(v) => v, .Err(e) => fail e }
+}

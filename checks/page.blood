@@ -1,0 +1,297 @@
+/// The page as someone uses it: mouse, keys and fingers go in, pictures and the kept drawing come out.
+namespace checks
+
+pub const NONE: u64 = 0
+pub const ALT: u64 = 1
+pub const CTRL: u64 = 2
+pub const META: u64 = 4
+pub const SHIFT: u64 = 8
+
+pub struct View { wide: f64 = 1440.0, high: f64 = 900.0, scale: f64 = 1.0, light: bool = true, mobile: bool = false }
+
+pub linear struct Page {
+    line: Line,
+    chrome: Chrome,
+    url: str,
+    held: bool = false,
+    right: u64 = 0,
+    wrong: u64 = 0,
+    /// The last thing that was read from the page, printed when a check is wrong.
+    seen: str = "",
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Tie { element_id: str }
+
+/// What the checks look at in a shape of the file.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Shape {
+    id: str,
+    @std.Json(rename: "type") kind: str,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    @std.Json(default) angle: f64,
+    @std.Json(default) is_deleted: bool,
+    @std.Json(default) locked: bool,
+    @std.Json(default) group_ids: Vec<str>,
+    @std.Json(default) points: Vec<Vec<f64>>,
+    stroke_color: Option<str>,
+    text: Option<str>,
+    original_text: Option<str>,
+    container_id: Option<str>,
+    frame_id: Option<str>,
+    link: Option<str>,
+    name: Option<str>,
+    end_arrowhead: Option<str>,
+    start_binding: Option<Tie>,
+    end_binding: Option<Tie>,
+}
+
+@derive(std.Json)
+priv struct Drawing { @std.Json(default) elements: Vec<Shape> }
+
+@derive(std.Json)
+priv struct Picture { data: str }
+
+pub fn near(a: f64, b: f64, most: f64) -> bool { (a - b).abs() <= most }
+
+pub fn quote(text: str) -> str { std.json.encode(text) }
+
+/// The shape at `i`; a check that asks for one that is missing ends there.
+pub fn nth(all: Vec<Shape>, i: u64) -> view Shape from { all } fails { Broken } {
+    match all.get_view(i) { .Some(s) => s, .None => fail Broken { why: "no shape number $i, only ${all.len()}" } }
+}
+
+pub fn last(all: Vec<Shape>) -> view Shape from { all } fails { Broken } {
+    if all.is_empty() { fail Broken { why: "no shapes" } }
+    nth(all, all.len() - 1)?
+}
+
+pub fn first(all: Vec<Shape>, kind: str) -> view Shape from { all } fails { Broken } {
+    for i in 0..all.len() { if all[i].kind == kind { return nth(all, i)? } }
+    fail Broken { why: "no $kind" }
+}
+
+/// Where a line ends, from its start.
+pub fn Shape.tip(s: Shape) -> (f64, f64) fails { Broken } {
+    if s.points.is_empty() { fail Broken { why: "${s.kind} without points" } }
+    let p: view Vec<f64> = s.points[s.points.len() - 1]
+    if p.len() < 2 { fail Broken { why: "a point without y" } }
+    (p[0], p[1])
+}
+
+pub fn Page.cmd(mut p: Page, method: str, params: str) -> str needs { Web } fails { Broken } { p.line.cmd(method, params)? }
+
+/// Runs JavaScript in the page and reads its value.
+pub fn Page.get<T: std.Json>(mut p: Page, code: str) -> T needs { Web } fails { Broken } {
+    p.seen = p.line.ask(code)?
+    read<T>(p.seen)?
+}
+
+pub fn Page.run(mut p: Page, code: str) needs { Web } fails { Broken } { let _ = p.line.ask(code)? }
+
+pub fn Page.ok(mut p: Page, name: str, good: bool) needs { std.sys.Stdio } {
+    if good { p.right += 1 } else {
+        p.wrong += 1
+        say("  WRONG $name; last read ${cut(p.seen, 1200)}")
+    }
+}
+
+pub fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n") ?? () }
+
+pub fn Page.size(mut p: Page, wide: f64, high: f64, scale: f64, mobile: bool) needs { Web } fails { Broken } {
+    let _ = p.cmd("Emulation.setDeviceMetricsOverride", "{\"width\":$wide,\"height\":$high,\"deviceScaleFactor\":$scale,\"mobile\":$mobile}")?
+    let _ = p.cmd("Emulation.setTouchEmulationEnabled", "{\"enabled\":$mobile}")?
+}
+
+/// Loads the page and waits until it can be used, or says that it cannot.
+pub fn Page.go(mut p: Page) needs { Web } fails { Broken } {
+    let _ = p.cmd("Page.navigate", "{\"url\":${quote(p.url)}}")?
+    let ready = false
+    for _i in 0..50 {
+        wait(100)
+        let r = try p.line.ask("document.documentElement.dataset.ready==='true'||document.getElementById('problem')?.hidden===false")
+        if r is .Ok(v) && v == "true" { ready = true; break }
+    }
+    if !ready { fail Broken { why: "the page did not get ready" } }
+    wait(150)
+}
+
+priv fn exact(at: (i64, i64)) -> (f64, f64) { (at.0.to_f64(), at.1.to_f64()) }
+
+priv fn Page.mouse_event(mut p: Page, kind: str, at: (f64, f64), button: str, buttons: u64, mods: u64, count: u64) needs { Web } fails { Broken } {
+    let _ = p.cmd("Input.dispatchMouseEvent", "{\"type\":\"$kind\",\"x\":${at.0},\"y\":${at.1},\"button\":\"$button\",\"buttons\":$buttons,\"clickCount\":$count,\"modifiers\":$mods}")?
+}
+
+pub fn Page.press_button(mut p: Page, at: (i64, i64), button: str, buttons: u64) needs { Web } fails { Broken } {
+    p.mouse_event("mousePressed", exact(at), button, buttons, NONE, 1)?
+}
+
+pub fn Page.release_button(mut p: Page, at: (i64, i64), button: str, buttons: u64) needs { Web } fails { Broken } {
+    p.mouse_event("mouseReleased", exact(at), button, buttons, NONE, 1)?
+}
+
+pub fn Page.wheel(mut p: Page, at: (i64, i64), dx: f64, dy: f64, mods: u64) needs { Web } fails { Broken } {
+    let _ = p.cmd("Input.dispatchMouseEvent", "{\"type\":\"mouseWheel\",\"x\":${at.0},\"y\":${at.1},\"deltaX\":$dx,\"deltaY\":$dy,\"modifiers\":$mods}")?
+}
+
+priv fn Page.down_with(mut p: Page, at: (i64, i64), mods: u64, count: u64) needs { Web } fails { Broken } {
+    p.mouse_event("mousePressed", exact(at), "left", 1, mods, count)?
+    p.held = true
+}
+
+priv fn Page.up_with(mut p: Page, at: (i64, i64), mods: u64, count: u64) needs { Web } fails { Broken } {
+    p.mouse_event("mouseReleased", exact(at), "left", 0, mods, count)?
+    p.held = false
+}
+
+priv fn Page.move_with(mut p: Page, at: (f64, f64), mods: u64) needs { Web } fails { Broken } {
+    if p.held { p.mouse_event("mouseMoved", at, "left", 1, mods, 1)? } else { p.mouse_event("mouseMoved", at, "none", 0, mods, 1)? }
+}
+
+pub fn Page.down(mut p: Page, at: (i64, i64)) needs { Web } fails { Broken } { p.down_with(at, NONE, 1)? }
+pub fn Page.up(mut p: Page, at: (i64, i64)) needs { Web } fails { Broken } { p.up_with(at, NONE, 1)? }
+pub fn Page.move_to(mut p: Page, at: (i64, i64)) needs { Web } fails { Broken } { p.move_with(exact(at), NONE)? }
+
+/// Moves with the left button down, when it was pressed with `press_button`.
+pub fn Page.drag_on(mut p: Page, at: (i64, i64)) needs { Web } fails { Broken } { p.mouse_event("mouseMoved", exact(at), "left", 1, NONE, 1)? }
+
+pub fn Page.click(mut p: Page, at: (i64, i64)) needs { Web } fails { Broken } {
+    p.move_to(at)?
+    p.down(at)?
+    p.up(at)?
+}
+
+pub fn Page.double(mut p: Page, at: (i64, i64)) needs { Web } fails { Broken } {
+    p.click(at)?
+    p.move_to(at)?
+    p.down_with(at, NONE, 2)?
+    p.up_with(at, NONE, 2)?
+}
+
+pub fn Page.drag(mut p: Page, points: [(i64, i64)]) needs { Web } fails { Broken } { p.drag_with(points, NONE, 6)? }
+
+pub fn Page.drag_with(mut p: Page, points: [(i64, i64)], mods: u64, steps: u64) needs { Web } fails { Broken } {
+    p.move_with(exact(points[0]), mods)?
+    p.down_with(points[0], mods, 1)?
+    for k in 1..points.len() {
+        let (x0, y0) = exact(points[k - 1])
+        let (x1, y1) = exact(points[k])
+        for s in 1..=steps {
+            let part = s.to_f64() / steps.to_f64()
+            p.move_with((x0 + (x1 - x0) * part, y0 + (y1 - y0) * part), mods)?
+        }
+    }
+    p.up_with(points[points.len() - 1], mods, 1)?
+}
+
+/// The name of the key itself, and its number.
+priv fn key_code(key: str) -> (str, u64) {
+    let b = key.byte(0)
+    if key.len() == 1 {
+        if b >= 97 && b <= 122 { return ("Key${std.bytes.to_str([b - 32]) ?? ""}", b.to_u64() - 32) }
+        if b >= 65 && b <= 90 { return ("Key$key", b.to_u64()) }
+        if b >= 48 && b <= 57 { return ("Digit$key", b.to_u64()) }
+    }
+    match key {
+        "'" => ("Quote", 39),
+        "/" => ("Slash", 47),
+        "?" => ("Slash", 63),
+        "Enter" => ("Enter", 13),
+        "Escape" => ("Escape", 27),
+        "Delete" => ("Delete", 46),
+        "Backspace" => ("Backspace", 8),
+        "ArrowLeft" => ("ArrowLeft", 37),
+        "ArrowUp" => ("ArrowUp", 38),
+        "ArrowRight" => ("ArrowRight", 39),
+        "ArrowDown" => ("ArrowDown", 40),
+        _ => (key.clone(), b.to_u64()),
+    }
+}
+
+pub fn Page.key(mut p: Page, key: str) needs { Web } fails { Broken } { p.chord(key, NONE)? }
+
+pub fn Page.chord(mut p: Page, key: str, mods: u64) needs { Web } fails { Broken } {
+    let (code, number) = key_code(key)
+    let what = "\"key\":${quote(key)},\"code\":\"$code\",\"windowsVirtualKeyCode\":$number,\"modifiers\":$mods"
+    let text = if key == "Enter" { ",\"text\":\"\\r\"" } else if key.len() == 1 && mods & (CTRL | META) == 0 { ",\"text\":${quote(key)}" } else { "" }
+    let _ = p.cmd("Input.dispatchKeyEvent", "{\"type\":\"keyDown\",$what$text}")?
+    let _ = p.cmd("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",$what}")?
+}
+
+pub fn Page.write(mut p: Page, text: str) needs { Web } fails { Broken } { let _ = p.cmd("Input.insertText", "{\"text\":${quote(text)}}")? }
+
+/// Does the command that a button with this name would.
+pub fn Page.act(mut p: Page, name: str) needs { Web } fails { Broken } {
+    p.run("(a=>{const b=document.createElement('button');b.dataset.do=a;document.body.append(b);b.click();b.remove()})(${quote(name)})")?
+}
+
+/// Clicks the first thing that `query` finds.
+pub fn Page.press(mut p: Page, query: str) needs { Web } fails { Broken } { p.run("document.querySelector(${quote(query)}).click()")? }
+
+pub fn Page.words(mut p: Page, query: str) -> str needs { Web } fails { Broken } { p.get<str>("document.querySelector(${quote(query)}).textContent")? }
+
+pub fn Page.count(mut p: Page, query: str) -> u64 needs { Web } fails { Broken } { p.get<u64>("document.querySelectorAll(${quote(query)}).length")? }
+
+pub fn Page.hidden(mut p: Page, query: str) -> bool needs { Web } fails { Broken } { p.get<bool>("document.querySelector(${quote(query)}).hidden")? }
+
+/// Whether it is there, not hidden, and takes up room.
+pub fn Page.shows(mut p: Page, query: str) -> bool needs { Web } fails { Broken } {
+    p.get<bool>("(e=>!!e&&!e.hidden&&e.getClientRects().length>0)(document.querySelector(${quote(query)}))")?
+}
+
+/// Drops a file on the page. `parts` is JavaScript for what is in it.
+pub fn Page.drop_file(mut p: Page, parts: str, name: str, kind: str) needs { Web } fails { Broken } {
+    p.run("(async()=>{const f=new File([$parts],${quote(name)},{type:${quote(kind)}});const d=new DataTransfer();d.items.add(f);dispatchEvent(new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}))})()")?
+}
+
+/// Takes a picture and writes it to `path`. `clip` is JSON for a part of the page, or empty for all of it.
+pub fn Page.picture(mut p: Page, path: str, clip: str) needs { Web, std.sys.Fs } fails { Broken } {
+    let part = if clip == "" { "" } else { ",\"clip\":$clip" }
+    let r = p.cmd("Page.captureScreenshot", "{\"format\":\"png\"$part}")?
+    save_base64(path, read<Picture>(r)?.data)?
+}
+
+pub fn Page.shot(mut p: Page, name: str) needs { Web, std.sys.Fs } fails { Broken } { p.picture("checks/out/$name.png", "")? }
+
+pub fn save_base64(path: str, data: str) needs { std.sys.Fs } fails { Broken } {
+    let bytes = try { std.enc.base64_decode_vec(data, .Standard)? } catch { std.Malformed { .. } => fail Broken { why: "not base64: $path" } }
+    save(path, bytes)?
+}
+
+pub fn save(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Broken } {
+    try { std.sys.Fs.write(path, bytes)? } catch { std.sys.IoError { .. } => fail Broken { why: "cannot write $path" } }
+}
+
+/// The text of the drawing that the page kept last, once it has had time to keep it.
+pub fn Page.file(mut p: Page) -> str needs { Web } fails { Broken } {
+    wait(640)
+    p.get<str>("new Promise(r=>{const q=indexedDB.open('scrawl',1);q.onsuccess=()=>{const g=q.result.transaction('drawings').objectStore('drawings').getAll();g.onsuccess=()=>{q.result.close();r(g.result.sort((a,b)=>b.time-a.time)[0]?.text??'{}')}}})")?
+}
+
+pub fn Page.shapes(mut p: Page) -> Vec<Shape> needs { Web } fails { Broken } {
+    let text = p.file()?
+    let drawing = read<Drawing>(text)?
+    drawing.elements.retain { s => !s.is_deleted }
+    drawing.elements
+}
+
+pub fn Page.box(mut p: Page, key: str, x: i64, y: i64) needs { Web } fails { Broken } { p.box_of(key, x, y, 120, 90)? }
+
+pub fn Page.box_of(mut p: Page, key: str, x: i64, y: i64, wide: i64, high: i64) needs { Web } fails { Broken } {
+    p.key(key)?
+    p.drag_with([(x, y), (x + wide, y + high)], NONE, 3)?
+}
+
+pub fn Page.clear(mut p: Page) needs { Web } fails { Broken } {
+    p.key("Escape")?
+    p.key("Escape")?
+    p.act("clear")?
+    p.act("stroke:#1e1e1e")?
+    p.act("back:#ffec99")?
+    p.act("fill:2")?
+}

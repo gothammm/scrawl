@@ -30,10 +30,10 @@ The drawing code in `app/` is written in Blood and compiles to WebAssembly. The 
 ./build.sh                # build the static site into site/
 ./check.sh                # try the built site in headless Chrome
 ./deploy.sh               # all of the above, then publish to gh-pages
-node checks/pictures.mjs  # retake the pictures above
+./check.sh pictures       # retake the pictures above
 ```
 
-You need the Blood compiler. The last three also need Chrome and Node 22.
+You need the Blood compiler. The last three also need Chrome.
 
 ## Licence
 

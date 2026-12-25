@@ -1,0 +1,87 @@
+/// A file as Excalidraw writes it, two windows on one drawing, and no connection.
+namespace checks
+
+/// With older and odd parts: deleted shapes, missing numbers, kinds we do not draw.
+const FILE: str = r##"(()=>{const base=o=>({angle:0,strokeColor:"#1e1e1e",backgroundColor:"transparent",fillStyle:"solid",strokeWidth:2,strokeStyle:"solid",roughness:1,opacity:100,groupIds:[],frameId:null,roundness:null,seed:1,version:3,versionNonce:5,isDeleted:false,boundElements:null,updated:1,link:null,locked:false,...o});
+return JSON.stringify({type:"excalidraw",version:2,source:"https://excalidraw.com",elements:[
+base({id:"A",type:"rectangle",x:100,y:100,width:200,height:100,roundness:{type:3},backgroundColor:"#ffc9c9",boundElements:[{type:"text",id:"T"},{type:"arrow",id:"R"}]}),
+base({id:"T",type:"text",x:150,y:137,width:100,height:25,text:"In a box",originalText:"In a box",fontSize:20,fontFamily:5,textAlign:"center",verticalAlign:"middle",containerId:"A",lineHeight:1.25,autoResize:true}),
+base({id:"B",type:"diamond",x:500,y:90,width:160,height:120,backgroundColor:"#a5d8ff",fillStyle:"cross-hatch",boundElements:[{type:"arrow",id:"R"}]}),
+base({id:"R",type:"arrow",x:305,y:150,width:190,height:0,points:[[0,0],[190,0]],startBinding:{elementId:"A",focus:0,gap:5},endBinding:{elementId:"B",focus:0,gap:5},startArrowhead:null,endArrowhead:"triangle",elbowed:false}),
+base({id:"L",type:"line",x:100,y:300,width:200,height:100,points:[[0,0],[100,100],[200,0],[0,0]],backgroundColor:"#b2f2bb",roundness:{type:2}}),
+base({id:"F",type:"frame",x:400,y:280,width:300,height:200,name:"My frame"}),
+base({id:"E",type:"ellipse",x:450,y:320,width:100,height:100,frameId:"F",angle:.5,strokeStyle:"dashed"}),
+base({id:"P",type:"freedraw",x:100,y:480,width:200,height:50,points:[[0,0],[40,30],[90,5],[150,45],[200,20]],pressures:[],simulatePressure:true}),
+base({id:"C",type:"text",x:760,y:100,width:200,height:60,text:"let x = 1;\nreturn x",originalText:"let x = 1;\nreturn x",fontSize:20,fontFamily:3,textAlign:"left",verticalAlign:"top",containerId:null}),
+base({id:"X",type:"embeddable",x:760,y:300,width:200,height:100,link:"https://example.org"}),
+base({id:"D",type:"rectangle",x:0,y:0,width:900,height:900,isDeleted:true}),
+base({id:"W",type:"rectangle",x:null,y:"zz",width:1e999,height:-50})],appState:{viewBackgroundColor:"#fffce8",gridSize:20},files:{}})})()"##
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Paper { view_background_color: str }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct WithPaper { app_state: Paper }
+
+/// What the second window shows, over a connection of its own.
+priv fn there(chrome: Chrome, id: str, until: u64, code: str) -> str needs { Web } fails { Broken } {
+    let l = chrome.page(id, until)?
+    let r = try l.ask(code)
+    l.close()
+    match move r { .Ok(v) => v, .Err(e) => fail e }
+}
+
+pub fn formats(mut p: Page, switch: Switch) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broken } {
+    p.drop_file(FILE, "real.excalidraw", "")?
+    wait(700)
+    let text = p.file()?
+    // A number that is not finite would be null in the file.
+    p.ok("numbers all good", !text.contains(r#""x":null"#) && !text.contains(r#""width":null"#))
+    p.ok("paper", read<WithPaper>(text)?.app_state.view_background_color == "#fffce8")
+    let e = p.shapes()?
+    p.ok("deleted left out", !e.any { q => q.width == 900.0 })
+    let box: str = first(e, "rectangle")?.id.clone()
+    p.ok("label", e.any { q => q.kind == "text" && (q.container_id.clone() ?? "") == box })
+    let tied = match first(e, "arrow")?.start_binding { .Some(t) => t.element_id == box, .None => false }
+    p.ok("tied", tied && (first(e, "arrow")?.end_arrowhead.clone() ?? "") == "triangle")
+    p.ok("frame name", (first(e, "frame")?.name.clone() ?? "") == "My frame")
+    p.shot("t6_file")?
+
+    let until = p.line.until
+    let id = p.chrome.new_page(p.url, until)?
+    wait(1500)
+    let name = there(p.chrome, id, until, "document.getElementById('name').textContent")?
+    p.ok("second window opens it", name == "\"real\"")
+    let _ = p.cmd("Page.bringToFront", "{}")?
+    wait(200)
+    p.act("clear")?
+    wait(1200)
+    let _ = p.chrome.tell("Target.activateTarget", "{\"targetId\":\"$id\"}", until)?
+    wait(500)
+    let empty = there(p.chrome, id, until, "!document.getElementById('welcome').hidden")?
+    p.ok("second window follows", empty == "true")
+    let _ = p.chrome.tell("Target.closeTarget", "{\"targetId\":\"$id\"}", until)?
+    let _ = p.cmd("Page.bringToFront", "{}")?
+    wait(200)
+
+    p.key("t")?
+    p.click((500, 300))?
+    wait(100)
+    p.write("Kept offline")?
+    p.key("Escape")?
+    wait(700)
+    p.run("navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>1)")?
+    wait(1200)
+    let _ = p.cmd("Network.enable", "{}")?
+    switch.off()
+    let reached = p.get<bool>("fetch('/none-'+Date.now(),{cache:'no-store'}).then(()=>true,()=>false)")?
+    p.ok("the server is really off", !reached)
+    p.go()?
+    let ready = p.get<bool>("document.documentElement.dataset.ready==='true'")?
+    p.ok("opens offline", ready)
+    e = p.shapes()?
+    p.ok("drawing offline", (last(e)?.text.clone() ?? "") == "Kept offline")
+    p.shot("t6_offline")?
+}
