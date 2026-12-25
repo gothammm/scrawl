@@ -1,0 +1,734 @@
+namespace scrawl
+
+// ── Helpers: these do what a person does ──
+
+priv fn close(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.6 }
+
+/// Moves the hand from one place to another while it is held down.
+priv fn stroke(mut w: World, ax: f64, ay: f64, bx: f64, by: f64, mods: u32) {
+    w.now += 1000.0
+    w.down(1, 0, ax, ay, 0.5, 0, mods)
+    for k in 1..6 {
+        let t = k.to_f64() / 5.0
+        let _ = w.drag(1, ax + (bx - ax) * t, ay + (by - ay) * t, 0.5, mods)
+    }
+    w.up(1, bx, by)
+}
+
+priv fn click(mut w: World, x: f64, y: f64, mods: u32) {
+    w.now += 1000.0
+    w.down(1, 0, x, y, 0.5, 0, mods)
+    w.up(1, x, y)
+}
+
+priv fn double_click(mut w: World, x: f64, y: f64) {
+    click(mut w, x, y, 0)
+    w.now += 100.0
+    w.down(1, 0, x, y, 0.5, 0, 0)
+    w.up(1, x, y)
+}
+
+/// A filled shape, drawn by hand.
+priv fn drawn(mut w: World, tool: str, x: f64, y: f64) -> u32 {
+    w.act("back:#a5d8ff")
+    w.act(tool)
+    stroke(mut w, x, y, x + 100.0, y + 80.0, 0)
+    w.shapes[w.count - 1].id
+}
+
+priv fn begun(mut w: World) {
+    w.begin(7)
+    w.camera.w = 1200.0
+    w.camera.h = 800.0
+}
+
+/// Everything that has to be true of a drawing, whatever was done to it. Gives the first thing that is not.
+priv fn World.fault(mut w: World) -> str {
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.id == 0 || s.id >= w.next_id { return "an id that was never given" }
+        if w.find(s.id) != i { return "an id that is there twice" }
+        if i > 0 && w.shapes[i - 1].z > s.z { return "shapes out of order" }
+        for v in [s.x, s.y, s.w, s.h, s.angle, s.z] {
+            if !(std.f64.abs(v) < 1000000000.0) { return "a number out of bounds" }
+        }
+        if s.w < 0.0 || s.h < 0.0 { return "a size below nothing" }
+        if s.points.at.to_u64() + s.points.len.to_u64() > w.points_len { return "points that are not there" }
+        if s.text.at.to_u64() + s.text.len.to_u64() > w.letters_len { return "letters that are not there" }
+        if s.kind == ARROW || s.kind == LINE || s.kind == DRAW {
+            if s.points.len == 0 { return "a line without points" }
+        }
+        if s.label != 0 {
+            let t = w.find(s.label)
+            if t == MANY { return "a label that is gone" }
+            if w.shapes[t].inside != s.id { return "a label that belongs to another" }
+        }
+        if s.inside != 0 {
+            let h = w.find(s.inside)
+            if h == MANY { return "words in a shape that is gone" }
+            if w.shapes[h].label != s.id { return "words that their shape does not know" }
+        }
+        if s.frame != 0 {
+            let f = w.find(s.frame)
+            if f == MANY || w.shapes[f].kind != FRAME { return "a frame that is gone" }
+        }
+        if s.start.to != 0 && w.find(s.start.to) == MANY { return "an arrow from nowhere" }
+        if s.end.to != 0 && w.find(s.end.to) == MANY { return "an arrow to nowhere" }
+        if s.doomed { return "a shape that was left half erased" }
+    }
+    ""
+}
+
+// ── Steps ──
+
+test "a drawing begins empty and undoes a step" {
+    let w = World {}
+    w.begin(7)
+    let i = w.add(Shape { kind: RECT, w: 100.0, h: 50.0 })
+    assert i == 0 && w.count == 1
+    assert w.commit()
+    assert !w.commit()
+    w.undo()
+    assert w.count == 0
+    w.redo()
+    assert w.count == 1 && w.shapes[0].w == 100.0
+}
+
+test "a new step forgets what could be done again" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    w.undo()
+    let _ = drawn(mut w, "ellipse", 100.0, 100.0)
+    w.redo()
+    assert w.count == 1 && w.shapes[0].kind == ELLIPSE
+}
+
+// ── The hand ──
+
+test "a shape is drawn, moved, resized and turned" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 200.0, 200.0)
+    assert close(w.shapes[0].w, 100.0) && close(w.shapes[0].h, 80.0) && w.shapes[0].on && w.tool == SELECT
+    stroke(mut w, 250.0, 240.0, 350.0, 290.0, 0)
+    assert close(w.shapes[0].x, 300.0) && close(w.shapes[0].y, 250.0)
+    // From its corner, and then with its proportions kept.
+    stroke(mut w, 403.0, 333.0, 503.0, 413.0, 0)
+    assert close(w.shapes[0].w, 200.0) && close(w.shapes[0].h, 160.0) && close(w.shapes[0].x, 300.0)
+    stroke(mut w, 503.0, 413.0, 603.0, 413.0, SHIFT)
+    assert w.shapes[0].w > 220.0
+    assert std.f64.abs(w.shapes[0].w / w.shapes[0].h - 1.25) < 0.01
+    let f = w.handles()
+    assert f.any
+    w.undo()
+    w.undo()
+    w.undo()
+    assert w.count == 1 && close(w.shapes[0].x, 200.0) && close(w.shapes[0].w, 100.0)
+}
+
+test "a shape drawn backwards has a size above nothing" {
+    let w = World {}
+    begun(mut w)
+    w.act("diamond")
+    stroke(mut w, 400.0, 300.0, 300.0, 200.0, 0)
+    assert w.count == 1 && close(w.shapes[0].x, 300.0) && close(w.shapes[0].w, 100.0)
+    assert w.fault() == ""
+}
+
+test "a click with a tool draws nothing" {
+    let w = World {}
+    begun(mut w)
+    for tool in ["rectangle", "ellipse", "diamond", "frame"] {
+        w.act(tool)
+        click(mut w, 300.0, 300.0, 0)
+    }
+    assert w.count == 0
+}
+
+test "alt copies while dragging, and a click chooses what is on top" {
+    let w = World {}
+    begun(mut w)
+    let a = drawn(mut w, "rectangle", 200.0, 200.0)
+    stroke(mut w, 250.0, 240.0, 550.0, 240.0, ALT)
+    assert w.count == 2
+    let b = drawn(mut w, "ellipse", 200.0, 200.0)
+    w.act("escape")
+    click(mut w, 250.0, 240.0, 0)
+    assert w.shapes[w.find(b)].on && !w.shapes[w.find(a)].on
+    click(mut w, 600.0, 240.0, SHIFT)
+    assert w.selected().len() == 2
+}
+
+test "what is locked stays where it is" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 200.0, 200.0)
+    w.act("lock")
+    stroke(mut w, 250.0, 240.0, 350.0, 290.0, 0)
+    assert close(w.shapes[0].x, 200.0) && w.selected().len() == 0
+    w.act("unlock-all")
+    stroke(mut w, 250.0, 240.0, 350.0, 290.0, 0)
+    assert close(w.shapes[0].x, 300.0)
+}
+
+test "the eraser takes words along, and can be undone" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 200.0, 200.0)
+    w.act("write")
+    w.write("in it")
+    w.stop_writing()
+    assert w.count == 2
+    w.act("eraser")
+    stroke(mut w, 150.0, 240.0, 350.0, 240.0, 0)
+    assert w.count == 0
+    w.undo()
+    assert w.count == 2 && w.fault() == ""
+}
+
+test "two fingers move and zoom, and draw nothing" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 200.0, 200.0)
+    w.act("pen")
+    w.down(1, 1, 400.0, 400.0, 0.5, 0, 0)
+    let _ = w.drag(1, 405.0, 400.0, 0.5, 0)
+    w.down(2, 1, 500.0, 400.0, 0.5, 0, 0)
+    let _ = w.drag(2, 600.0, 400.0, 0.5, 0)
+    w.up(2, 600.0, 400.0)
+    w.up(1, 405.0, 400.0)
+    assert w.count == 1 && w.camera.zoom > 1.5
+    w.down(1, 1, 400.0, 400.0, 0.5, 0, 0)
+    let _ = w.drag(1, 450.0, 420.0, 0.5, 0)
+    w.up(1, 450.0, 420.0)
+    assert w.count == 2 && w.shapes[1].kind == DRAW
+}
+
+// ── Groups, order and arranging ──
+
+test "groups are chosen whole, open with a double click, and nest" {
+    let w = World {}
+    begun(mut w)
+    let a = drawn(mut w, "rectangle", 100.0, 100.0)
+    let b = drawn(mut w, "rectangle", 300.0, 100.0)
+    let c = drawn(mut w, "rectangle", 500.0, 100.0)
+    w.act("escape")
+    click(mut w, 150.0, 140.0, 0)
+    click(mut w, 350.0, 140.0, SHIFT)
+    w.act("group")
+    w.act("escape")
+    click(mut w, 150.0, 140.0, 0)
+    assert w.selected().len() == 2
+    click(mut w, 550.0, 140.0, SHIFT)
+    w.act("group")
+    w.act("escape")
+    click(mut w, 550.0, 140.0, 0)
+    assert w.selected().len() == 3
+    double_click(mut w, 150.0, 140.0)
+    assert w.shapes[w.find(a)].on && w.shapes[w.find(b)].on && !w.shapes[w.find(c)].on
+    w.act("select-all")
+    w.act("ungroup")
+    w.act("select-all")
+    w.act("ungroup")
+    w.act("escape")
+    w.act("escape")
+    click(mut w, 150.0, 140.0, 0)
+    assert w.selected().len() == 1
+}
+
+test "shapes move up and down in the pile" {
+    let w = World {}
+    begun(mut w)
+    let a = drawn(mut w, "rectangle", 100.0, 100.0)
+    let b = drawn(mut w, "rectangle", 120.0, 120.0)
+    let c = drawn(mut w, "rectangle", 140.0, 140.0)
+    w.act("to-back")
+    assert w.find(c) == 0 && w.find(a) == 1 && w.find(b) == 2
+    w.act("forward")
+    assert w.find(a) == 0 && w.find(c) == 1
+    w.act("to-front")
+    assert w.find(c) == 2
+    w.act("backward")
+    assert w.find(c) == 1 && w.fault() == ""
+}
+
+test "aligning, spreading and flipping" {
+    let w = World {}
+    begun(mut w)
+    let a = drawn(mut w, "rectangle", 100.0, 100.0)
+    let b = drawn(mut w, "ellipse", 210.0, 200.0)
+    let c = drawn(mut w, "diamond", 600.0, 300.0)
+    w.act("select-all")
+    w.act("spread-across")
+    assert close(w.shapes[w.find(b)].x, 350.0)
+    w.act("align-top")
+    assert close(w.shapes[w.find(b)].y, 100.0) && close(w.shapes[w.find(c)].y, 100.0)
+    w.act("flip-across")
+    assert close(w.shapes[w.find(a)].x, 600.0) && close(w.shapes[w.find(c)].x, 100.0)
+}
+
+test "copies keep to themselves" {
+    let w = World {}
+    begun(mut w)
+    let a = drawn(mut w, "rectangle", 100.0, 100.0)
+    w.act("branch-right")
+    assert w.count == 3
+    w.act("select-all")
+    w.act("group")
+    w.act("duplicate")
+    assert w.count == 6 && w.fault() == ""
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.kind == ARROW && s.on { assert s.start.to != a && w.shapes[w.find(s.start.to)].on }
+        if s.on { assert s.groups[0] != w.shapes[w.find(a)].groups[0] }
+    }
+}
+
+// ── Arrows ──
+
+test "an arrow holds on to shapes and lets go when they are gone" {
+    let w = World {}
+    begun(mut w)
+    let a = drawn(mut w, "rectangle", 100.0, 100.0)
+    let b = drawn(mut w, "ellipse", 500.0, 100.0)
+    w.act("arrow")
+    stroke(mut w, 150.0, 140.0, 550.0, 140.0, 0)
+    let k = w.count - 1
+    let s = w.shapes[k]
+    assert s.kind == ARROW && s.start.to == a && s.end.to == b
+    // It stops at the edges.
+    let p = w.points_at(s)
+    assert p[0].x > 199.0 && p[0].x < 215.0 && p[p.len() - 1].x > 485.0 && p[p.len() - 1].x < 501.0
+    w.act("escape")
+    stroke(mut w, 550.0, 140.0, 550.0, 440.0, 0)
+    let q = w.points_at(w.shapes[k])
+    assert q[q.len() - 1].y > 300.0
+    w.act("delete")
+    assert w.shapes[w.count - 1].end.to == 0 && w.shapes[w.count - 1].start.to == a && w.fault() == ""
+}
+
+test "square arrows only go across and down, and around shapes" {
+    let left = between(0.0, 0.0, 100.0, 100.0)
+    let right = between(300.0, 200.0, 400.0, 300.0)
+    for out in 0..4 {
+        for into in 0..4 {
+            let sides: [Point; 4] = [pt(100.0, 50.0), pt(50.0, 100.0), pt(0.0, 50.0), pt(50.0, 0.0)]
+            let from = sides[out]
+            let to = pt(sides[into].x + 300.0, sides[into].y + 200.0)
+            let path = route(from, left, out.to_u32(), to, right, into.to_u32())
+            assert path.len() >= 2
+            assert distance(path[0], from) < 0.01 && distance(path[path.len() - 1], to) < 0.01
+            for i in 1..path.len() {
+                let a = path[i - 1]
+                let b = path[i]
+                assert std.f64.abs(a.x - b.x) < 0.01 || std.f64.abs(a.y - b.y) < 0.01
+                for shape in [left, right] {
+                    let m = mix(a, b, 0.5)
+                    assert !(m.x > shape.x0 + 1.0 && m.x < shape.x1 - 1.0 && m.y > shape.y0 + 1.0 && m.y < shape.y1 - 1.0)
+                }
+            }
+        }
+    }
+}
+
+test "a line is made from click to click" {
+    let w = World {}
+    begun(mut w)
+    w.act("line")
+    click(mut w, 100.0, 100.0, 0)
+    let _ = w.drag(1, 200.0, 100.0, 0.0, 0)
+    click(mut w, 200.0, 100.0, 0)
+    let _ = w.drag(1, 200.0, 200.0, 0.0, 0)
+    click(mut w, 200.0, 200.0, 0)
+    w.act("escape")
+    assert w.count == 1 && w.shapes[0].points.len == 3 && w.fault() == ""
+}
+
+// ── Words ──
+
+test "lines break between words, and within a word that is too long" {
+    let w = World {}
+    w.begin(7)
+    // Letters that were not measured yet are 0.55 wide, so these are 5.5.
+    let rows = w.rows("one two  three", 0, 10.0, 40.0)
+    assert rows.len() == 2 && rows[0].to == 7 && rows[1].from == 9
+    let long = w.rows("abcdefghij", 0, 10.0, 22.5)
+    assert long.len() == 3 && long[0].to == 4
+    let kept = w.rows("a\n\nb", 0, 10.0, 0.0)
+    assert kept.len() == 3 && kept[1].from == kept[1].to
+    assert w.rows("", 0, 10.0, 40.0).len() == 1
+}
+
+test "a shape grows with its words, and they go with it" {
+    let w = World {}
+    begun(mut w)
+    let a = drawn(mut w, "rectangle", 200.0, 200.0)
+    w.act("write")
+    w.write("these are far too many words for a box as small as this one is, so it has to grow")
+    w.stop_writing()
+    let i = w.find(a)
+    assert w.shapes[i].h > 100.0 && w.shapes[i].label != 0
+    let t = w.find(w.shapes[i].label)
+    let before = w.shapes[t].x - w.shapes[i].x
+    w.act("jump-right")
+    assert close(w.shapes[t].x - w.shapes[i].x, before)
+    w.act("write")
+    w.write("  ")
+    w.stop_writing()
+    assert w.count == 1 && w.shapes[w.find(a)].label == 0
+}
+
+test "letters are measured once, and text is set anew" {
+    let w = World {}
+    begun(mut w)
+    w.act("text")
+    click(mut w, 300.0, 300.0, 0)
+    w.write("aa")
+    let before = w.shapes[0].w
+    let wide: Vec<f32> = []
+    for _ in 0..w.wanted_len { wide.push(1.0) }
+    w.measured(wide)
+    assert w.wanted_len == 0 && w.shapes[0].w > before
+    w.write("aaa")
+    assert w.wanted_len == 0
+    w.stop_writing()
+    assert w.count == 1
+}
+
+/// Does what the page does when it is asked how wide letters are.
+priv fn measure(mut w: World) {
+    let wide: Vec<f32> = []
+    for _ in 0..w.wanted_len { wide.push(0.7) }
+    w.measured(wide)
+}
+
+test "words are one step and are saved, even when letters are measured while they are written" {
+    let w = World {}
+    begun(mut w)
+    w.act("text")
+    click(mut w, 300.0, 300.0, 0)
+    assert w.undo_to == w.undo_from
+    w.write("he")
+    w.unsaved = false
+    w.write("hey")
+    measure(mut w)
+    assert w.unsaved
+    w.stop_writing()
+    assert w.undo_to - w.undo_from == 1
+    w.undo()
+    assert w.count == 0
+    w.redo()
+    assert w.count == 1 && w.shapes[0].text.len == 3 && w.fault() == ""
+    // And so are words that are changed.
+    w.write_on(0)
+    w.write("hey you")
+    measure(mut w)
+    w.stop_writing()
+    w.undo()
+    assert w.shapes[0].text.len == 3
+    w.redo()
+    assert w.shapes[0].text.len == 7 && w.fault() == ""
+}
+
+test "measuring letters while a shape is moved keeps the step" {
+    let w = World {}
+    begun(mut w)
+    w.paste_text("some words", 600.0, 600.0)
+    let a = drawn(mut w, "rectangle", 200.0, 200.0)
+    w.down(1, 0, 250.0, 240.0, 0.5, 0, 0)
+    let _ = w.drag(1, 350.0, 240.0, 0.5, 0)
+    measure(mut w)
+    let _ = w.drag(1, 450.0, 240.0, 0.5, 0)
+    w.up(1, 450.0, 240.0)
+    assert close(w.shapes[w.find(a)].x, 400.0)
+    w.undo()
+    assert close(w.shapes[w.find(a)].x, 200.0) && w.fault() == ""
+}
+
+test "a text stays selected while it is resized" {
+    let w = World {}
+    begun(mut w)
+    w.paste_text("some words", 600.0, 400.0)
+    let _ = drawn(mut w, "rectangle", 200.0, 200.0)
+    click(mut w, 600.0, 400.0, 0)
+    let s = w.shapes[0]
+    assert s.on
+    stroke(mut w, s.x + s.w + 6.0, s.y + s.h + 6.0, s.x + s.w + 86.0, s.y + s.h + 46.0, 0)
+    assert w.shapes[0].on && w.shapes[0].size > 30.0
+    let t = w.shapes[0]
+    stroke(mut w, t.x + t.w + 6.0, t.y + t.h * 0.5, t.x + t.w - 60.0, t.y + t.h * 0.5, 0)
+    assert w.shapes[0].on && !w.shapes[0].fit
+}
+
+// ── Frames ──
+
+test "a frame takes shapes along, and lets them stay when it is gone" {
+    let w = World {}
+    begun(mut w)
+    let a = drawn(mut w, "rectangle", 200.0, 200.0)
+    w.act("frame")
+    stroke(mut w, 150.0, 150.0, 450.0, 450.0, 0)
+    let f = w.shapes[w.find(a)].frame
+    assert f != 0
+    w.act("escape")
+    // By its edge.
+    stroke(mut w, 150.0, 400.0, 250.0, 400.0, 0)
+    assert close(w.shapes[w.find(a)].x, 300.0)
+    // Out of it.
+    click(mut w, 350.0, 240.0, 0)
+    stroke(mut w, 350.0, 240.0, 850.0, 240.0, 0)
+    assert w.shapes[w.find(a)].frame == 0
+    assert w.fault() == ""
+}
+
+// ── Files ──
+
+test "a drawing comes back from its file as it was" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    w.act("write")
+    w.write("Büro \"好\" 😀 <&>\\")
+    w.stop_writing()
+    w.act("branch-down")
+    w.act("pen")
+    stroke(mut w, 500.0, 100.0, 600.0, 200.0, 0)
+    w.act("frame")
+    stroke(mut w, 700.0, 100.0, 900.0, 300.0, 0)
+    w.act("select-all")
+    w.act("group")
+    w.act("paper:#fffce8")
+    let text = w.save(false, "{}")
+    let n = w.count
+    let was: Vec<Shape> = []
+    for i in 0..n { was.push(w.shapes[i]) }
+    w.act("paper:#ffffff")
+    w.act("clear")
+    assert w.count == 0
+    assert w.open(text)
+    assert w.count == n && w.fault() == "" && w.paper == 0xfffffce8
+    for i in 0..n {
+        assert w.shapes[i].kind == was[i].kind
+        assert close(w.shapes[i].x, was[i].x) && close(w.shapes[i].h, was[i].h)
+        assert w.shapes[i].text.len == was[i].text.len && w.shapes[i].points.len == was[i].points.len
+    }
+}
+
+test "a file that is no drawing changes nothing" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    for bad in ["", "nonsense", "[]", "17", "{\"elements\": 3}", "{\"elements\": [", "null"] {
+        assert !w.open(bad)
+        assert w.count == 1
+    }
+    assert w.open("{\"elements\": [7, null, {}, {\"type\": \"unknown\"}, {\"type\": \"arrow\"}, {\"type\": \"text\"}, {\"type\": \"rectangle\", \"x\": \"a\", \"width\": -5}]}")
+    assert w.fault() == ""
+}
+
+test "pasting puts copies next to what is there" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    let clip = w.save(true, "{}")
+    assert w.paste(clip, 600.0, 400.0)
+    assert w.count == 2 && close(w.shapes[1].x + w.shapes[1].w * 0.5, 600.0) && w.shapes[1].on && !w.shapes[0].on
+    w.paste_text("just words", 300.0, 500.0)
+    assert w.count == 3 && w.shapes[2].kind == TEXT && w.fault() == ""
+}
+
+test "an SVG is well formed, whatever is written in it" {
+    let w = World {}
+    begun(mut w)
+    w.act("text")
+    click(mut w, 300.0, 300.0, 0)
+    w.write("</text><script>alert(1)</script>&\"'")
+    w.stop_writing()
+    let text = w.svg(false, true).to_str() ?? ""
+    assert text.contains("&lt;script&gt;") && !text.contains("<script")
+}
+
+test "a full drawing takes no more lines, and says so" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 200.0, 200.0)
+    for left in [0u64, 1, 3, 40] {
+        // As if all other points were in use.
+        w.points_len = 200000 - left
+        w.points_kept = w.points_len
+        assert w.is_full()
+        for tool in ["pen", "line", "arrow"] {
+            w.act(tool)
+            stroke(mut w, 100.0, 500.0, 700.0, 620.0, 0)
+            assert w.fault() == ""
+            w.points_len = 200000 - left
+            w.points_kept = w.points_len
+        }
+        w.act("escape")
+        click(mut w, 250.0, 240.0, 0)
+        w.act("branch-right")
+        assert w.fault() == ""
+    }
+}
+
+test "a file says how much of it had no room" {
+    let w = World {}
+    begun(mut w)
+    let text = std.bytes.Bytes.new()
+    text.push_str("{\"elements\": [")
+    for k in 0..5003 { text.push_str(if k == 0 { "{\"type\": \"rectangle\", \"width\": 9, \"height\": 9}" } else { ", {\"type\": \"rectangle\", \"width\": 9, \"height\": 9}" }) }
+    text.push_str("]}")
+    assert w.open(text.to_str() ?? "")
+    assert w.count == MANY && w.lost == 3 && w.is_full()
+    assert w.open("{\"elements\": []}")
+    assert w.lost == 0
+}
+
+// ── Commands ──
+
+test "no two commands have the same key" {
+    let taken: Map<str, str> = Map.new<str, str>()
+    for c in commands() {
+        for k in c.keys.split(" ") {
+            if k == "" { continue }
+            assert taken.lookup(k) is .None
+            taken.insert(k.clone(), c.id.clone())
+        }
+    }
+}
+
+test "colours are read and written" {
+    assert colour_of("#1e1e1e") == 0xff1e1e1e && colour_of("#fff") == 0xffffffff
+    assert colour_of("#11223344") == 0x44112233 && colour_of("transparent") == 0 && colour_of("#12x456") == 0
+    assert colour_name(0xffa5d8ff) == "#a5d8ff" && colour_name(0x44112233) == "#11223344" && colour_name(0) == "transparent"
+}
+
+test "looking changes nothing" {
+    let w = World {}
+    begun(mut w)
+    let _ = drawn(mut w, "rectangle", 100.0, 100.0)
+    w.act("view")
+    w.act("delete")
+    w.act("select-all")
+    w.act("jump-right")
+    stroke(mut w, 150.0, 140.0, 350.0, 140.0, 0)
+    assert w.count == 1 && close(w.shapes[0].x, 100.0)
+}
+
+test "zooming in and out ends where it began" {
+    let w = World {}
+    begun(mut w)
+    for _ in 0..5 { w.act("zoom-in") }
+    for _ in 0..5 { w.act("zoom-out") }
+    assert std.f64.abs(w.camera.zoom - 1.0) < 0.0001
+    let p = w.to_drawing(300.0, 200.0)
+    w.zoom_to(3.0, 300.0, 200.0)
+    let q = w.to_drawing(300.0, 200.0)
+    assert distance(p, q) < 0.001
+}
+
+// ── Anything at all ──
+
+/// Does something, chosen by dice.
+priv fn play(mut w: World, mut d: Dice) {
+    let all = commands()
+    let x = d.roll() * 1200.0
+    let y = d.roll() * 800.0
+    let r = d.roll()
+    let mods = if d.roll() < 0.2 { SHIFT } else if d.roll() < 0.1 { ALT } else if d.roll() < 0.1 { CONTROL } else { 0 }
+    if r < 0.45 {
+        stroke(mut w, x, y, d.roll() * 1200.0, d.roll() * 800.0, mods)
+    } else if r < 0.55 {
+        click(mut w, x, y, mods)
+    } else if r < 0.6 {
+        double_click(mut w, x, y)
+    } else if r < 0.65 {
+        w.act("select-all")
+    } else if r < 0.7 {
+        let styles: [str; 8] = ["dash:1", "arrow-kind:2", "arrow-kind:1", "size:36", "round:0", "thick:4", "align:2", "font:1"]
+        w.act(styles[(d.roll() * 7.99).to_u64()])
+    } else {
+        w.act(all[(d.roll() * (all.len().to_f64() - 0.01)).to_u64()].id)
+        if w.view_only { w.act("view") }
+    }
+    if w.writing != 0 {
+        w.write(if d.roll() < 0.3 { "" } else { "some words\nand more" })
+        if d.roll() < 0.8 { w.stop_writing() }
+    }
+    w.ask = 0
+}
+
+test "whatever is done, the drawing stays whole" {
+    let w = World {}
+    for round in 0..12 {
+        if round == 0 { begun(mut w) } else { assert w.open("{\"elements\": []}") }
+        w.act("arrow-kind:0")
+        let d = dice(round.to_u32() * 7919 + 1)
+        for step in 0..250 {
+            play(mut w, mut d)
+            let wrong = w.fault()
+            if wrong != "" { assert "round $round step $step: $wrong" == "" }
+        }
+        w.act("escape")
+        w.stop_writing()
+        let _ = w.commit()
+        // The same drawing comes out of its file.
+        let text = w.save(false, "{}")
+        let n = w.count
+        // All the way back, and all the way forth.
+        for _ in 0..400 { w.undo() }
+        assert w.fault() == ""
+        for _ in 0..400 { w.redo() }
+        assert w.count == n && w.fault() == ""
+        assert w.save(false, "{}") == text
+        assert w.open(text)
+        assert w.count == n && w.fault() == ""
+    }
+}
+
+/// The farthest that ink goes from a path. The numbers of each order are its points.
+priv fn strays(ink: Ink, path: [Point], closed: bool) -> f64 {
+    let far = 0.0
+    let i: u64 = 0
+    let last = Point {}
+    while i < ink.words.len() {
+        let op = ink.words[i]
+        let n: u64 = if op == CURVE { 6 } else if op == MOVE || op == LINE_TO { 2 } else { 0 }
+        let xs: Vec<f64> = []
+        for j in 0..n { xs.push(f32.from_bits(ink.words[i + 1 + j]).to_f64()) }
+        if n == 6 {
+            let bend = Bend { a: last, b: pt(xs[0], xs[1]), c: pt(xs[2], xs[3]), d: pt(xs[4], xs[5]) }
+            for t in 0..9 { far = std.f64.max(far, gap_to(bend.at(t.to_f64() / 8.0), path, closed)) }
+        }
+        if n > 0 { last = pt(xs[n - 2], xs[n - 1]) }
+        i += n + 1
+    }
+    far
+}
+
+test "a rough line keeps near its way, and the same seed draws the same" {
+    for seed in 1..200 {
+        for rough in 1..3 {
+            for long in [0.0f64, 3.0, 40.0, 300.0, 5000.0] {
+                let ink = Ink {}
+                let k = sketch(seed.to_u32() * 7919, rough.to_f64(), true)
+                k.line(mut ink, pt(5.0, 5.0), pt(5.0 + long, 5.0))
+                let far = strays(ink, [pt(5.0, 5.0), pt(5.0 + long, 5.0)], false)
+                assert far < (if rough == 1 { 4.0 } else { 10.0 })
+                if long < 10.0 { assert far < 2.0 }
+                let same = Ink {}
+                let j = sketch(seed.to_u32() * 7919, rough.to_f64(), true)
+                j.line(mut same, pt(5.0, 5.0), pt(5.0 + long, 5.0))
+                assert ink.words == same.words
+            }
+            for high in [1.0f64, 10.0, 90.0] {
+                let ink = Ink {}
+                let k = sketch(seed.to_u32() * 7919, rough.to_f64(), true)
+                k.ellipse(mut ink, 100.0, high)
+                let far = strays(ink, flat(ring(0.0, 0.0, 100.0, high)), true)
+                assert far < (if rough == 1 { 6.0 } else { 15.0 })
+            }
+        }
+    }
+}

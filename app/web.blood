@@ -1,0 +1,227 @@
+/// Everything the page can call. The page keeps one `World` in memory for us, which was all zeros when it began.
+///
+/// Whatever is longer than a number goes through memory of the page: it hands over a place to write to, and gets the
+/// length that was needed. Nothing is written when the place is too small, and the page calls again with a larger one.
+namespace scrawl
+
+priv fn give(mut out: [u8], bytes: [u8]) -> u32 {
+    if bytes.len() <= out.len() { std.slice.copy_from(mut out, bytes) }
+    bytes.len().to_u32()
+}
+
+priv fn give_words(mut out: [u32], words: [u32]) -> u32 {
+    if words.len() <= out.len() { std.slice.copy_from(mut out, words) }
+    words.len().to_u32()
+}
+
+priv fn read(text: [u8]) -> str { std.text.from_utf8_lossy(text) }
+
+@export("app_size")
+pub fn app_size() -> u32 { std.mem.size_of<World>().to_u32() }
+
+@export("app_start")
+pub fn app_start(mut world: [World], luck: u32) { world[0].begin(luck) }
+
+/// How large the window is.
+@export("app_window")
+pub fn app_window(mut world: [World], wide: f64, high: f64) {
+    world[0].camera.w = wide
+    world[0].camera.h = high
+    world[0].redraw()
+}
+
+// ── The hand and the keys ──
+
+@export("app_down")
+pub fn app_down(mut world: [World], id: u32, kind: u32, x: f64, y: f64, press: f64, button: u32, mods: u32) {
+    world[0].down(id, kind, x, y, press, button, mods)
+}
+
+@export("app_drag")
+pub fn app_drag(mut world: [World], id: u32, x: f64, y: f64, press: f64, mods: u32) -> u32 { world[0].drag(id, x, y, press, mods) }
+
+@export("app_up")
+pub fn app_up(mut world: [World], id: u32, x: f64, y: f64) { world[0].up(id, x, y) }
+
+@export("app_lost")
+pub fn app_lost(mut world: [World]) {
+    world[0].give_up()
+    world[0].hand.down = false
+    world[0].hand.mode = IDLE
+}
+
+/// The wheel, or two fingers on a trackpad. `zoom` is 1 when they zoom.
+@export("app_wheel")
+pub fn app_wheel(mut world: [World], x: f64, y: f64, dx: f64, dy: f64, zoom: u32) {
+    if zoom == 1 { world[0].zoom_to(world[0].camera.zoom * std.f64.exp(-std.f64.clamp(dy, -60.0, 60.0) * 0.01), x, y) } else { world[0].pan(dx, dy) }
+}
+
+@export("app_key")
+pub fn app_key(mut world: [World], key: [u8]) -> u32 { if world[0].key(read(key)) { 1 } else { 0 } }
+
+@export("app_act")
+pub fn app_act(mut world: [World], command: [u8]) { world[0].act(read(command)) }
+
+/// Selects what is here for a menu, unless it is selected already. Says whether anything is.
+@export("app_menu")
+pub fn app_menu(mut world: [World], x: f64, y: f64) -> u32 {
+    if world[0].menu_at(x, y) { 1 } else { 0 }
+}
+
+/// What the page has to do now. It is asked only once.
+@export("app_ask")
+pub fn app_ask(mut world: [World]) -> u32 {
+    let ask = world[0].ask
+    world[0].ask = 0
+    ask
+}
+
+// ── What is shown ──
+
+@export("app_pass")
+pub fn app_pass(mut world: [World], now: f64) -> u32 { world[0].pass(now) }
+
+@export("app_scene")
+pub fn app_scene(mut world: [World], mut out: [u32]) -> u32 {
+    let ink = Ink {}
+    world[0].ink_scene(mut ink)
+    world[0].stale = ink.words.len() > out.len()
+    give_words(mut out, ink.words)
+}
+
+@export("app_over")
+pub fn app_over(mut world: [World], mut out: [u32]) -> u32 {
+    let ink = Ink {}
+    world[0].ink_over(mut ink)
+    world[0].stale_over = ink.words.len() > out.len()
+    give_words(mut out, ink.words)
+}
+
+@export("app_shape")
+pub fn app_shape(mut world: [World], i: u32, mut out: [u32]) -> u32 {
+    let ink = Ink {}
+    let s = world[0].shapes[i]
+    let dark = world[0].dark
+    world[0].ink_shape(mut ink, s, dark)
+    give_words(mut out, ink.words)
+}
+
+@export("app_panel")
+pub fn app_panel(mut world: [World], mut out: [u8]) -> u32 {
+    let text = world[0].panel()
+    world[0].stale_panel = text.len() > out.len()
+    give(mut out, text)
+}
+
+@export("app_commands")
+pub fn app_commands(mut out: [u8]) -> u32 { give(mut out, command_list()) }
+
+// ── Words ──
+
+/// Letters whose width is wanted, each with its font in the upper byte.
+@export("app_wanted")
+pub fn app_wanted(mut world: [World], mut out: [u32]) -> u32 { give_words(mut out, world[0].wanted[0..world[0].wanted_len]) }
+
+@export("app_measured")
+pub fn app_measured(mut world: [World], wide: [f32]) { world[0].measured(wide) }
+
+@export("app_pose")
+pub fn app_pose(mut world: [World], mut out: [u8]) -> u32 { give(mut out, world[0].pose()) }
+
+@export("app_write")
+pub fn app_write(mut world: [World], text: [u8]) { world[0].write(text) }
+
+@export("app_stop_writing")
+pub fn app_stop_writing(mut world: [World]) { world[0].stop_writing() }
+
+/// The link of the shape that is meant, or the name of the frame.
+@export("app_note")
+pub fn app_note(mut world: [World], mut out: [u8]) -> u32 {
+    let i = world[0].find(world[0].hand.id)
+    if i == MANY { return 0 }
+    let s = world[0].shapes[i]
+    let text = world[0].text_of(if s.kind == FRAME && s.link.len == 0 { s.text } else { s.link })
+    give(mut out, text)
+}
+
+/// Changes the link of the shape that is meant, or with `name` the name of the frame.
+@export("app_set_note")
+pub fn app_set_note(mut world: [World], text: [u8], name: u32) {
+    world[0].set_note(text, name == 1)
+}
+
+@export("app_seek")
+pub fn app_seek(mut world: [World], text: [u8], step: i32) { world[0].seek(text, step) }
+
+// ── Files, the clipboard and pictures ──
+
+/// The drawing as a file, or with `only` what is selected. `files` is JSON with the images.
+@export("app_save")
+pub fn app_save(mut world: [World], only: u32, files: [u8], mut out: [u8]) -> u32 { give(mut out, world[0].save(only == 1, read(files))) }
+
+/// Tells that the page has kept the drawing as it is now.
+@export("app_kept")
+pub fn app_kept(mut world: [World]) { world[0].unsaved = false }
+
+@export("app_open")
+pub fn app_open(mut world: [World], text: [u8]) -> u32 { if world[0].open(read(text)) { 1 } else { 0 } }
+
+@export("app_paste")
+pub fn app_paste(mut world: [World], text: [u8], x: f64, y: f64) -> u32 {
+    let p = world[0].to_drawing(x, y)
+    if world[0].paste(read(text), p.x, p.y) { 1 } else { 0 }
+}
+
+@export("app_paste_text")
+pub fn app_paste_text(mut world: [World], text: [u8], x: f64, y: f64) {
+    let p = world[0].to_drawing(x, y)
+    world[0].paste_text(read(text), p.x, p.y)
+}
+
+@export("app_insert_image")
+pub fn app_insert_image(mut world: [World], name: [u8], wide: f64, high: f64, x: f64, y: f64) {
+    let p = world[0].to_drawing(x, y)
+    world[0].insert_image(read(name), wide, high, p.x, p.y)
+}
+
+/// The name under which the page keeps an image.
+@export("app_image_name")
+pub fn app_image_name(mut world: [World], i: u32, mut out: [u8]) -> u32 {
+    if i >= world[0].images_len { return 0 }
+    give(mut out, world[0].text_of(world[0].images[i].name))
+}
+
+@export("app_svg")
+pub fn app_svg(mut world: [World], chosen: u32, paper: u32, dark: u32, mut out: [u8]) -> u32 {
+    let was = world[0].dark
+    world[0].dark = dark == 1
+    let svg = world[0].svg(chosen == 1, paper == 1)
+    world[0].dark = was
+    give(mut out, svg)
+}
+
+/// A picture of the drawing, as orders. The first two numbers are how wide and high it is.
+@export("app_picture")
+pub fn app_picture(mut world: [World], chosen: u32, paper: u32, dark: u32, scale: f64, mut out: [u32]) -> u32 {
+    let was = world[0].dark
+    world[0].dark = dark == 1
+    let what = world[0].for_picture(chosen == 1)
+    let ink = Ink {}
+    ink.num(what.1.w() * scale)
+    ink.num(what.1.h() * scale)
+    world[0].ink_picture(mut ink, what.0, what.1, scale, paper == 1)
+    world[0].dark = was
+    give_words(mut out, ink.words)
+}
+
+/// One shape of such a picture, which can be dark while the drawing is not.
+@export("app_picture_shape")
+pub fn app_picture_shape(mut world: [World], i: u32, dark: u32, mut out: [u32]) -> u32 {
+    let ink = Ink {}
+    let s = world[0].shapes[i]
+    let was = world[0].dark
+    world[0].dark = dark == 1
+    world[0].ink_shape(mut ink, s, dark == 1)
+    world[0].dark = was
+    give_words(mut out, ink.words)
+}

@@ -1,0 +1,225 @@
+/// The drawing as an SVG file, from the same orders that the page follows.
+namespace scrawl
+
+priv fn put(mut out: std.bytes.Bytes, x: f64) {
+    // Two digits behind the point are plenty.
+    let n = std.f64.round(x * 100.0).to_i64()
+    if n < 0 {
+        out.push_byte('-')
+        n = -n
+    }
+    out.push_u64((n / 100).to_u64())
+    let rest = (n % 100).to_u64()
+    if rest > 0 {
+        out.push_byte('.')
+        out.push_byte('0' + (rest / 10).to_u8())
+        if rest % 10 > 0 { out.push_byte('0' + (rest % 10).to_u8()) }
+    }
+}
+
+priv fn put_pair(mut out: std.bytes.Bytes, x: f64, y: f64) {
+    put(mut out, x)
+    out.push_byte(' ')
+    put(mut out, y)
+}
+
+priv fn put_colour(mut out: std.bytes.Bytes, name: str, c: u32) {
+    out.push_str(" $name=\"")
+    out.push_str(colour_name(c | 0xff000000))
+    out.push_byte('"')
+    let a = c >> 24
+    if a < 255 {
+        out.push_str(" $name-opacity=\"")
+        put(mut out, a.to_f64() / 255.0)
+        out.push_byte('"')
+    }
+}
+
+/// Text in which no letter is taken for a sign of the file.
+pub fn put_safe(mut out: std.bytes.Bytes, text: [u8]) {
+    for c in text {
+        if c == '&' { out.push_str("&amp;") } else if c == '<' { out.push_str("&lt;") } else if c == '>' { out.push_str("&gt;") } else if c == '"' { out.push_str("&quot;") } else { out.push_byte(c) }
+    }
+}
+
+priv fn num(words: [u32], at: u64) -> f64 { f32.from_bits(words[at]).to_f64() }
+
+/// Writes drawing orders as SVG. `holes` counts the masks that were made.
+priv fn World.put_ink(mut w: World, mut out: std.bytes.Bytes, words: [u32], mut holes: u64) {
+    let path = std.bytes.Bytes.new()
+    let hole = false
+    let at: u64 = 0
+    while at < words.len() {
+        let op = words[at]
+        at += 1
+        if op == MOVE || op == LINE_TO {
+            path.push_byte(if op == MOVE { 'M' } else { 'L' })
+            put_pair(mut path, num(words, at), num(words, at + 1))
+            at += 2
+        } else if op == CURVE {
+            path.push_byte('C')
+            for k in 0..3 {
+                if k > 0 { path.push_byte(' ') }
+                put_pair(mut path, num(words, at + k * 2), num(words, at + k * 2 + 1))
+            }
+            at += 6
+        } else if op == CLOSE {
+            path.push_byte('Z')
+        } else if op == FILL {
+            out.push_str("<path d=\"")
+            out.push_bytes(path.view_of())
+            out.push_byte('"')
+            put_colour(mut out, "fill", words[at])
+            out.push_str("/>")
+            path.clear()
+            at += 1
+        } else if op == STROKE {
+            out.push_str("<path d=\"")
+            out.push_bytes(path.view_of())
+            out.push_str("\" fill=\"none\"")
+            put_colour(mut out, "stroke", words[at])
+            out.push_str(" stroke-width=\"")
+            put(mut out, num(words, at + 1))
+            out.push_byte('"')
+            if num(words, at + 2) > 0.0 {
+                out.push_str(" stroke-dasharray=\"")
+                put_pair(mut out, num(words, at + 2), num(words, at + 3))
+                out.push_byte('"')
+            }
+            if hole { out.push_str(" mask=\"url(#hole$holes)\"") }
+            out.push_str("/>")
+            path.clear()
+            at += 4
+        } else if op == WRITE {
+            let font = words[at]
+            out.push_str("<text x=\"")
+            put(mut out, num(words, at + 3))
+            out.push_str("\" y=\"")
+            put(mut out, num(words, at + 4))
+            out.push_str("\" font-size=\"")
+            put(mut out, num(words, at + 1))
+            out.push_str(if font == 0 { "\" font-family=\"Shantell Sans, Excalifont, cursive\"" } else if font == 1 { "\" font-family=\"Nunito, sans-serif\"" } else { "\" font-family=\"JetBrains Mono, monospace\"" })
+            put_colour(mut out, "fill", words[at + 2])
+            out.push_str(" xml:space=\"preserve\">")
+            let n = words[at + 5].to_u64()
+            let text: Vec<u8> = []
+            for k in 0..n { text.push(((words[at + 6 + k / 4] >> (k % 4 * 8).to_u32()) & 255).to_u8()) }
+            put_safe(mut out, text)
+            out.push_str("</text>")
+            at += 6 + (n + 3) / 4
+        } else if op == PICTURE {
+            let flips = words[at + 6]
+            let x = num(words, at)
+            let y = num(words, at + 1)
+            // The page puts the picture itself in place of its number.
+            out.push_str("<image href=\"scrawl-image:${words[at + 5]}\" x=\"")
+            put(mut out, x)
+            out.push_str("\" y=\"")
+            put(mut out, y)
+            out.push_str("\" width=\"")
+            put(mut out, num(words, at + 2))
+            out.push_str("\" height=\"")
+            put(mut out, num(words, at + 3))
+            out.push_str("\" preserveAspectRatio=\"none\"")
+            if flips > 0 { out.push_str(if flips == 1 { " transform=\"scale(-1 1)\"" } else if flips == 2 { " transform=\"scale(1 -1)\"" } else { " transform=\"scale(-1 -1)\"" }) }
+            if num(words, at + 4) > 0.0 {
+                out.push_str(" style=\"clip-path:inset(0 round ")
+                put(mut out, num(words, at + 4))
+                out.push_str("px)\"")
+            }
+            out.push_str("/>")
+            at += 7
+        } else if op == HOLE {
+            holes += 1
+            hole = true
+            out.push_str("<mask id=\"hole$holes\" maskUnits=\"userSpaceOnUse\" x=\"-100000\" y=\"-100000\" width=\"200000\" height=\"200000\"><rect x=\"-100000\" y=\"-100000\" width=\"200000\" height=\"200000\" fill=\"#fff\"/><rect x=\"")
+            put(mut out, num(words, at))
+            out.push_str("\" y=\"")
+            put(mut out, num(words, at + 1))
+            out.push_str("\" width=\"")
+            put(mut out, num(words, at + 2))
+            out.push_str("\" height=\"")
+            put(mut out, num(words, at + 3))
+            out.push_str("\" fill=\"#000\"/></mask>")
+            at += 4
+        } else if op == CLIP {
+            holes += 1
+            out.push_str("<clipPath id=\"clip$holes\"><rect x=\"")
+            put(mut out, num(words, at))
+            out.push_str("\" y=\"")
+            put(mut out, num(words, at + 1))
+            out.push_str("\" width=\"")
+            put(mut out, num(words, at + 2))
+            out.push_str("\" height=\"")
+            put(mut out, num(words, at + 3))
+            out.push_str("\"/></clipPath><g clip-path=\"url(#clip$holes)\">")
+            at += 4
+        } else if op == UNCLIP {
+            out.push_str("</g>")
+        } else if op == CAMERA {
+            // The view box of the file does this.
+            at += 3
+        } else if op == PLAY {
+            let i = words[at].to_u64()
+            out.push_str("<g transform=\"translate(")
+            put_pair(mut out, num(words, at + 3), num(words, at + 4))
+            let turn = num(words, at + 5)
+            out.push_byte(')')
+            if turn != 0.0 {
+                out.push_str(" rotate(")
+                put(mut out, turn * 180.0 / std.f64.PI)
+                out.push_byte(')')
+            }
+            out.push_byte('"')
+            if num(words, at + 6) < 0.999 {
+                out.push_str(" opacity=\"")
+                put(mut out, num(words, at + 6))
+                out.push_byte('"')
+            }
+            out.push_byte('>')
+            let inner_ink = Ink {}
+            let s = w.shapes[i]
+            w.ink_shape(mut inner_ink, s, w.dark)
+            w.put_ink(mut out, inner_ink.words, mut holes)
+            out.push_str("</g>\n")
+            at += 7
+        } else {
+            return
+        }
+    }
+}
+
+/// The drawing, or what is selected of it, as an SVG file. The page adds fonts and images.
+pub fn World.svg(mut w: World, chosen: bool, paper: bool) -> std.bytes.Bytes {
+    let what = w.for_picture(chosen)
+    let a = what.1
+    let ink = Ink {}
+    w.ink_picture(mut ink, what.0, a, 1.0, false)
+    let out = std.bytes.Bytes.new()
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"")
+    put_pair(mut out, a.x0, a.y0)
+    out.push_byte(' ')
+    put_pair(mut out, a.w(), a.h())
+    out.push_str("\" width=\"")
+    put(mut out, a.w())
+    out.push_str("\" height=\"")
+    put(mut out, a.h())
+    out.push_str("\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n<!-- fonts -->\n")
+    if paper {
+        out.push_str("<rect x=\"")
+        put(mut out, a.x0)
+        out.push_str("\" y=\"")
+        put(mut out, a.y0)
+        out.push_str("\" width=\"")
+        put(mut out, a.w())
+        out.push_str("\" height=\"")
+        put(mut out, a.h())
+        out.push_byte('"')
+        put_colour(mut out, "fill", shade(w.paper, w.dark))
+        out.push_str("/>\n")
+    }
+    let holes: u64 = 0
+    w.put_ink(mut out, ink.words, mut holes)
+    out.push_str("</svg>\n")
+    out
+}

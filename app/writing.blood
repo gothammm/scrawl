@@ -1,0 +1,128 @@
+/// Writing words in the drawing.
+namespace scrawl
+
+/// Begins a new text here, or in the shape that is here.
+pub fn World.write_at(mut w: World, x: f64, y: f64) {
+    let i = w.shape_at(x, y, false)
+    if i == MANY {
+        // An empty shape is written into near its middle.
+        let k = w.count
+        while k > 0 && i == MANY {
+            k -= 1
+            let s = w.shapes[k]
+            if s.kind <= ELLIPSE && !s.locked && std.f64.abs(x - s.x - s.w * 0.5) < s.w * 0.25 && std.f64.abs(y - s.y - s.h * 0.5) < s.h * 0.25 { i = k }
+        }
+    }
+    if i < MANY && (w.shapes[i].kind == TEXT || w.shapes[i].kind <= LINE) {
+        w.write_on(i)
+        return
+    }
+    w.select_none()
+    let s = w.new_shape(TEXT, between(x, y - w.pen.size * leading(w.pen.font) * 0.5, x + 1.0, y + w.pen.size * leading(w.pen.font) * 0.5))
+    s.fit = true
+    s.valign = 0
+    s.frame = w.frame_at(x, y)
+    let k = w.add(s)
+    if k == MANY { return }
+    w.fit_text(k)
+    w.start_writing(k, true)
+}
+
+/// Writes in a text, or on a shape.
+pub fn World.write_on(mut w: World, i: u64) {
+    let s = w.shapes[i]
+    if s.kind == FRAME {
+        w.hand.id = s.id
+        w.ask = ASK_FRAME
+        return
+    }
+    if s.kind == TEXT {
+        w.start_writing(i, false)
+        return
+    }
+    if s.kind > LINE { return }
+    let k = w.find(s.label)
+    if k < MANY {
+        w.start_writing(k, false)
+        return
+    }
+    let t = w.new_shape(TEXT, between(s.x + s.w * 0.5, s.y + s.h * 0.5, s.x + s.w * 0.5, s.y + s.h * 0.5))
+    t.inside = s.id
+    t.align = 1
+    t.valign = 1
+    t.back = 0
+    t.stroke = s.stroke
+    t.groups = s.groups
+    t.frame = s.frame
+    // Right above its shape.
+    t.z = if i + 1 < w.count { (s.z + w.shapes[i + 1].z) * 0.5 } else { s.z + 1.0 }
+    let n = w.add(t)
+    if n == MANY { return }
+    let id = w.shapes[n].id
+    let at = w.find(s.id)
+    w.shapes[at].label = id
+    w.touch(at)
+    w.fit_label(at)
+    w.start_writing(w.find(id), true)
+}
+
+priv fn World.start_writing(mut w: World, i: u64, new: bool) {
+    w.select_none()
+    w.writing = w.shapes[i].id
+    w.writing_new = new
+    w.ask = ASK_WRITE
+    w.redraw()
+}
+
+/// Takes the words as they are now.
+pub fn World.write(mut w: World, text: [u8]) {
+    let i = w.find(w.writing)
+    if i == MANY { return }
+    w.shapes[i].text = w.replace_text(w.shapes[i].text, text)
+    w.touch(i)
+    w.learn(w.shapes[i].font, text)
+    w.fit_written(i)
+    w.unsaved = true
+}
+
+pub fn World.fit_written(mut w: World, i: u64) {
+    let h = w.find(w.shapes[i].inside)
+    if h < MANY { w.fit_label(h) } else { w.fit_text(i) }
+    w.follow()
+}
+
+/// Ends writing. A text without words is taken away.
+pub fn World.stop_writing(mut w: World) {
+    let i = w.find(w.writing)
+    w.writing = 0
+    if i == MANY { return }
+    let empty = true
+    for c in w.text_of(w.shapes[i].text) {
+        if c != ' ' && c != '\n' && c != '\t' { empty = false }
+    }
+    let holder = w.find(w.shapes[i].inside)
+    let id = if holder < MANY { w.shapes[holder].id } else { w.shapes[i].id }
+    if empty {
+        let marked: Vec<bool> = []
+        for k in 0..w.count { marked.push(k == i) }
+        w.drop(marked)
+        // It may have been saved while there were still words in it.
+        w.unsaved = true
+    }
+    w.commit()
+    let k = w.find(id)
+    if k < MANY && w.tool == SELECT { w.choose(k, true) }
+    w.redraw()
+}
+
+/// Changes the link of the shape that is meant, or the name of the frame.
+pub fn World.set_note(mut w: World, text: [u8], name: bool) {
+    let i = w.find(w.hand.id)
+    if i == MANY { return }
+    let s = w.shapes[i]
+    let span = w.keep_text(text)
+    if name { s.text = span } else { s.link = span }
+    w.shapes[i] = s
+    w.touch(i)
+    let _ = w.commit()
+}

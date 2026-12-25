@@ -1,0 +1,299 @@
+/// Arrows that hold on to shapes, and the way that arrows with square corners take.
+namespace scrawl
+
+/// How far an arrow stays from what it points at.
+const SPACE: f64 = 5.0
+
+/// The points of a line where they are in the drawing.
+pub fn World.points_at(w: World, s: Shape) -> Vec<Point> {
+    let out = w.points_of(s)
+    let cx = s.x + s.w * 0.5
+    let cy = s.y + s.h * 0.5
+    for p in mut out {
+        let q = turned(s.x + p.x, s.y + p.y, cx, cy, s.angle)
+        p.x = q.0
+        p.y = q.1
+    }
+    out
+}
+
+/// Gives a line these points, which are places in the drawing. It is not turned any more.
+/// When the drawing is full, the line stays as it was.
+pub fn World.set_points_at(mut w: World, i: u64, points: Vec<Point>) {
+    let was = w.shapes[i]
+    w.shapes[i].x = 0.0
+    w.shapes[i].y = 0.0
+    w.shapes[i].w = 0.0
+    w.shapes[i].h = 0.0
+    w.shapes[i].angle = 0.0
+    w.set_points(i, points)
+    if w.shapes[i].rev == was.rev { w.shapes[i] = was }
+}
+
+/// The outline of a shape where it is in the drawing.
+pub fn World.outline_at(w: World, s: Shape, further: f64) -> Vec<Point> {
+    let big = s
+    big.x -= further
+    big.y -= further
+    big.w += further * 2.0
+    big.h += further * 2.0
+    let out = flat(w.track(big))
+    let cx = s.x + s.w * 0.5
+    let cy = s.y + s.h * 0.5
+    for p in mut out {
+        let q = turned(cx + p.x, cy + p.y, cx, cy, s.angle)
+        p.x = q.0
+        p.y = q.1
+    }
+    out
+}
+
+pub fn can_hold(s: Shape) -> bool {
+    !s.locked && (s.kind <= ELLIPSE || s.kind == IMAGE || s.kind == FRAME || (s.kind == TEXT && s.inside == 0))
+}
+
+/// The topmost shape that an arrow with its end here would hold on to. `MANY` when there is none.
+pub fn World.holder_at(mut w: World, x: f64, y: f64, arrow: u32) -> u64 {
+    let near = 14.0 / w.camera.zoom
+    let i = w.count
+    while i > 0 {
+        i -= 1
+        let s = w.shapes[i]
+        if !can_hold(s) || s.id == arrow || !bounds(s).grown(near).holds(x, y) { continue }
+        let line = w.outline_at(s, 0.0)
+        // A frame is held only at its edge, so that arrows can be drawn within it.
+        if gap_to(pt(x, y), line, true) < near || (s.kind != FRAME && within(pt(x, y), line)) { return i }
+    }
+    MANY
+}
+
+/// The hold that an arrow gets when its end is put here. Near the edge it stays at that spot. Further inside
+/// it only aims there, and stops at the edge wherever it comes from.
+pub fn World.hold(w: World, i: u64, end: Point) -> Bind {
+    let s = w.shapes[i]
+    let aim = end
+    let deep = std.f64.min(12.0 / w.camera.zoom, std.f64.min(s.w, s.h) * 0.25)
+    if !within(end, w.outline_at(s, -deep)) {
+        let line = w.outline_at(s, SPACE)
+        let best = 1000000000.0
+        for k in 0..line.len() {
+            let p = nearest(end, line[k], line[if k + 1 == line.len() { 0 } else { k + 1 }])
+            if distance(p, end) < best {
+                best = distance(p, end)
+                aim = p
+            }
+        }
+    }
+    let q = turned(aim.x, aim.y, s.x + s.w * 0.5, s.y + s.h * 0.5, -s.angle)
+    Bind { to: s.id, across: ((q.0 - s.x) / std.f64.max(s.w, 1.0)).to_f32(), down: ((q.1 - s.y) / std.f64.max(s.h, 1.0)).to_f32() }
+}
+
+priv fn aim_of(s: Shape, b: Bind) -> Point {
+    let q = turned(s.x + s.w * b.across.to_f64(), s.y + s.h * b.down.to_f64(), s.x + s.w * 0.5, s.y + s.h * 0.5, s.angle)
+    pt(q.0, q.1)
+}
+
+/// Lets arrows end where the shapes that they hold on to are now.
+pub fn World.refit_arrow(mut w: World, i: u64) {
+    let s = w.shapes[i]
+    let a = w.find(s.start.to)
+    let b = w.find(s.end.to)
+    if s.start.to != 0 && a == MANY { w.shapes[i].start = Bind {} }
+    if s.end.to != 0 && b == MANY { w.shapes[i].end = Bind {} }
+    if s.elbow {
+        w.refit_elbow(i, a, b)
+        return
+    }
+    if a == MANY && b == MANY { return }
+    let points = w.points_at(s)
+    let n = points.len()
+    if n < 2 { return }
+    let was = points[0]
+    let is = points[n - 1]
+    // Both aims are found first, because each end looks at the other.
+    if a < MANY { points[0] = aim_of(w.shapes[a], s.start) }
+    if b < MANY { points[n - 1] = aim_of(w.shapes[b], s.end) }
+    let first = if a < MANY { w.edge(w.shapes[a], points[1], points[0], s) } else { points[0] }
+    let last = if b < MANY { w.edge(w.shapes[b], points[n - 2], points[n - 1], s) } else { points[n - 1] }
+    if n == 2 && a < MANY && b < MANY && (last.x - first.x) * (points[1].x - points[0].x) + (last.y - first.y) * (points[1].y - points[0].y) <= 0.0 {
+        // The shapes touch or overlap, so the arrow goes from one aim to the other.
+        first = points[0]
+        last = points[1]
+    }
+    if distance(first, was) < 0.01 && distance(last, is) < 0.01 { return }
+    points[0] = Point { x: first.x, y: first.y }
+    points[n - 1] = Point { x: last.x, y: last.y }
+    w.set_points_at(i, points)
+}
+
+/// Where an arrow from `from` to `aim` stops at a shape.
+priv fn World.edge(w: World, s: Shape, from: Point, aim: Point, arrow: Shape) -> Point {
+    if !within(aim, w.outline_at(s, 0.0)) { return aim }
+    let line = w.outline_at(s, SPACE + arrow.thick * 0.5)
+    let t = first_meeting(from, aim, line, true)
+    if t < 0.0 || within(from, line) { aim } else { mix(from, aim, t) }
+}
+
+// ── Square corners ──
+
+/// The way out of a shape from a place in it: right, down, left or up.
+priv fn way_out(a: Area, p: Point) -> u32 {
+    let x = (p.x - a.mx()) / std.f64.max(a.w(), 1.0)
+    let y = (p.y - a.my()) / std.f64.max(a.h(), 1.0)
+    if std.f64.abs(x) >= std.f64.abs(y) { if x >= 0.0 { 0 } else { 2 } } else if y >= 0.0 { 1 } else { 3 }
+}
+
+priv fn way_x(way: u32) -> f64 { if way == 0 { 1.0 } else if way == 2 { -1.0 } else { 0.0 } }
+priv fn way_y(way: u32) -> f64 { if way == 1 { 1.0 } else if way == 3 { -1.0 } else { 0.0 } }
+
+/// Where an arrow leaves a box in one direction.
+priv fn leave(a: Area, p: Point, way: u32, space: f64) -> Point {
+    if way == 0 { pt(a.x1 + space, p.y) } else if way == 2 { pt(a.x0 - space, p.y) } else if way == 1 { pt(p.x, a.y1 + space) } else { pt(p.x, a.y0 - space) }
+}
+
+priv fn World.refit_elbow(mut w: World, i: u64, a: u64, b: u64) {
+    let s = w.shapes[i]
+    let old = w.points_at(s)
+    let n = old.len()
+    if n < 2 { return }
+    let from = old[0]
+    let to = old[n - 1]
+    let box_a = between(from.x, from.y, from.x, from.y)
+    let box_b = between(to.x, to.y, to.x, to.y)
+    let space = SPACE + s.thick * 0.5
+    if a < MANY {
+        box_a = bounds(w.shapes[a])
+        from = aim_of(w.shapes[a], s.start)
+    }
+    if b < MANY {
+        box_b = bounds(w.shapes[b])
+        to = aim_of(w.shapes[b], s.end)
+    }
+    let across = std.f64.abs(to.x - from.x) >= std.f64.abs(to.y - from.y)
+    let toward: u32 = if across { if to.x >= from.x { 0 } else { 2 } } else if to.y >= from.y { 1 } else { 3 }
+    let out_a = if a < MANY { way_out(box_a, from) } else { toward }
+    let out_b = if b < MANY { way_out(box_b, to) } else { (toward + 2) % 4 }
+    if a < MANY {
+        from = leave(box_a, from, out_a, space)
+        box_a = box_a.grown(space)
+    }
+    if b < MANY {
+        to = leave(box_b, to, out_b, space)
+        box_b = box_b.grown(space)
+    }
+    let points = route(from, box_a, out_a, to, box_b, out_b)
+    let same = points.len() == n
+    for k in 0..points.len() {
+        if same && distance(points[k], old[k]) > 0.01 { same = false }
+    }
+    if !same { w.set_points_at(i, points) }
+}
+
+/// A way of straight lines across and down from one box to another that does not pass through either.
+pub fn route(from: Point, box_a: Area, out_a: u32, to: Point, box_b: Area, out_b: u32) -> Vec<Point> {
+    // How far the way keeps from the boxes, when there is room for that.
+    let gap_x = std.f64.max(box_b.x0 - box_a.x1, box_a.x0 - box_b.x1)
+    let gap_y = std.f64.max(box_b.y0 - box_a.y1, box_a.y0 - box_b.y1)
+    let gap = std.f64.max(gap_x, gap_y)
+    let pad = if gap > 0.0 { std.f64.min(24.0, gap * 0.5) } else { 24.0 }
+    let a = box_a.grown(pad)
+    let b = box_b.grown(pad)
+    let begin = leave(a, from, out_a, 0.0)
+    let end = leave(b, to, out_b, 0.0)
+    let xs: Vec<f64> = [begin.x, end.x, a.x0, a.x1, b.x0, b.x1]
+    let ys: Vec<f64> = [begin.y, end.y, a.y0, a.y1, b.y0, b.y1]
+    if gap_x > 0.0 { xs.push(if box_b.x0 > box_a.x1 { (box_b.x0 + box_a.x1) * 0.5 } else { (box_a.x0 + box_b.x1) * 0.5 }) }
+    if gap_y > 0.0 { ys.push(if box_b.y0 > box_a.y1 { (box_b.y0 + box_a.y1) * 0.5 } else { (box_a.y0 + box_b.y1) * 0.5 }) }
+    let wide = xs.len()
+    let all = wide * ys.len() * 4
+    // The cheapest way to each crossing, for each direction in which it can be reached.
+    let cost: Vec<f64> = []
+    let came: Vec<u64> = []
+    let done: Vec<bool> = []
+    for _ in 0..all {
+        cost.push(1000000000.0)
+        came.push(all)
+        done.push(false)
+    }
+    // Crossings 0 and `wide + 1` are the beginning and the end.
+    cost[out_a.to_u64()] = 0.0
+    let goal = all
+    loop {
+        let best = all
+        for k in 0..all {
+            if !done[k] && cost[k] < 1000000000.0 && (best == all || cost[k] < cost[best]) { best = k }
+        }
+        if best == all { break }
+        done[best] = true
+        let spot = best / 4
+        let way = (best % 4).to_u32()
+        if spot == wide + 1 {
+            goal = best
+            break
+        }
+        let x = xs[spot % wide]
+        let y = ys[spot / wide]
+        for next in 0..xs.len() * ys.len() {
+            if next == spot || (next % wide != spot % wide && next / wide != spot / wide) { continue }
+            let nx = xs[next % wide]
+            let ny = ys[next / wide]
+            let far = std.f64.abs(nx - x) + std.f64.abs(ny - y)
+            let to_way: u32 = if far < 0.001 { way } else if nx > x + 0.0001 { 0 } else if nx < x - 0.0001 { 2 } else if ny > y { 1 } else { 3 }
+            if to_way == (way + 2) % 4 || blocked(x, y, nx, ny, box_a.grown(pad * 0.5)) || blocked(x, y, nx, ny, box_b.grown(pad * 0.5)) { continue }
+            let sum = cost[best] + far + (if to_way == way { 0.0 } else { 60.0 })
+            // The last turn into the shape counts as well.
+            if next == wide + 1 && to_way != (out_b + 2) % 4 { sum += if to_way == out_b { 1000.0 } else { 60.0 } }
+            let k = next * 4 + to_way.to_u64()
+            if sum < cost[k] - 0.0001 {
+                cost[k] = sum
+                came[k] = best
+            }
+        }
+    }
+    let back: Vec<Point> = [to]
+    if goal < all {
+        let k = goal
+        while k < all {
+            back.push(pt(xs[k / 4 % wide], ys[k / 4 / wide]))
+            k = came[k]
+        }
+    } else {
+        back.push(end)
+        back.push(pt(begin.x, end.y))
+        back.push(begin)
+    }
+    back.push(from)
+    back.reverse()
+    // Leaves out points on the way of a straight line.
+    let out: Vec<Point> = []
+    for p in back {
+        while out.len() > 0 && distance(out[out.len() - 1], p) < 0.01 { out.truncate(out.len() - 1) }
+        while out.len() > 1 && level(out[out.len() - 2], out[out.len() - 1], p) { out.truncate(out.len() - 1) }
+        out.push(p)
+    }
+    if out.len() == 1 { out.push(to) }
+    out
+}
+
+priv fn level(a: Point, b: Point, c: Point) -> bool {
+    (std.f64.abs(a.x - b.x) < 0.01 && std.f64.abs(b.x - c.x) < 0.01) || (std.f64.abs(a.y - b.y) < 0.01 && std.f64.abs(b.y - c.y) < 0.01)
+}
+
+priv fn blocked(x0: f64, y0: f64, x1: f64, y1: f64, a: Area) -> bool {
+    // A box that is only a point stands in nobody's way.
+    if a.w() < 30.0 && a.h() < 30.0 { return false }
+    std.f64.max(x0, x1) > a.x0 + 0.01 && std.f64.min(x0, x1) < a.x1 - 0.01 && std.f64.max(y0, y1) > a.y0 + 0.01 && std.f64.min(y0, y1) < a.y1 - 0.01
+}
+
+/// Lets arrows and words follow the shapes that they belong to.
+pub fn World.follow(mut w: World) {
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.label != 0 && s.kind != ARROW && s.kind != LINE { w.fit_label(i) }
+    }
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.kind == ARROW && (s.start.to != 0 || s.end.to != 0 || s.elbow) { w.refit_arrow(i) }
+        if s.label != 0 && (s.kind == ARROW || s.kind == LINE) { w.fit_label(i) }
+    }
+}

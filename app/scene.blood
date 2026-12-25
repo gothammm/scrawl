@@ -1,0 +1,338 @@
+/// Putting the drawing on the page.
+namespace scrawl
+
+/// The colour of handles and everything else that is not part of the drawing.
+priv fn accent(dark: bool) -> u32 { if dark { 0xff5fd6c8 } else { 0xff0b8a7d } }
+
+/// The drawing itself, as far as the window shows it.
+pub fn World.ink_scene(mut w: World, mut ink: Ink) {
+    let c = w.camera
+    let view = w.view()
+    ink.box(Area { x1: c.w, y1: c.h }, 0.0)
+    ink.fill(shade(w.paper, w.dark))
+    if w.grid { w.ink_grid(mut ink) }
+    ink.nums3(CAMERA, c.zoom, c.x, c.y)
+    let clip: u32 = 0
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.id == w.writing || s.kind == FRAME { continue }
+        if !w.extent(s).grown(s.thick * 2.0 + 24.0).meets(view) { continue }
+        clip = w.clip_to(mut ink, clip, s.frame)
+        w.play(mut ink, i, if s.doomed { 0.2 } else { 1.0 })
+    }
+    if clip != 0 { ink.words.push(UNCLIP) }
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.kind != FRAME || !bounds(s).grown(30.0 / c.zoom).meets(view) { continue }
+        ink.box(bounds(s), 8.0 / c.zoom)
+        ink.stroke(faint(if w.dark { 0xffaaaaaa } else { 0xff999999 }, if s.doomed { 0.3 } else { 1.0 }), 1.5 / c.zoom, 0.0, 0.0)
+        ink.write(PLAIN_FONT.to_u32(), 14.0 / c.zoom, if w.dark { 0xffaaaaaa } else { 0xff888888 }, s.x, s.y - 7.0 / c.zoom, w.text_of(s.text))
+    }
+}
+
+pub fn Ink.nums3(mut k: Ink, op: u32, a: f64, b: f64, c: f64) {
+    k.words.push(op)
+    k.num(a)
+    k.num(b)
+    k.num(c)
+}
+
+/// Changes to drawing only within this frame, unless that is so already.
+priv fn World.clip_to(mut w: World, mut ink: Ink, clip: u32, frame: u32) -> u32 {
+    let f = w.find(frame)
+    let to = if f < MANY { frame } else { 0 }
+    if to == clip { return clip }
+    if clip != 0 { ink.words.push(UNCLIP) }
+    if to != 0 { ink.area(CLIP, bounds(w.shapes[f])) }
+    to
+}
+
+/// Tells the page to draw a shape, which it asks for by its place when its look is new to it.
+priv fn World.play(mut w: World, mut ink: Ink, i: u64, share: f64) {
+    let s = w.shapes[i]
+    let look = w.look_of(s)
+    ink.words.push(PLAY)
+    ink.words.push(i.to_u32())
+    ink.words.push(look.0)
+    ink.words.push(look.1)
+    ink.num(s.x + s.w * 0.5)
+    ink.num(s.y + s.h * 0.5)
+    ink.num(s.angle)
+    ink.num(s.opacity.to_f64() / 100.0 * share)
+}
+
+priv fn World.ink_grid(w: World, mut ink: Ink) {
+    let c = w.camera
+    // Lines that would be too close together are left out.
+    let step = 20.0
+    while step * c.zoom < 10.0 { step *= 5.0 }
+    let line = shade(0xffe5e5e5, w.dark)
+    let thick = shade(0xffd0d0d0, w.dark)
+    for pass in 0..2 {
+        let k = std.f64.floor(c.x / step)
+        while (k * step - c.x) * c.zoom < c.w {
+            let x = std.f64.round((k * step - c.x) * c.zoom) + 0.5
+            if (std.f64.rem_euclid(k, 5.0) < 0.5) == (pass == 1) {
+                ink.move_to(x, 0.0)
+                ink.line_to(x, c.h)
+            }
+            k += 1.0
+        }
+        k = std.f64.floor(c.y / step)
+        while (k * step - c.y) * c.zoom < c.h {
+            let y = std.f64.round((k * step - c.y) * c.zoom) + 0.5
+            if (std.f64.rem_euclid(k, 5.0) < 0.5) == (pass == 1) {
+                ink.move_to(0.0, y)
+                ink.line_to(c.w, y)
+            }
+            k += 1.0
+        }
+        ink.stroke(if pass == 0 { line } else { thick }, 1.0, 0.0, 0.0)
+    }
+}
+
+// ── What lies over the drawing: handles, guides and the laser. It is measured in points of the window ──
+
+pub fn World.ink_over(mut w: World, mut ink: Ink) {
+    let c = w.camera
+    let main = accent(w.dark)
+    let paper = shade(0xffffffff, w.dark)
+    w.ink_links(mut ink, main)
+    for id in [w.hand.hold0, w.hand.hold1] {
+        let i = w.find(id)
+        if i == MANY { continue }
+        for p in w.outline_at(w.shapes[i], 5.0 / c.zoom) { ink.point(w, p, false) }
+        ink.join()
+        ink.close()
+        ink.stroke(faint(main, 0.45), 5.0, 0.0, 0.0)
+    }
+    if !w.view_only && w.writing == 0 && (w.tool == SELECT || w.tool == LASSO) { w.ink_selection(mut ink, main, paper) }
+    if w.hand.down && w.hand.moved && w.hand.mode == MARQUEE {
+        let a = between(w.hand.sx0, w.hand.sy0, w.hand.sx, w.hand.sy)
+        ink.box(a, 0.0)
+        ink.fill(faint(main, 0.08))
+        ink.box(a, 0.0)
+        ink.stroke(main, 1.0, 0.0, 0.0)
+    }
+    for k in 0..w.guides_len {
+        let g = w.guides[k]
+        let ax = (g.x0 - c.x) * c.zoom
+        let ay = (g.y0 - c.y) * c.zoom
+        let bx = (g.x1 - c.x) * c.zoom
+        let by = (g.y1 - c.y) * c.zoom
+        ink.move_to(ax, ay)
+        ink.line_to(bx, by)
+        ink.stroke(0xffff6b6b, 1.0, 0.0, 0.0)
+    }
+    if w.tool == ERASER {
+        ink.round(w.hand.sx, w.hand.sy, 8.0, 8.0)
+        ink.stroke(if w.dark { 0xffcccccc } else { 0xff666666 }, 1.5, 0.0, 0.0)
+    }
+    w.ink_sparks(mut ink, main)
+}
+
+/// Adds a corner of a path that is given in the drawing's measure.
+priv fn Ink.point(mut k: Ink, w: World, p: Point, first: bool) {
+    let x = (p.x - w.camera.x) * w.camera.zoom
+    let y = (p.y - w.camera.y) * w.camera.zoom
+    if first { k.move_to(x, y) } else { k.line_to(x, y) }
+}
+
+/// Makes the first of the last points begin its path.
+priv fn Ink.join(mut k: Ink) {
+    let n = k.words.len()
+    let at = n
+    while at >= 3 && k.words[at - 3] == LINE_TO { at -= 3 }
+    if at < n { k.words[at] = MOVE }
+}
+
+priv fn World.ink_links(w: World, mut ink: Ink, main: u32) {
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.link.len == 0 { continue }
+        let a = w.link_sign(s)
+        let x = (a.mx() - w.camera.x) * w.camera.zoom
+        let y = (a.my() - w.camera.y) * w.camera.zoom
+        // An arrow that leads out of a box.
+        ink.move_to(x - 1.0, y - 5.0)
+        ink.line_to(x - 6.0, y - 5.0)
+        ink.line_to(x - 6.0, y + 6.0)
+        ink.line_to(x + 5.0, y + 6.0)
+        ink.line_to(x + 5.0, y + 1.0)
+        ink.move_to(x - 1.0, y + 1.0)
+        ink.line_to(x + 6.0, y - 6.0)
+        ink.move_to(x + 2.0, y - 6.0)
+        ink.line_to(x + 6.0, y - 6.0)
+        ink.line_to(x + 6.0, y - 2.0)
+        ink.stroke(main, 1.5, 0.0, 0.0)
+    }
+}
+
+/// Four corners about a middle, turned.
+priv fn Ink.turned_box(mut k: Ink, w: World, f: Frame, more: f64) {
+    let hx = f.w * 0.5 + more / w.camera.zoom
+    let hy = f.h * 0.5 + more / w.camera.zoom
+    let xs: [f64; 4] = [-hx, hx, hx, -hx]
+    let ys: [f64; 4] = [-hy, -hy, hy, hy]
+    for n in 0..4 {
+        let q = turned(f.cx + xs[n], f.cy + ys[n], f.cx, f.cy, f.angle)
+        k.point(w, pt(q.0, q.1), n == 0)
+    }
+    k.close()
+}
+
+priv fn World.ink_selection(mut w: World, mut ink: Ink, main: u32, paper: u32) {
+    let c = w.camera
+    let f = w.handles()
+    if !f.any { return }
+    let one = w.only()
+    if one == MANY {
+        // Each shape, and then the box around them all.
+        let shown: u64 = 0
+        for i in 0..w.count {
+            let s = w.shapes[i]
+            if !s.on || shown > 500 { continue }
+            shown += 1
+            ink.turned_box(w, Frame { cx: s.x + s.w * 0.5, cy: s.y + s.h * 0.5, w: s.w, h: s.h, angle: s.angle }, 3.0)
+        }
+        ink.stroke(faint(main, 0.6), 1.0, 0.0, 0.0)
+        ink.turned_box(w, f, MARGIN)
+        ink.stroke(main, 1.0, 4.0, 3.0)
+    }
+    let locked = false
+    for i in 0..w.count { locked = locked || (w.shapes[i].on && w.shapes[i].locked) }
+    if one < MANY && w.shapes[one].locked {
+        ink.turned_box(w, f, MARGIN)
+        ink.stroke(0xff999999, 1.0, 5.0, 4.0)
+        return
+    }
+    let busy = w.hand.down && w.hand.moved
+    let by_points = one < MANY && w.by_points(w.shapes[one])
+    if !by_points {
+        if one < MANY {
+            ink.turned_box(w, f, MARGIN)
+            ink.stroke(main, 1.0, 0.0, 0.0)
+        }
+        if !(busy && w.hand.mode == MOVING) && !locked {
+            let hx = f.w * 0.5 + MARGIN / c.zoom
+            let hy = f.h * 0.5 + MARGIN / c.zoom
+            for k in 0..4 {
+                let x = if k == 0 || k == 3 { -hx } else { hx }
+                let y = if k < 2 { -hy } else { hy }
+                let q = turned(f.cx + x, f.cy + y, f.cx, f.cy, f.angle)
+                let sx = (q.0 - c.x) * c.zoom
+                let sy = (q.1 - c.y) * c.zoom
+                let r = if w.hand.touch { 6.0 } else { 4.0 }
+                for pass in 0..2 {
+                    ink.box(Area { x0: sx - r, y0: sy - r, x1: sx + r, y1: sy + r }, 2.0)
+                    if pass == 0 { ink.fill(paper) } else { ink.stroke(main, 1.0, 0.0, 0.0) }
+                }
+            }
+            let q = turned(f.cx, f.cy - hy - 22.0 / c.zoom, f.cx, f.cy, f.angle)
+            for pass in 0..2 {
+                let r = if w.hand.touch { 7.0 } else { 5.0 }
+                ink.round((q.0 - c.x) * c.zoom, (q.1 - c.y) * c.zoom, r, r)
+                if pass == 0 { ink.fill(paper) } else { ink.stroke(main, 1.0, 0.0, 0.0) }
+            }
+        }
+    }
+    if one < MANY && (w.shapes[one].kind == ARROW || w.shapes[one].kind == LINE) {
+        let s = w.shapes[one]
+        let points = w.points_at(s)
+        let r = if w.hand.touch { 7.0 } else { 5.0 }
+        for k in 0..points.len() {
+            if s.elbow && k > 0 && k + 1 < points.len() { continue }
+            w.ink_dot(mut ink, points[k], r, paper, main)
+            if k > 0 && !s.elbow && !busy && distance(points[k - 1], points[k]) * c.zoom >= 40.0 { w.ink_dot(mut ink, w.halfway(s, k), r - 1.5, faint(main, 0.35), 0) }
+        }
+    }
+}
+
+priv fn World.ink_dot(w: World, mut ink: Ink, p: Point, r: f64, inside: u32, line: u32) {
+    let x = (p.x - w.camera.x) * w.camera.zoom
+    let y = (p.y - w.camera.y) * w.camera.zoom
+    ink.round(x, y, r, r)
+    ink.fill(inside)
+    if line != 0 {
+        ink.round(x, y, r, r)
+        ink.stroke(line, 1.2, 0.0, 0.0)
+    }
+}
+
+/// How long the light of the laser stays, in milliseconds.
+const GLOW: f64 = 900.0
+
+priv fn World.ink_sparks(w: World, mut ink: Ink, main: u32) {
+    if w.hand.mode == LASSOING {
+        for k in 0..w.sparks_len { ink.point(w, pt(w.sparks[k].x, w.sparks[k].y), k == 0) }
+        ink.close()
+        ink.fill(faint(main, 0.08))
+        for k in 0..w.sparks_len { ink.point(w, pt(w.sparks[k].x, w.sparks[k].y), k == 0) }
+        ink.stroke(main, 1.5, 4.0, 4.0)
+        return
+    }
+    for k in 1..std.num.max(w.sparks_len, 1) {
+        let a = w.sparks[k - 1]
+        let b = w.sparks[k]
+        let share = 1.0 - (w.now - b.time) / GLOW
+        if b.first || share <= 0.0 { continue }
+        ink.point(w, pt(a.x, a.y), true)
+        ink.point(w, pt(b.x, b.y), false)
+        ink.stroke(0xffff2d2d, 1.0 + 4.0 * share, 0.0, 0.0)
+    }
+}
+
+/// Lets time pass. Says what has to be shown anew: 1 the drawing, 2 what lies over it, 4 the panels, 8 more frames, 16 that it was changed.
+pub fn World.pass(mut w: World, now: f64) -> u32 {
+    w.now = now
+    let out: u32 = 0
+    if w.sparks_len > 0 && w.hand.mode != LASSOING {
+        if now - w.sparks[w.sparks_len - 1].time > GLOW { w.sparks_len = 0 }
+        w.stale_over = true
+        out += 8
+    }
+    if w.stale { out += 1 }
+    if w.stale || w.stale_over { out += 2 }
+    if w.stale_panel { out += 4 }
+    if w.unsaved { out += 16 }
+    out
+}
+
+/// What goes into a picture: what is selected, or else everything, and the area that it takes.
+pub fn World.for_picture(mut w: World, chosen: bool) -> (Vec<bool>, Area) {
+    let marked: Vec<bool> = []
+    if chosen && w.handles().any {
+        marked = w.with_parts()
+    } else {
+        for _ in 0..w.count { marked.push(true) }
+    }
+    let a = w.area_of(marked)
+    for i in 0..w.count {
+        if marked[i] && w.shapes[i].kind == FRAME { a.y0 = std.f64.min(a.y0, w.shapes[i].y - 22.0) }
+    }
+    (marked, a.grown(16.0))
+}
+
+/// The drawing as a picture of its own.
+pub fn World.ink_picture(mut w: World, mut ink: Ink, marked: Vec<bool>, area: Area, scale: f64, paper: bool) {
+    if paper {
+        ink.box(Area { x1: area.w() * scale, y1: area.h() * scale }, 0.0)
+        ink.fill(shade(w.paper, w.dark))
+    }
+    ink.nums3(CAMERA, scale, area.x0, area.y0)
+    let clip: u32 = 0
+    for i in 0..w.count {
+        if !marked[i] || w.shapes[i].kind == FRAME { continue }
+        let f = w.find(w.shapes[i].frame)
+        clip = w.clip_to(mut ink, clip, if f < MANY && marked[f] { w.shapes[i].frame } else { 0 })
+        w.play(mut ink, i, 1.0)
+    }
+    if clip != 0 { ink.words.push(UNCLIP) }
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if !marked[i] || s.kind != FRAME { continue }
+        ink.box(bounds(s), 8.0)
+        ink.stroke(if w.dark { 0xffaaaaaa } else { 0xff999999 }, 1.5, 0.0, 0.0)
+        ink.write(PLAIN_FONT.to_u32(), 14.0, if w.dark { 0xffaaaaaa } else { 0xff888888 }, s.x, s.y - 7.0, w.text_of(s.text))
+    }
+}

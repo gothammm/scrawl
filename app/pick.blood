@@ -1,0 +1,255 @@
+/// Finding what is under the hand, and what is selected.
+namespace scrawl
+
+/// How far `p` is from the line of a shape, and whether it is within it.
+priv fn World.probe(w: World, s: Shape, x: f64, y: f64) -> (f64, bool) {
+    let q = turned(x, y, s.x + s.w * 0.5, s.y + s.h * 0.5, -s.angle)
+    let p = pt(q.0 - s.x - s.w * 0.5, q.1 - s.y - s.h * 0.5)
+    let line = flat(w.track(s))
+    let open = (s.kind == ARROW || s.kind == LINE || s.kind == DRAW) && !w.is_loop(s)
+    (gap_to(p, line, !open), !open && within(p, line))
+}
+
+/// Whether a shape is under this place. `slack` is how far off is still a hit.
+pub fn World.is_at(w: World, s: Shape, x: f64, y: f64, slack: f64) -> bool {
+    if !bounds(s).grown(slack + s.thick + (if s.round { 20.0 } else { 0.0 })).holds(x, y) { return false }
+    if s.kind == TEXT || s.kind == IMAGE { return w.probe(s, x, y).1 }
+    let found = w.probe(s, x, y)
+    if found.0 <= slack + s.thick * (if s.kind == DRAW { 1.6 } else { 0.5 }) { return true }
+    found.1 && s.kind != FRAME && (seen(s.back) || s.label != 0)
+}
+
+/// The place of the topmost shape here. Words stand for the shape that they belong to.
+pub fn World.shape_at(mut w: World, x: f64, y: f64, locked_too: bool) -> u64 {
+    let slack = w.reach()
+    let i = w.count
+    while i > 0 {
+        i -= 1
+        let s = w.shapes[i]
+        if (s.locked && !locked_too) || s.id == w.writing { continue }
+        if s.frame != 0 {
+            let f = w.find(s.frame)
+            if f < MANY && !bounds(w.shapes[f]).holds(x, y) { continue }
+        }
+        if s.kind == FRAME && w.name_of_frame(s).holds(x, y) { return i }
+        if w.is_at(s, x, y, slack) {
+            if s.inside != 0 {
+                let k = w.find(s.inside)
+                if k < MANY { return k }
+            }
+            return i
+        }
+    }
+    MANY
+}
+
+/// How far off a hand may be, in the drawing's own measure.
+pub fn World.reach(w: World) -> f64 { (if w.hand.touch { 14.0 } else { 7.0 }) / w.camera.zoom }
+
+/// Where the name of a frame is written: above it, and always as large on the screen.
+pub fn World.name_of_frame(w: World, f: Shape) -> Area {
+    let z = w.camera.zoom
+    let wide = 0.0
+    let name = w.text_of(f.text)
+    let at: u64 = 0
+    while at < name.len() { wide += w.width_of(PLAIN_FONT, letter(name, mut at)) * 14.0 }
+    Area { x0: f.x, y0: f.y - 22.0 / z, x1: f.x + std.f64.max(wide, 40.0) / z, y1: f.y - 2.0 / z }
+}
+
+// ── What is selected ──
+
+pub fn World.selected(w: World) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..w.count {
+        if w.shapes[i].on { out.push(i) }
+    }
+    out
+}
+
+pub fn World.select_none(mut w: World) {
+    for i in 0..w.count { w.shapes[i].on = false }
+    w.stale_over = true
+    w.stale_panel = true
+}
+
+/// The group that is chosen when this shape is: the outermost one, or the outermost within the open one.
+pub fn World.group_of(w: World, s: Shape) -> u32 {
+    let best: u32 = 0
+    for g in s.groups {
+        if g == 0 || g == w.open_group { break }
+        best = g
+    }
+    best
+}
+
+pub fn in_group(s: Shape, group: u32) -> bool {
+    if group == 0 { return false }
+    for g in s.groups {
+        if g == group { return true }
+    }
+    false
+}
+
+/// Selects a shape, and the group that it is in, or lets go of them.
+pub fn World.choose(mut w: World, i: u64, on: bool) {
+    if w.open_group != 0 && !in_group(w.shapes[i], w.open_group) { w.open_group = 0 }
+    let group = w.group_of(w.shapes[i])
+    w.shapes[i].on = on
+    if group != 0 {
+        for k in 0..w.count {
+            if in_group(w.shapes[k], group) && w.shapes[k].inside == 0 { w.shapes[k].on = on }
+        }
+    }
+    w.stale_over = true
+    w.stale_panel = true
+}
+
+/// Everything that changes along with the selection: what is in its frames, and the words of its shapes.
+pub fn World.with_parts(mut w: World) -> Vec<bool> {
+    let out: Vec<bool> = []
+    let frames: Vec<u32> = []
+    for i in 0..w.count {
+        out.push(w.shapes[i].on)
+        if w.shapes[i].on && w.shapes[i].kind == FRAME { frames.push(w.shapes[i].id) }
+    }
+    for i in 0..w.count {
+        for f in frames {
+            if w.shapes[i].frame == f { out[i] = true }
+        }
+    }
+    for i in 0..w.count {
+        if w.shapes[i].inside != 0 {
+            let k = w.find(w.shapes[i].inside)
+            out[i] = k < MANY && out[k]
+        }
+    }
+    out
+}
+
+/// The area around all shapes that are marked.
+pub fn World.area_of(w: World, marked: Vec<bool>) -> Area {
+    let any = false
+    let out = Area {}
+    for i in 0..w.count {
+        if !marked[i] { continue }
+        let a = w.extent(w.shapes[i])
+        out = if any { out.with(a) } else { a }
+        any = true
+    }
+    out
+}
+
+/// The area that a shape really covers, with the bends of its line.
+pub fn World.extent(w: World, s: Shape) -> Area {
+    if (s.kind == ARROW || s.kind == LINE || s.kind == DRAW) && (s.angle != 0.0 || (s.round && s.points.len > 2)) { box_around(w.outline_at(s, 0.0)) } else { bounds(s) }
+}
+
+pub fn World.selected_area(w: World) -> Area {
+    let marked: Vec<bool> = []
+    for i in 0..w.count { marked.push(w.shapes[i].on) }
+    w.area_of(marked)
+}
+
+/// The only selected shape. `MANY` when there are none or several.
+pub fn World.only(w: World) -> u64 {
+    let found = MANY
+    for i in 0..w.count {
+        if w.shapes[i].on {
+            if found < MANY { return MANY }
+            found = i
+        }
+    }
+    found
+}
+
+// ── Handles ──
+
+/// The box around what is selected, for a turned shape turned with it.
+@derive(Copy)
+pub struct Frame {
+    pub cx: f64 = 0.0
+    pub cy: f64 = 0.0
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+    pub angle: f64 = 0.0
+    pub any: bool = false
+}
+
+pub fn World.handles(w: World) -> Frame {
+    let i = w.only()
+    if i < MANY {
+        let s = w.shapes[i]
+        return Frame { cx: s.x + s.w * 0.5, cy: s.y + s.h * 0.5, w: s.w, h: s.h, angle: s.angle, any: true }
+    }
+    let any = false
+    for i in 0..w.count { any = any || w.shapes[i].on }
+    if !any { return Frame {} }
+    let a = w.selected_area()
+    Frame { cx: a.mx(), cy: a.my(), w: a.w(), h: a.h(), any: true }
+}
+
+/// Whether this line is changed by its points, instead of by a box.
+pub fn World.by_points(w: World, s: Shape) -> bool { (s.kind == ARROW || s.kind == LINE) && (s.points.len == 2 || s.elbow) }
+
+/// The space between a shape and the box around it, on the screen.
+pub const MARGIN: f64 = 6.0
+
+/// Handles go around the box from the upper left corner, clockwise. 8 turns it. 9 is none.
+pub fn World.handle_at(w: World, x: f64, y: f64) -> u32 {
+    let f = w.handles()
+    if !f.any || w.view_only { return 9 }
+    let z = w.camera.zoom
+    let one = w.only()
+    if one < MANY && (w.by_points(w.shapes[one]) || w.shapes[one].locked) { return 9 }
+    let q = turned(x, y, f.cx, f.cy, -f.angle)
+    let px = q.0 - f.cx
+    let py = q.1 - f.cy
+    let hx = f.w * 0.5 + MARGIN / z
+    let hy = f.h * 0.5 + MARGIN / z
+    let near = (if w.hand.touch { 18.0 } else { 8.0 }) / z
+    if std.f64.hypot(px, py + hy + 22.0 / z) < near { return 8 }
+    for k in 0..4 {
+        let cx = if k == 0 || k == 3 { -hx } else { hx }
+        let cy = if k < 2 { -hy } else { hy }
+        if std.f64.max(std.f64.abs(px - cx), std.f64.abs(py - cy)) < near { return (k * 2).to_u32() }
+    }
+    // The sides work along their whole length, but tiny boxes must stay movable.
+    let thin = std.f64.min(near, 6.0 / z)
+    if hx * z > 14.0 && std.f64.abs(px) < hx {
+        if std.f64.abs(py + hy) < thin { return 1 }
+        if std.f64.abs(py - hy) < thin { return 5 }
+    }
+    if hy * z > 14.0 && std.f64.abs(py) < hy {
+        if std.f64.abs(px - hx) < thin { return 3 }
+        if std.f64.abs(px + hx) < thin { return 7 }
+    }
+    9
+}
+
+/// The point of a selected line that is here, or halfway between two of them: then 1000 is added. `MANY` when there is none.
+pub fn World.point_at(w: World, i: u64, x: f64, y: f64) -> u64 {
+    let s = w.shapes[i]
+    if (s.kind != ARROW && s.kind != LINE) || s.locked { return MANY }
+    let near = (if w.hand.touch { 18.0 } else { 9.0 }) / w.camera.zoom
+    let points = w.points_at(s)
+    let n = points.len()
+    for k in 0..n {
+        if s.elbow && k > 0 && k + 1 < n { continue }
+        if distance(points[k], pt(x, y)) < near { return k }
+    }
+    if s.elbow { return MANY }
+    for k in 1..n {
+        if distance(points[k - 1], points[k]) * w.camera.zoom < 40.0 { continue }
+        if distance(w.halfway(s, k), pt(x, y)) < near { return 1000 + k }
+    }
+    MANY
+}
+
+/// The middle of the part of a line that ends in point `k`.
+pub fn World.halfway(w: World, s: Shape, k: u64) -> Point {
+    let bends = w.track(s)
+    if k == 0 || k > bends.len() { return Point {} }
+    let p = if bends[k - 1].straight { mix(bends[k - 1].a, bends[k - 1].d, 0.5) } else { bends[k - 1].at(0.5) }
+    let q = turned(p.x, p.y, 0.0, 0.0, s.angle)
+    pt(q.0 + s.x + s.w * 0.5, q.1 + s.y + s.h * 0.5)
+}

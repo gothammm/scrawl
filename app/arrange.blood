@@ -1,0 +1,525 @@
+/// Changing what is selected: copies, groups, order, places and looks.
+namespace scrawl
+
+pub fn World.move_by(mut w: World, marked: Vec<bool>, dx: f64, dy: f64) {
+    if dx == 0.0 && dy == 0.0 { return }
+    for i in 0..w.count {
+        if !marked[i] { continue }
+        let s = w.shapes[i]
+        s.x += dx
+        s.y += dy
+        w.shapes[i] = s
+        w.touch(i)
+    }
+}
+
+/// Lets go of shapes that do not move along with an arrow.
+pub fn World.loosen(mut w: World, marked: Vec<bool>) {
+    for i in 0..w.count {
+        if !marked[i] || w.shapes[i].kind != ARROW { continue }
+        let a = w.find(w.shapes[i].start.to)
+        let b = w.find(w.shapes[i].end.to)
+        if a < MANY && !marked[a] { w.shapes[i].start = Bind {} }
+        if b < MANY && !marked[b] { w.shapes[i].end = Bind {} }
+    }
+}
+
+/// Takes shapes away, and everything that is of no use without them.
+pub fn World.drop(mut w: World, marked: Vec<bool>) {
+    let gone = marked.clone()
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if !gone[i] { continue }
+        // Words go with their shape, and a shape forgets words that are gone.
+        let k = w.find(s.label)
+        if k < MANY { gone[k] = true }
+        let h = w.find(s.inside)
+        if h < MANY && w.shapes[h].label == s.id {
+            w.shapes[h].label = 0
+            w.touch(h)
+        }
+        for n in 0..w.count {
+            if s.kind == FRAME && w.shapes[n].frame == s.id {
+                w.shapes[n].frame = 0
+                w.touch(n)
+            }
+            if w.shapes[n].start.to == s.id || w.shapes[n].end.to == s.id {
+                if w.shapes[n].start.to == s.id { w.shapes[n].start = Bind {} }
+                if w.shapes[n].end.to == s.id { w.shapes[n].end = Bind {} }
+                w.touch(n)
+            }
+        }
+    }
+    w.remove(gone)
+    w.follow()
+}
+
+pub fn World.drop_selected(mut w: World) {
+    let marked: Vec<bool> = []
+    for i in 0..w.count { marked.push(w.shapes[i].on && !w.shapes[i].locked) }
+    w.drop(marked)
+}
+
+/// Gives shapes that were just added new ids and groups, so that they belong to each other and not to their originals.
+/// New shapes are marked as doomed until this is done, and `ids` pairs old ids with new ones. Arrows keep holding on to originals only when `keep` is set.
+pub fn World.relate(mut w: World, ids: Map<u32, u32>, keep: bool) {
+    let groups: Map<u32, u32> = Map.new<u32, u32>()
+    for i in 0..w.count {
+        if !w.shapes[i].doomed { continue }
+        let s = w.shapes[i]
+        s.label = ids.lookup(s.label) ?? 0
+        s.inside = ids.lookup(s.inside) ?? 0
+        s.frame = ids.lookup(s.frame) ?? (if keep { s.frame } else { 0 })
+        s.start.to = ids.lookup(s.start.to) ?? (if keep { s.start.to } else { 0 })
+        s.end.to = ids.lookup(s.end.to) ?? (if keep { s.end.to } else { 0 })
+        for k in 0..4 {
+            if s.groups[k] == 0 || s.groups[k] == w.open_group { continue }
+            if !groups.contains(s.groups[k]) {
+                groups.insert(s.groups[k], w.next_group)
+                w.next_group += 1
+            }
+            s.groups[k] = groups.lookup(s.groups[k]) ?? 0
+        }
+        w.shapes[i] = s
+        w.touch(i)
+    }
+}
+
+/// Copies what is selected, a bit to the side, and selects the copies.
+pub fn World.duplicate(mut w: World, dx: f64, dy: f64) {
+    let marked = w.with_parts()
+    let copies: Vec<Shape> = []
+    for i in 0..w.count {
+        if marked[i] {
+            let s = w.shapes[i]
+            s.seed = w.seed()
+            copies.push(s)
+        }
+        w.shapes[i].on = false
+    }
+    w.add_copies(copies, dx, dy, true)
+}
+
+/// Adds copies of shapes on top. They are selected if their originals were.
+pub fn World.add_copies(mut w: World, copies: Vec<Shape>, dx: f64, dy: f64, keep: bool) {
+    let ids: Map<u32, u32> = Map.new<u32, u32>()
+    for c in copies {
+        let s = c
+        let old = s.id
+        s.z = 0.0
+        s.x += dx
+        s.y += dy
+        s.on = s.inside == 0
+        s.doomed = true
+        let i = w.add(s)
+        if i < MANY { ids.insert(old, w.shapes[i].id) }
+    }
+    w.relate(ids, keep)
+    for i in 0..w.count { w.shapes[i].doomed = false }
+    w.follow()
+    w.redraw()
+}
+
+// ── Groups ──
+
+pub fn World.group(mut w: World) {
+    let marked = w.with_parts()
+    let g = w.next_group
+    w.next_group += 1
+    let any: u64 = 0
+    for i in 0..w.count {
+        if marked[i] && w.shapes[i].inside == 0 { any += 1 }
+    }
+    if any < 2 { return }
+    for i in 0..w.count {
+        if !marked[i] || w.shapes[i].groups[3] != 0 { continue }
+        // It goes around the groups that are there, but stays within the open one.
+        let k: u64 = 0
+        while k < 3 && w.shapes[i].groups[k] != 0 && w.shapes[i].groups[k] != w.open_group { k += 1 }
+        let n: u64 = 3
+        while n > k {
+            w.shapes[i].groups[n] = w.shapes[i].groups[n - 1]
+            n -= 1
+        }
+        w.shapes[i].groups[k] = g
+        w.touch(i)
+    }
+    w.stale_panel = true
+}
+
+pub fn World.ungroup(mut w: World) {
+    let marked = w.with_parts()
+    for i in 0..w.count {
+        if !marked[i] { continue }
+        let g = w.group_of(w.shapes[i])
+        if g == 0 { continue }
+        let to: u64 = 0
+        let groups: [u32; 4] = [0; 4]
+        for k in 0..4 {
+            if w.shapes[i].groups[k] != g {
+                groups[to] = w.shapes[i].groups[k]
+                to += 1
+            }
+        }
+        w.shapes[i].groups = groups
+        w.touch(i)
+    }
+    w.stale_panel = true
+}
+
+// ── Order ──
+
+/// Moves what is selected in front of or behind other shapes: `far` of all of them, or else of the next one.
+pub fn World.restack(mut w: World, up: bool, far: bool) {
+    let marked = w.with_parts()
+    let order: Vec<u64> = []
+    if far {
+        for pass in 0..2 {
+            for i in 0..w.count {
+                if marked[i] == ((pass == 1) == up) { order.push(i) }
+            }
+        }
+    } else {
+        for i in 0..w.count { order.push(i) }
+        let n = order.len()
+        for step in 0..n {
+            let k = if up { n - 1 - step } else { step }
+            let next = if up { k + 1 } else { k.wrapping_sub(1) }
+            if next >= n || !marked[order[k]] || marked[order[next]] { continue }
+            // Words and their shape count as one.
+            order.swap(k, next)
+            let more = if up { next + 1 } else { next.wrapping_sub(1) }
+            if more < n && !marked[order[more]] && w.shapes[order[k]].label != 0 && w.shapes[order[k]].label == w.shapes[order[more]].id { order.swap(next, more) }
+        }
+    }
+    let k: u64 = 0
+    while k < order.len() {
+        if !marked[order[k]] {
+            k += 1
+            continue
+        }
+        let end = k
+        while end < order.len() && marked[order[end]] { end += 1 }
+        let low = if k > 0 { w.shapes[order[k - 1]].z } else if end < order.len() { w.shapes[order[end]].z - 2.0 } else { 0.0 }
+        let high = if end < order.len() { w.shapes[order[end]].z } else { low + (end - k + 1).to_f64() }
+        for n in k..end {
+            w.shapes[order[n]].z = low + (high - low) * (n - k + 1).to_f64() / (end - k + 1).to_f64()
+            w.touch(order[n])
+        }
+        k = end
+    }
+    w.sort()
+    // Numbers that came too close to each other are given anew.
+    for i in 1..std.num.max(w.count, 1) {
+        if w.shapes[i].z - w.shapes[i - 1].z < 0.0000001 {
+            for n in 0..w.count {
+                w.shapes[n].z = (n + 1).to_f64()
+                w.touch(n)
+            }
+            return
+        }
+    }
+}
+
+// ── Places ──
+
+/// The things that are placed as a whole: groups, and shapes that are in none. Gives a number for each marked shape.
+priv fn World.pieces(w: World, marked: Vec<bool>) -> (Vec<u64>, u64) {
+    let numbers: Map<u32, u64> = Map.new<u32, u64>()
+    let out: Vec<u64> = []
+    let n: u64 = 0
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        let of_frame = s.frame != 0 && numbers.contains(s.frame)
+        let key = if s.inside != 0 { s.inside } else if of_frame { s.frame } else { w.group_of(s) + 0x80000000 }
+        if !marked[i] {
+            out.push(MANY)
+        } else if key != 0x80000000 && numbers.lookup(key) is .Some(k) {
+            out.push(k)
+            numbers.insert(s.id, k)
+        } else {
+            if key != 0x80000000 { numbers.insert(key, n) }
+            numbers.insert(s.id, n)
+            out.push(n)
+            n += 1
+        }
+    }
+    (out, n)
+}
+
+priv fn World.areas(w: World, pieces: Vec<u64>, n: u64) -> Vec<Area> {
+    let out: Vec<Area> = []
+    for k in 0..n {
+        let marked: Vec<bool> = []
+        for i in 0..w.count { marked.push(pieces[i] == k) }
+        out.push(w.area_of(marked))
+    }
+    out
+}
+
+/// Lines things up: 0 to 2 are left, middle and right, 3 to 5 are top, middle and bottom.
+pub fn World.align(mut w: World, how: u32) {
+    let marked = w.with_parts()
+    let all = w.selected_area()
+    let found = w.pieces(marked)
+    let areas = w.areas(found.0, found.1)
+    for i in 0..w.count {
+        if !marked[i] { continue }
+        let a = areas[found.0[i]]
+        let s = w.shapes[i]
+        if how == 0 { s.x += all.x0 - a.x0 }
+        if how == 1 { s.x += all.mx() - a.mx() }
+        if how == 2 { s.x += all.x1 - a.x1 }
+        if how == 3 { s.y += all.y0 - a.y0 }
+        if how == 4 { s.y += all.my() - a.my() }
+        if how == 5 { s.y += all.y1 - a.y1 }
+        w.place(i, s)
+    }
+    w.follow()
+}
+
+/// Makes the gaps between things equal.
+pub fn World.distribute(mut w: World, across: bool) {
+    let marked = w.with_parts()
+    let found = w.pieces(marked)
+    let areas = w.areas(found.0, found.1)
+    let n = found.1
+    if n < 3 { return }
+    let order: Vec<u64> = []
+    let sizes = 0.0
+    for k in 0..n {
+        order.push(k)
+        sizes += if across { areas[k].w() } else { areas[k].h() }
+    }
+    order.sort_by({ (a: u64, b: u64) -> Ordering =>
+        let p = if across { areas[a].mx() } else { areas[a].my() }
+        let q = if across { areas[b].mx() } else { areas[b].my() }
+        if p < q { Ordering.Less } else if p > q { Ordering.Greater } else { Ordering.Equal }
+    })
+    let all = w.selected_area()
+    let gap = ((if across { all.w() } else { all.h() }) - sizes) / (n - 1).to_f64()
+    let at = if across { all.x0 } else { all.y0 }
+    let shift: Vec<f64> = []
+    for _ in 0..n { shift.push(0.0) }
+    for k in order {
+        shift[k] = at - (if across { areas[k].x0 } else { areas[k].y0 })
+        at += (if across { areas[k].w() } else { areas[k].h() }) + gap
+    }
+    for i in 0..w.count {
+        if !marked[i] { continue }
+        let s = w.shapes[i]
+        if across { s.x += shift[found.0[i]] } else { s.y += shift[found.0[i]] }
+        w.place(i, s)
+    }
+    w.follow()
+}
+
+/// Mirrors what is selected.
+pub fn World.flip(mut w: World, across: bool) {
+    let marked = w.with_parts()
+    let all = w.selected_area()
+    w.loosen(marked)
+    for i in 0..w.count {
+        if !marked[i] || w.shapes[i].inside != 0 { continue }
+        let s = w.shapes[i]
+        if across {
+            s.x = all.x0 + all.x1 - s.x - s.w
+            s.flip_x = !s.flip_x
+        } else {
+            s.y = all.y0 + all.y1 - s.y - s.h
+            s.flip_y = !s.flip_y
+        }
+        s.angle = full_turn(-s.angle)
+        // Words are never written backwards.
+        if s.kind == TEXT { s.angle = w.shapes[i].angle }
+        w.shapes[i] = s
+        w.touch(i)
+    }
+    w.follow()
+}
+
+// ── Frames ──
+
+/// Puts shapes into the frame that they lie in now, and takes them out of others.
+pub fn World.enframe(mut w: World, marked: Vec<bool>) {
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if !marked[i] || s.kind == FRAME || s.inside != 0 { continue }
+        let f = w.frame_at(bounds(s).mx(), bounds(s).my())
+        if s.frame != f {
+            w.shapes[i].frame = f
+            w.touch(i)
+            let k = w.find(s.label)
+            if k < MANY {
+                w.shapes[k].frame = f
+                w.touch(k)
+            }
+        }
+    }
+}
+
+pub fn World.frame_at(w: World, x: f64, y: f64) -> u32 {
+    let i = w.count
+    while i > 0 {
+        i -= 1
+        if w.shapes[i].kind == FRAME && bounds(w.shapes[i]).holds(x, y) { return w.shapes[i].id }
+    }
+    0
+}
+
+/// Puts a frame around what is selected.
+pub fn World.frame_selected(mut w: World) {
+    let marked = w.with_parts()
+    let a = w.selected_area().grown(24.0)
+    if a.w() < 49.0 && a.h() < 49.0 { return }
+    w.select_none()
+    let i = w.add(w.new_shape(FRAME, a))
+    if i == MANY { return }
+    w.shapes[i].on = true
+    marked.push(false)
+    w.enframe(marked)
+}
+
+/// A shape that looks as chosen, in this place.
+pub fn World.new_shape(mut w: World, kind: u8, a: Area) -> Shape {
+    let s = w.pen
+    s.kind = kind
+    s.id = 0
+    s.z = 0.0
+    s.x = a.x0
+    s.y = a.y0
+    s.w = a.w()
+    s.h = a.h()
+    s.nw = std.f64.max(s.w, 0.0001)
+    s.nh = std.f64.max(s.h, 0.0001)
+    s.seed = w.seed()
+    s.on = false
+    s.elbow = kind == ARROW && w.pen.elbow
+    if kind != ARROW {
+        s.head0 = PLAIN
+        s.head1 = PLAIN
+    }
+    if kind == IMAGE { s.round = false }
+    if kind == FRAME {
+        let n: u64 = 1
+        for i in 0..w.count {
+            if w.shapes[i].kind == FRAME { n += 1 }
+        }
+        s.text = w.keep_text("Frame $n")
+        s.round = true
+        s.opacity = 100
+    }
+    s
+}
+
+// ── Looks ──
+
+/// Lets `change` make a change to everything that is selected and to the next shape that is drawn.
+/// It gets the shape, and whether that is only the next one.
+pub fn World.restyle(mut w: World, change: (mut Shape) -> ()) {
+    let marked = w.with_parts()
+    change(mut w.pen)
+    for i in 0..w.count {
+        if !marked[i] { continue }
+        let s = w.shapes[i]
+        // What is within a frame does not change with it.
+        if s.frame != 0 && !s.on && s.inside == 0 { continue }
+        change(mut s)
+        w.shapes[i] = s
+        w.touch(i)
+        if s.kind == TEXT {
+            w.learn(s.font, w.text_of(s.text))
+            if s.inside == 0 { w.fit_text(i) }
+        }
+    }
+    w.follow()
+    w.stale_panel = true
+}
+
+pub fn World.copy_style(mut w: World) {
+    for i in 0..w.count {
+        if !w.shapes[i].on { continue }
+        w.style = w.shapes[i]
+        let k = w.find(w.shapes[i].label)
+        if k < MANY {
+            w.style.font = w.shapes[k].font
+            w.style.size = w.shapes[k].size
+            w.style.align = w.shapes[k].align
+        }
+        w.styled = true
+        w.stale_panel = true
+        return
+    }
+}
+
+pub fn World.paste_style(mut w: World) {
+    if !w.styled { return }
+    let from = w.style
+    w.restyle() { mut s =>
+        s.stroke = from.stroke
+        s.back = from.back
+        s.fill = from.fill
+        s.thick = from.thick
+        s.dash = from.dash
+        s.rough = from.rough
+        s.round = from.round
+        s.opacity = from.opacity
+        s.font = from.font
+        s.size = from.size
+        if s.kind == ARROW && from.kind == ARROW {
+            s.head0 = from.head0
+            s.head1 = from.head1
+        }
+    }
+}
+
+// ── Flowcharts ──
+
+/// Draws a copy of the selected shape on one side of it, and an arrow that leads there: right, down, left or up.
+pub fn World.branch(mut w: World, way: u32) {
+    let i = w.only()
+    if i == MANY || w.shapes[i].kind > ELLIPSE || w.is_full() { return }
+    let s = w.shapes[i]
+    let gap = 100.0
+    // Next to the ones that are there already.
+    let n: u64 = 0
+    for k in 0..w.count {
+        let a = w.shapes[k]
+        if a.kind != ARROW || a.start.to != s.id { continue }
+        let t = w.find(a.end.to)
+        if t == MANY { continue }
+        let b = w.shapes[t]
+        let there = if way == 0 { b.x > s.x + s.w } else if way == 2 { b.x + b.w < s.x } else if way == 1 { b.y > s.y + s.h } else { b.y + b.h < s.y }
+        if there { n += 1 }
+    }
+    let side = ((n + 1) / 2).to_f64() * (if n % 2 == 1 { -1.0 } else { 1.0 })
+    let c = s
+    c.z = 0.0
+    c.label = 0
+    c.on = false
+    c.seed = w.seed()
+    if way == 0 { c.x = s.x + s.w + gap }
+    if way == 2 { c.x = s.x - s.w - gap }
+    if way == 1 { c.y = s.y + s.h + gap }
+    if way == 3 { c.y = s.y - s.h - gap }
+    if way % 2 == 0 { c.y += side * (s.h + 40.0) } else { c.x += side * (s.w + 40.0) }
+    let to = w.add(c)
+    if to == MANY { return }
+    let c_id = w.shapes[to].id
+    let a = w.new_shape(ARROW, Area {})
+    a.stroke = s.stroke
+    a.head0 = PLAIN
+    a.head1 = POINTED
+    a.elbow = true
+    a.frame = s.frame
+    let out: Bind = if way == 0 { Bind { to: s.id, across: 0.98, down: 0.5 } } else if way == 2 { Bind { to: s.id, across: 0.02, down: 0.5 } } else if way == 1 { Bind { to: s.id, across: 0.5, down: 0.98 } } else { Bind { to: s.id, across: 0.5, down: 0.02 } }
+    a.start = out
+    a.end = Bind { to: c_id, across: 1.0 - out.across, down: 1.0 - out.down }
+    let k = w.add(a)
+    if k < MANY { w.set_points_at(k, [pt(s.x, s.y), pt(c.x, c.y)]) }
+    w.follow()
+    w.select_none()
+    let at = w.find(c_id)
+    w.shapes[at].on = true
+    w.show(bounds(w.shapes[at]))
+}

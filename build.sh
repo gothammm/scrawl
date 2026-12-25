@@ -1,0 +1,13 @@
+#!/bin/sh
+# Builds the site into site/: static files that any web server can host.
+set -eu
+cd "$(dirname "$0")"
+rm -rf site
+mkdir -p site
+blood build scrawl --release --target wasm32-unknown-unknown --emit cdylib -o site/scrawl.wasm
+cp -R web/* site/
+# Names each build in its links, so that a browser never mixes files from two of them.
+id=$(find site -type f | sort | xargs cat | shasum -a 256 | cut -c1-10)
+for file in site/*.js site/index.html; do
+  sed -E "s/([a-z-]+\.(wasm|js|css|svg))\"/\1?v=$id\"/g; s/BUILD_ID/$id/g" "$file" > site/new && mv site/new "$file"
+done

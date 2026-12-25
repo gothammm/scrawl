@@ -1,0 +1,5 @@
+/// The drawing tool: shapes, hands-on editing, sketchy lines, undo and files. `web.blood` is all the page can call.
+Package {
+    name: "scrawl"
+    ffi: Ffi { symbols: ["app_*"] }
+}

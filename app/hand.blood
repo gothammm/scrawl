@@ -1,0 +1,1098 @@
+/// What the hand does: a mouse, a pen, or one or two fingers.
+namespace scrawl
+
+// ── Tools. Those that draw a shape come in the order of the kinds of shapes ──
+pub const SELECT: u32 = 0
+pub const PAN_TOOL: u32 = 1
+pub const DRAWING: u32 = 2
+pub const TOOL_ARROW: u32 = 5
+pub const TOOL_LINE: u32 = 6
+pub const TOOL_PEN: u32 = 7
+pub const TOOL_TEXT: u32 = 8
+pub const TOOL_IMAGE: u32 = 9
+pub const TOOL_FRAME: u32 = 10
+pub const ERASER: u32 = 11
+pub const LASER: u32 = 12
+pub const LASSO: u32 = 13
+pub const PICKER: u32 = 14
+
+// ── What it is doing ──
+pub const IDLE: u32 = 0
+pub const PANNING: u32 = 1
+pub const MARQUEE: u32 = 2
+pub const MOVING: u32 = 3
+pub const SIZING: u32 = 4
+pub const TURNING: u32 = 5
+pub const BOXING: u32 = 6
+pub const LINING: u32 = 7
+/// Between the clicks that make the points of a line.
+pub const PLACING: u32 = 8
+pub const PENNING: u32 = 9
+pub const ERASING: u32 = 10
+pub const BEAMING: u32 = 11
+pub const POINTING: u32 = 12
+pub const PINCHING: u32 = 13
+pub const LASSOING: u32 = 14
+pub const NOTHING: u32 = 15
+
+pub const SHIFT: u32 = 1
+pub const CONTROL: u32 = 2
+pub const ALT: u32 = 4
+pub const SPACE_BAR: u32 = 8
+
+pub fn has(mods: u32, one: u32) -> bool { mods & one != 0 }
+
+const GRID: f64 = 20.0
+
+/// Whether places jump to the grid. Control turns that around while it is held.
+priv fn World.on_grid(w: World) -> bool { w.grid && w.snap_grid() }
+priv fn World.snap_grid(w: World) -> bool { !has(w.hand.mods, CONTROL) }
+
+priv fn World.gridded(w: World, x: f64) -> f64 { if w.on_grid() { std.f64.round(x / GRID) * GRID } else { x } }
+
+/// Puts the hand down. `kind` is 0 for a mouse, 1 for a finger, and 2 for a pen; `button` is 0 for the main one.
+pub fn World.down(mut w: World, id: u32, kind: u32, sx: f64, sy: f64, press: f64, button: u32, mods: u32) {
+    if w.hand.down && kind == 1 && w.hand.mode != PINCHING && id != w.hand.finger0 {
+        // A second finger moves and zooms the drawing instead of whatever the first one began.
+        w.give_up()
+        for i in 0..w.count { w.shapes[i].on = w.was_on[i] }
+        w.stale_panel = true
+        w.hand.mode = PINCHING
+        w.hand.finger1 = id
+        w.hand.x1 = sx
+        w.hand.y1 = sy
+        return
+    }
+    if w.hand.down { return }
+    let p = w.to_drawing(sx, sy)
+    if kind == 1 {
+        for i in 0..w.count { w.was_on[i] = w.shapes[i].on }
+    }
+    w.hand.finger0 = id
+    w.hand.down = true
+    w.hand.touch = kind == 1
+    if kind == 2 { w.hand.pen = true }
+    w.hand.mods = mods
+    w.hand.x = p.x
+    w.hand.y = p.y
+    w.hand.sx = sx
+    w.hand.sy = sy
+    w.hand.sx0 = sx
+    w.hand.sy0 = sy
+    if w.hand.mode == PLACING {
+        w.place_next()
+        return
+    }
+    w.hand.x0 = p.x
+    w.hand.y0 = p.y
+    w.hand.moved = false
+    w.hand.hold0 = 0
+    w.hand.hold1 = 0
+    w.guides_len = 0
+    let double = w.now - w.hand.tap_time < 400.0 && std.f64.hypot(sx - w.hand.tap_x, sy - w.hand.tap_y) < 12.0
+    w.hand.tap_time = if double { -1000.0 } else { w.now }
+    w.hand.tap_x = sx
+    w.hand.tap_y = sy
+    let tool = w.tool
+    // Once a pen was used, fingers only move the drawing about.
+    let palm = kind == 1 && w.hand.pen && tool >= DRAWING && tool != TOOL_TEXT && tool != TOOL_IMAGE
+    if button == 1 || has(mods, SPACE_BAR) || tool == PAN_TOOL || palm || (w.view_only && tool != LASER) {
+        w.hand.mode = PANNING
+        if w.view_only && double { w.open_link(p.x, p.y) }
+        return
+    }
+    if tool == SELECT { w.down_select(double) }
+    if tool >= DRAWING && tool <= DRAWING + ELLIPSE.to_u32() || tool == TOOL_FRAME { w.hand.mode = BOXING }
+    if tool == TOOL_ARROW || tool == TOOL_LINE { w.begin_line() }
+    if tool == TOOL_PEN { w.begin_pen(press, kind == 2) }
+    if tool == TOOL_TEXT {
+        w.write_at(p.x, p.y)
+        w.hand.mode = NOTHING
+        w.done_drawing()
+    }
+    if tool == ERASER {
+        w.hand.mode = ERASING
+        w.erase_to(p.x, p.y)
+    }
+    if tool == LASER {
+        w.hand.mode = BEAMING
+        w.spark(p.x, p.y, true)
+    }
+    if tool == LASSO {
+        w.hand.mode = LASSOING
+        if !has(mods, SHIFT) { w.select_none() }
+        w.sparks_len = 0
+        w.spark(p.x, p.y, true)
+    }
+    if tool == PICKER {
+        w.pick_colour(p.x, p.y, has(mods, SHIFT))
+        w.hand.mode = NOTHING
+    }
+}
+
+priv fn World.down_select(mut w: World, double: bool) {
+    let x = w.hand.x
+    let y = w.hand.y
+    let shift = has(w.hand.mods, SHIFT)
+    let one = w.only()
+    if !double {
+        if one < MANY {
+            let k = w.point_at(one, x, y)
+            if k < MANY || (k >= 1000 && k != MANY) {
+                w.hand.mode = POINTING
+                w.hand.id = w.shapes[one].id
+                w.hand.point = k
+                return
+            }
+        }
+        let h = w.handle_at(x, y)
+        if h < 9 {
+            w.hand.mode = if h == 8 { TURNING } else { SIZING }
+            w.hand.handle = h
+            w.hand.area = w.selected_area()
+            let f = w.handles()
+            w.hand.angle = f.angle
+            return
+        }
+    }
+    if w.on_link(x, y) < MANY {
+        w.open_link(x, y)
+        w.hand.mode = NOTHING
+        return
+    }
+    let i = w.shape_at(x, y, false)
+    if double {
+        w.hand.mode = NOTHING
+        w.double_tap(i)
+        return
+    }
+    if i < MANY {
+        w.hand.was_on = w.shapes[i].on
+        w.hand.id = w.shapes[i].id
+        if !w.shapes[i].on {
+            if !shift { w.select_none() }
+            w.choose(i, true)
+        }
+        w.hand.mode = MOVING
+        w.hand.dx = 0.0
+        w.hand.dy = 0.0
+        w.hand.area = w.selected_area()
+        return
+    }
+    let f = w.handles()
+    if f.any && !shift && (one == MANY || !w.by_points(w.shapes[one])) {
+        let q = turned(x, y, f.cx, f.cy, -f.angle)
+        if std.f64.abs(q.0 - f.cx) <= f.w * 0.5 && std.f64.abs(q.1 - f.cy) <= f.h * 0.5 {
+            // Within the box of what is selected, but on no shape.
+            w.hand.mode = MOVING
+            w.hand.id = 0
+            w.hand.was_on = true
+            w.hand.dx = 0.0
+            w.hand.dy = 0.0
+            w.hand.area = w.selected_area()
+            return
+        }
+    }
+    if !shift {
+        w.select_none()
+        w.open_group = 0
+    }
+    w.hand.mode = MARQUEE
+}
+
+priv fn World.double_tap(mut w: World, i: u64) {
+    if i == MANY {
+        w.write_at(w.hand.x, w.hand.y)
+        return
+    }
+    let group = w.group_of(w.shapes[i])
+    if group != 0 {
+        w.open_group = group
+        w.select_none()
+        w.choose(i, true)
+        return
+    }
+    w.write_on(i)
+}
+
+/// Moves the hand. Says which pointer to show, see `cursor`.
+pub fn World.drag(mut w: World, id: u32, sx: f64, sy: f64, press: f64, mods: u32) -> u32 {
+    if w.hand.mode == PINCHING {
+        w.pinch(id, sx, sy)
+        return 0
+    }
+    if w.hand.down && id != w.hand.finger0 { return 0 }
+    let p = w.to_drawing(sx, sy)
+    let dx = sx - w.hand.sx
+    let dy = sy - w.hand.sy
+    let last = pt(w.hand.x, w.hand.y)
+    w.hand.x = p.x
+    w.hand.y = p.y
+    w.hand.sx = sx
+    w.hand.sy = sy
+    w.hand.mods = mods
+    if w.hand.mode == PLACING {
+        w.stretch_line()
+        return 3
+    }
+    if !w.hand.down { return w.hover() }
+    let slack = if w.hand.touch { 8.0 } else { 3.0 }
+    if !w.hand.moved && std.f64.hypot(sx - w.hand.sx0, sy - w.hand.sy0) >= slack {
+        w.hand.moved = true
+        w.begin_drag()
+    }
+    let mode = w.hand.mode
+    if mode == PANNING { w.pan(-dx, -dy) }
+    if mode == PENNING { w.go_on_pen(p.x, p.y, press) }
+    if mode == ERASING {
+        let steps = std.f64.ceil(distance(last, p) / std.f64.max(w.reach(), 0.01)).to_u64()
+        for k in 1..std.num.min(steps, 200) + 1 {
+            let q = mix(last, p, k.to_f64() / std.num.max(steps, 1).to_f64())
+            w.erase_to(q.x, q.y)
+        }
+    }
+    if mode == BEAMING || mode == LASSOING { w.spark(p.x, p.y, false) }
+    if w.hand.moved {
+        if mode == MARQUEE { w.catch_in(between(w.hand.x0, w.hand.y0, p.x, p.y)) }
+        if mode == LASSOING { w.catch_lasso() }
+        if mode == MOVING { w.drag_selected() }
+        if mode == SIZING { w.resize() }
+        if mode == TURNING { w.turn() }
+        if mode == BOXING { w.stretch_box() }
+        if mode == LINING { w.stretch_line() }
+        if mode == POINTING { w.drag_point() }
+    }
+    w.stale_over = true
+    if mode == PANNING { 2 } else if mode == MOVING { 4 } else if mode == SIZING { size_cursor(w.hand.handle, w.handles().angle) } else if mode == TURNING { 2 } else if w.tool == SELECT { 0 } else if mode == ERASING { 10 } else { 3 }
+}
+
+priv fn World.begin_drag(mut w: World) {
+    if w.hand.mode == MOVING && has(w.hand.mods, ALT) {
+        // The copies are dragged away, and the originals stay.
+        w.duplicate(0.0, 0.0)
+        w.hand.id = 0
+    }
+    if w.hand.mode == MOVING { w.loosen(w.with_parts()) }
+    if w.hand.mode == BOXING {
+        let i = w.add(w.new_shape((w.tool - DRAWING).to_u8(), between(w.hand.x0, w.hand.y0, w.hand.x0, w.hand.y0)))
+        if i == MANY {
+            w.hand.mode = NOTHING
+            return
+        }
+        w.hand.id = w.shapes[i].id
+    }
+}
+
+/// Lets go.
+pub fn World.up(mut w: World, id: u32, sx: f64, sy: f64) {
+    if w.hand.mode == PINCHING {
+        // The other finger does nothing until it is lifted too.
+        if id == w.hand.finger0 { w.hand.finger0 = w.hand.finger1 }
+        w.hand.mode = NOTHING
+        return
+    }
+    if !w.hand.down || id != w.hand.finger0 { return }
+    let mode = w.hand.mode
+    w.hand.down = false
+    if mode == PLACING { return }
+    w.hand.mode = IDLE
+    w.guides_len = 0
+    w.stale_over = true
+    w.stale_panel = true
+    if mode == MOVING && !w.hand.moved {
+        let i = w.find(w.hand.id)
+        if has(w.hand.mods, SHIFT) {
+            if i < MANY && w.hand.was_on { w.choose(i, false) }
+        } else if w.hand.was_on {
+            w.select_none()
+            if i < MANY { w.choose(i, true) }
+        }
+    }
+    if mode == MOVING && w.hand.moved {
+        let marked = w.with_parts()
+        w.enframe(marked)
+    }
+    if mode == BOXING {
+        let i = w.find(w.hand.id)
+        if w.hand.moved && i < MANY {
+            if w.shapes[i].w * w.camera.zoom < 3.0 && w.shapes[i].h * w.camera.zoom < 3.0 {
+                w.restore()
+            } else {
+                w.finish_shape(i)
+            }
+        } else if w.tool != TOOL_FRAME {
+            w.hand.id = 0
+        }
+    }
+    if mode == LINING {
+        if w.hand.moved {
+            w.finish_line()
+        } else {
+            w.hand.mode = PLACING
+            return
+        }
+    }
+    if mode == PENNING { w.finish_pen() }
+    if mode == ERASING {
+        let marked: Vec<bool> = []
+        for i in 0..w.count { marked.push(w.shapes[i].doomed) }
+        w.drop(marked)
+        for i in 0..w.count { w.shapes[i].doomed = false }
+    }
+    if mode == LASSOING {
+        w.sparks_len = 0
+        w.set_tool(SELECT)
+    }
+    if mode == POINTING { w.finish_point() }
+    w.hand.hold0 = 0
+    w.hand.hold1 = 0
+    // Words that were just begun become a step once they are written.
+    if w.writing == 0 { let _ = w.commit() }
+}
+
+/// Takes back whatever the hand is doing.
+pub fn World.give_up(mut w: World) {
+    let mode = w.hand.mode
+    if mode == LASSOING { w.sparks_len = 0 }
+    if mode != IDLE && mode != PANNING && mode != MARQUEE && mode != BEAMING { w.restore() }
+    if w.find(w.writing) == MANY { w.writing = 0 }
+    for i in 0..w.count { w.shapes[i].doomed = false }
+    w.hand.mode = if w.hand.down { NOTHING } else { IDLE }
+    w.hand.hold0 = 0
+    w.hand.hold1 = 0
+    w.guides_len = 0
+    w.redraw()
+}
+
+/// After a shape is drawn, the tool goes back to choosing, unless it is kept.
+pub fn World.done_drawing(mut w: World) {
+    if !w.keep && w.tool != TOOL_PEN { w.set_tool(SELECT) }
+}
+
+pub fn World.set_tool(mut w: World, tool: u32) {
+    if w.hand.mode == PLACING { w.finish_line() }
+    w.tool = tool
+    if tool != SELECT && tool != PAN_TOOL && tool != PICKER && tool != LASER { w.select_none() }
+    w.stale_over = true
+    w.stale_panel = true
+}
+
+priv fn World.finish_shape(mut w: World, i: u64) {
+    let marked: Vec<bool> = []
+    for k in 0..w.count { marked.push(k == i) }
+    let id = w.shapes[i].id
+    if w.shapes[i].kind == FRAME {
+        // It takes in everything that lies within it.
+        for k in 0..w.count { marked[k] = bounds(w.shapes[i]).covers(bounds(w.shapes[k])) }
+    }
+    w.enframe(marked)
+    w.select_none()
+    if !w.keep {
+        let k = w.find(id)
+        if k < MANY { w.shapes[k].on = true }
+    }
+    w.done_drawing()
+}
+
+// ── Pointers: which one shows what can be done here ──
+
+/// 0 arrow, 1 open hand, 2 closed hand, 3 cross, 4 move, 5 text, 6 to 9 sizes, 10 none, 11 finger.
+priv fn World.hover(mut w: World) -> u32 {
+    let x = w.hand.x
+    let y = w.hand.y
+    if w.tool == ERASER {
+        w.stale_over = true
+        return 10
+    }
+    if has(w.hand.mods, SPACE_BAR) || w.tool == PAN_TOOL || (w.view_only && w.tool != LASER) { return 1 }
+    if w.tool == TOOL_TEXT { return 5 }
+    if w.tool == TOOL_ARROW {
+        let i = w.holder_at(x, y, 0)
+        let id = if i < MANY { w.shapes[i].id } else { 0 }
+        if id != w.hand.hold1 {
+            w.hand.hold1 = id
+            w.stale_over = true
+        }
+    }
+    if w.tool != SELECT { return 3 }
+    let one = w.only()
+    if one < MANY && w.point_at(one, x, y) != MANY { return 11 }
+    let h = w.handle_at(x, y)
+    if h == 8 { return 1 }
+    if h < 8 { return size_cursor(h, w.handles().angle) }
+    if w.on_link(x, y) < MANY { return 11 }
+    if w.shape_at(x, y, false) < MANY { return 4 }
+    0
+}
+
+priv fn size_cursor(handle: u32, angle: f64) -> u32 {
+    // Handles are 45 degrees apart, and so are these pointers.
+    let turns = std.f64.round(angle / (std.f64.PI * 0.25)).to_i64()
+    let k = (handle.to_i64() + turns + 400) % 4
+    if k == 0 { 6 } else if k == 1 { 7 } else if k == 2 { 8 } else { 9 }
+}
+
+// ── Selecting ──
+
+priv fn World.catch_in(mut w: World, a: Area) {
+    for i in 0..w.count { w.shapes[i].on = has(w.hand.mods, SHIFT) && w.shapes[i].on }
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.locked || s.inside != 0 || s.on { continue }
+        if a.covers(w.extent(s)) { w.choose(i, true) }
+    }
+    w.stale_over = true
+    w.stale_panel = true
+}
+
+priv fn World.catch_lasso(mut w: World) {
+    let loop_: Vec<Point> = []
+    for k in 0..w.sparks_len { loop_.push(pt(w.sparks[k].x, w.sparks[k].y)) }
+    let area = box_around(loop_)
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.locked || s.inside != 0 { continue }
+        let caught = false
+        if bounds(s).meets(area) {
+            // Mostly inside is enough.
+            let line = w.outline_at(s, 0.0)
+            let n: u64 = 0
+            for p in line {
+                if within(p, loop_) { n += 1 }
+            }
+            caught = n * 2 > line.len()
+        }
+        if caught != s.on { w.choose(i, caught) }
+    }
+}
+
+// ── Moving ──
+
+priv fn World.drag_selected(mut w: World) {
+    let dx = w.hand.x - w.hand.x0
+    let dy = w.hand.y - w.hand.y0
+    if has(w.hand.mods, SHIFT) {
+        if std.f64.abs(dx) > std.f64.abs(dy) { dy = 0.0 } else { dx = 0.0 }
+    }
+    let a = w.hand.area
+    if w.on_grid() {
+        dx = w.gridded(a.x0 + dx) - a.x0
+        dy = w.gridded(a.y0 + dy) - a.y0
+    }
+    let marked = w.with_parts()
+    if w.snap != has(w.hand.mods, CONTROL) && !w.grid {
+        let by = w.snap_area(Area { x0: a.x0 + dx, y0: a.y0 + dy, x1: a.x1 + dx, y1: a.y1 + dy }, marked, true, true)
+        dx += by.0
+        dy += by.1
+    }
+    for i in 0..w.count {
+        if marked[i] && w.shapes[i].locked { marked[i] = false }
+    }
+    w.move_by(marked, dx - w.hand.dx, dy - w.hand.dy)
+    w.hand.dx = dx
+    w.hand.dy = dy
+    w.follow()
+}
+
+/// How far an area has to move so that it lines up with other shapes, and the lines that show it.
+/// `left` and `right` tell which of its edges can move.
+pub fn World.snap_area(mut w: World, a: Area, marked: Vec<bool>, left: bool, right: bool) -> (f64, f64) {
+    let near = 8.0 / w.camera.zoom
+    let best_x = near
+    let best_y = near
+    let dx = 0.0
+    let dy = 0.0
+    let view = w.view()
+    let others: Vec<Area> = []
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if marked[i] || s.inside != 0 || s.kind == ARROW || s.kind == LINE || !bounds(s).meets(view) { continue }
+        others.push(bounds(s))
+    }
+    let xs: [f64; 3] = [a.x0, a.mx(), a.x1]
+    let ys: [f64; 3] = [a.y0, a.my(), a.y1]
+    for b in others {
+        let to_x: [f64; 3] = [b.x0, b.mx(), b.x1]
+        let to_y: [f64; 3] = [b.y0, b.my(), b.y1]
+        for k in 0..3 {
+            for n in 0..3 {
+                if std.f64.abs(to_x[n] - xs[k]) < best_x {
+                    best_x = std.f64.abs(to_x[n] - xs[k])
+                    dx = to_x[n] - xs[k]
+                }
+                if std.f64.abs(to_y[n] - ys[k]) < best_y {
+                    best_y = std.f64.abs(to_y[n] - ys[k])
+                    dy = to_y[n] - ys[k]
+                }
+            }
+        }
+    }
+    w.guides_len = 0
+    for b in others {
+        let to_x: [f64; 3] = [b.x0, b.mx(), b.x1]
+        let to_y: [f64; 3] = [b.y0, b.my(), b.y1]
+        for k in 0..3 {
+            for n in 0..3 {
+                if best_x < near && std.f64.abs(to_x[n] - xs[k] - dx) < 0.01 {
+                    w.guide(to_x[n], std.f64.min(b.y0, a.y0 + dy), to_x[n], std.f64.max(b.y1, a.y1 + dy))
+                }
+                if best_y < near && std.f64.abs(to_y[n] - ys[k] - dy) < 0.01 {
+                    w.guide(std.f64.min(b.x0, a.x0 + dx), to_y[n], std.f64.max(b.x1, a.x1 + dx), to_y[n])
+                }
+            }
+        }
+    }
+    (dx, dy)
+}
+
+priv fn World.guide(mut w: World, x0: f64, y0: f64, x1: f64, y1: f64) {
+    for k in 0..w.guides_len {
+        let g = w.guides[k]
+        // One line is enough for all shapes along it.
+        if (x0 == x1 && g.x0 == g.x1 && std.f64.abs(g.x0 - x0) < 0.01) || (y0 == y1 && g.y0 == g.y1 && std.f64.abs(g.y0 - y0) < 0.01) {
+            w.guides[k] = Guide { x0: std.f64.min(g.x0, x0), y0: std.f64.min(g.y0, y0), x1: std.f64.max(g.x1, x1), y1: std.f64.max(g.y1, y1) }
+            return
+        }
+    }
+    if w.guides_len == 16 { return }
+    w.guides[w.guides_len] = Guide { x0, y0, x1, y1 }
+    w.guides_len += 1
+}
+
+// ── Sizes ──
+
+priv fn World.resize(mut w: World) {
+    let h = w.hand.handle
+    // Which way each side goes: -1 is left or up, 1 is right or down, 0 stays.
+    let hx = if h == 0 || h == 6 || h == 7 { -1.0 } else if h == 1 || h == 5 { 0.0 } else { 1.0 }
+    let hy = if h <= 2 { -1.0 } else if h == 3 || h == 7 { 0.0 } else { 1.0 }
+    let one = w.only()
+    let middle = has(w.hand.mods, ALT)
+    if one < MANY { w.resize_one(one, hx, hy, middle) } else { w.resize_all(hx, hy, middle) }
+    w.follow()
+    w.stale_panel = true
+}
+
+/// The new box when one of its sides or corners is dragged by this much.
+priv fn dragged(a: Area, hx: f64, hy: f64, dx: f64, dy: f64, middle: bool, same: bool) -> Area {
+    let b = a
+    if hx < 0.0 { b.x0 += dx }
+    if hx > 0.0 { b.x1 += dx }
+    if hy < 0.0 { b.y0 += dy }
+    if hy > 0.0 { b.y1 += dy }
+    if middle {
+        if hx < 0.0 { b.x1 -= dx }
+        if hx > 0.0 { b.x0 -= dx }
+        if hy < 0.0 { b.y1 -= dy }
+        if hy > 0.0 { b.y0 -= dy }
+    }
+    if same && a.w() > 0.01 && a.h() > 0.01 {
+        let sx = b.w() / a.w()
+        let sy = b.h() / a.h()
+        let k = if hx == 0.0 { sy } else if hy == 0.0 { sx } else if std.f64.abs(sx) > std.f64.abs(sy) { sx } else { sy }
+        let kx = std.f64.abs(k) * (if sx < 0.0 { -1.0 } else { 1.0 })
+        let ky = std.f64.abs(k) * (if sy < 0.0 { -1.0 } else { 1.0 })
+        let wide = a.w() * kx
+        let high = a.h() * ky
+        if hx == 0.0 || middle {
+            b.x0 = a.mx() - wide * 0.5
+            b.x1 = a.mx() + wide * 0.5
+        } else if hx < 0.0 { b.x0 = b.x1 - wide } else { b.x1 = b.x0 + wide }
+        if hy == 0.0 || middle {
+            b.y0 = a.my() - high * 0.5
+            b.y1 = a.my() + high * 0.5
+        } else if hy < 0.0 { b.y0 = b.y1 - high } else { b.y1 = b.y0 + high }
+    }
+    b
+}
+
+priv fn World.resize_one(mut w: World, i: u64, hx: f64, hy: f64, middle: bool) {
+    let s = w.old_of(w.shapes[i])
+    let cx = s.x + s.w * 0.5
+    let cy = s.y + s.h * 0.5
+    // The box about its middle, as if it was not turned.
+    let from = turned(w.hand.x0, w.hand.y0, cx, cy, -s.angle)
+    let to = turned(w.hand.x, w.hand.y, cx, cy, -s.angle)
+    let a = Area { x0: s.x, y0: s.y, x1: s.x + s.w, y1: s.y + s.h }
+    let dx = to.0 - from.0
+    let dy = to.1 - from.1
+    if s.angle == 0.0 && w.on_grid() {
+        dx = if hx < 0.0 { w.gridded(a.x0 + dx) - a.x0 } else { w.gridded(a.x1 + dx) - a.x1 }
+        dy = if hy < 0.0 { w.gridded(a.y0 + dy) - a.y0 } else { w.gridded(a.y1 + dy) - a.y1 }
+    }
+    let corner = hx != 0.0 && hy != 0.0
+    let same = (s.kind == TEXT && corner) || (s.kind == IMAGE && corner) != has(w.hand.mods, SHIFT)
+    let b = dragged(a, hx, hy, dx, dy, middle, same)
+    let mid = turned(b.mx(), b.my(), cx, cy, s.angle)
+    if s.kind == TEXT {
+        if corner {
+            s.size = std.f64.clamp(s.size * std.f64.abs(b.h()) / std.f64.max(a.h(), 1.0), 4.0, 2000.0)
+            // The box follows from the letters, and the far corner stays.
+            let k = s.size / w.old_of(s).size
+            if hx != 0.0 { s = anchored(s, s.w * k, s.h * k, if middle { 0.5 } else { 0.5 - hx * 0.5 }, if middle { 0.5 } else { 0.5 - hy * 0.5 }) }
+            s.on = true
+            w.shapes[i] = s
+            w.touch(i)
+            return
+        }
+        if hx == 0.0 { return }
+        s.fit = false
+        s.on = true
+        s = anchored(s, std.f64.max(std.f64.abs(b.w()), s.size), s.h, if middle { 0.5 } else { 0.5 - hx * 0.5 }, 0.0)
+        w.shapes[i] = s
+        w.touch(i)
+        w.fit_text(i)
+        return
+    }
+    if b.w() < 0.0 { s.flip_x = !s.flip_x }
+    if b.h() < 0.0 { s.flip_y = !s.flip_y }
+    s.w = std.f64.max(std.f64.abs(b.w()), 0.5)
+    s.h = std.f64.max(std.f64.abs(b.h()), if s.points.len > 0 && a.h() < 0.5 { a.h() } else { 0.5 })
+    s.x = mid.0 - s.w * 0.5
+    s.y = mid.1 - s.h * 0.5
+    // A shape is never smaller than its words, whichever side is dragged.
+    let k = w.find(s.label)
+    if k < MANY && s.kind <= ELLIPSE {
+        let least = outer(s.kind, w.shapes[k].size * 1.2)
+        if s.w < least || s.h < least { s = anchored(s, std.f64.max(s.w, least), std.f64.max(s.h, least), 0.5 - hx * 0.5, 0.5 - hy * 0.5) }
+    }
+    s.on = true
+    if s.start.to != 0 { s.start = Bind {} }
+    if s.end.to != 0 { s.end = Bind {} }
+    w.shapes[i] = s
+    w.touch(i)
+}
+
+/// What a shape was before the hand began to change it.
+priv fn World.old_of(w: World, s: Shape) -> Shape {
+    for i in 0..w.old_count {
+        if w.old[i].id == s.id { return w.old[i] }
+    }
+    s
+}
+
+priv fn World.resize_all(mut w: World, hx: f64, hy: f64, middle: bool) {
+    let a = w.hand.area
+    let marked = w.with_parts()
+    let same = has(w.hand.mods, SHIFT)
+    for i in 0..w.count {
+        if marked[i] && w.shapes[i].inside == 0 && (w.shapes[i].angle != 0.0 || w.shapes[i].kind == TEXT) { same = true }
+    }
+    let dx = w.hand.x - w.hand.x0
+    let dy = w.hand.y - w.hand.y0
+    if w.on_grid() {
+        dx = if hx < 0.0 { w.gridded(a.x0 + dx) - a.x0 } else { w.gridded(a.x1 + dx) - a.x1 }
+        dy = if hy < 0.0 { w.gridded(a.y0 + dy) - a.y0 } else { w.gridded(a.y1 + dy) - a.y1 }
+    }
+    let b = dragged(a, hx, hy, dx, dy, middle, same)
+    let kx = if a.w() < 0.01 { 1.0 } else { b.w() / a.w() }
+    let ky = if a.h() < 0.01 { 1.0 } else { b.h() / a.h() }
+    if std.f64.abs(kx) < 0.01 || std.f64.abs(ky) < 0.01 { return }
+    // Nothing was added or taken away since the hand went down, so shapes are still in the same places.
+    for i in 0..std.num.min(w.count, w.old_count) {
+        if !marked[i] || w.shapes[i].inside != 0 || w.old[i].id != w.shapes[i].id { continue }
+        let s = w.old[i]
+        let mx = b.x0 + (s.x + s.w * 0.5 - a.x0) * kx
+        let my = b.y0 + (s.y + s.h * 0.5 - a.y0) * ky
+        s.w = s.w * std.f64.abs(kx)
+        s.h = s.h * std.f64.abs(ky)
+        s.x = mx - s.w * 0.5
+        s.y = my - s.h * 0.5
+        if kx < 0.0 { s.flip_x = !s.flip_x }
+        if ky < 0.0 { s.flip_y = !s.flip_y }
+        if (kx < 0.0) != (ky < 0.0) { s.angle = full_turn(-s.angle) }
+        if s.kind == TEXT { s.size = s.size * std.f64.abs(ky) }
+        s.on = w.shapes[i].on
+        w.shapes[i] = s
+        w.touch(i)
+    }
+}
+
+priv fn World.turn(mut w: World) {
+    let a = w.hand.area
+    let marked = w.with_parts()
+    let one = w.only()
+    let cx = a.mx()
+    let cy = a.my()
+    if one < MANY {
+        let s = w.old_of(w.shapes[one])
+        cx = s.x + s.w * 0.5
+        cy = s.y + s.h * 0.5
+    }
+    let angle = std.f64.atan2(w.hand.y - cy, w.hand.x - cx) + std.f64.HALF_PI
+    if has(w.hand.mods, SHIFT) { angle = std.f64.round(angle / (std.f64.PI / 12.0)) * (std.f64.PI / 12.0) }
+    let by = angle - w.hand.angle
+    for i in 0..std.num.min(w.count, w.old_count) {
+        if !marked[i] || w.shapes[i].inside != 0 || w.old[i].id != w.shapes[i].id { continue }
+        let s = w.old[i]
+        if s.kind == FRAME { continue }
+        let m = turned(s.x + s.w * 0.5, s.y + s.h * 0.5, cx, cy, by)
+        s.x = m.0 - s.w * 0.5
+        s.y = m.1 - s.h * 0.5
+        s.angle = full_turn(s.angle + by)
+        s.on = w.shapes[i].on
+        w.shapes[i] = s
+        w.touch(i)
+    }
+    w.follow()
+    w.stale_panel = true
+}
+
+// ── Drawing boxes and lines ──
+
+priv fn World.stretch_box(mut w: World) {
+    let i = w.find(w.hand.id)
+    if i == MANY { return }
+    let x0 = w.gridded(w.hand.x0)
+    let y0 = w.gridded(w.hand.y0)
+    let x1 = w.gridded(w.hand.x)
+    let y1 = w.gridded(w.hand.y)
+    if w.snap != has(w.hand.mods, CONTROL) && !w.grid {
+        let marked: Vec<bool> = []
+        for k in 0..w.count { marked.push(k == i) }
+        let by = w.snap_area(Area { x0: x1, y0: y1, x1, y1 }, marked, true, true)
+        x1 += by.0
+        y1 += by.1
+    }
+    if has(w.hand.mods, SHIFT) {
+        let size = std.f64.max(std.f64.abs(x1 - x0), std.f64.abs(y1 - y0))
+        x1 = x0 + (if x1 < x0 { -size } else { size })
+        y1 = y0 + (if y1 < y0 { -size } else { size })
+    }
+    if has(w.hand.mods, ALT) {
+        x0 = 2.0 * x0 - x1
+        y0 = 2.0 * y0 - y1
+    }
+    let a = between(x0, y0, x1, y1)
+    w.shapes[i].x = a.x0
+    w.shapes[i].y = a.y0
+    w.shapes[i].w = std.f64.max(a.w(), 0.5)
+    w.shapes[i].h = std.f64.max(a.h(), 0.5)
+    w.touch(i)
+}
+
+priv fn World.begin_line(mut w: World) {
+    w.hand.ax = w.gridded(w.hand.x)
+    w.hand.ay = w.gridded(w.hand.y)
+    let kind = if w.tool == TOOL_ARROW { ARROW } else { LINE }
+    let i = w.add(w.new_shape(kind, Area {}))
+    if i == MANY {
+        w.hand.mode = NOTHING
+        return
+    }
+    w.hand.id = w.shapes[i].id
+    w.hand.mode = LINING
+    w.set_points_at(i, [pt(w.hand.ax, w.hand.ay), pt(w.hand.ax, w.hand.ay)])
+    if w.no_points() { return }
+    if kind == ARROW && !has(w.hand.mods, CONTROL) {
+        let k = w.holder_at(w.hand.ax, w.hand.ay, w.hand.id)
+        if k < MANY { w.hand.hold0 = w.shapes[k].id }
+    }
+}
+
+/// The end of the line that is being drawn follows the hand.
+priv fn World.stretch_line(mut w: World) {
+    let i = w.find(w.hand.id)
+    if i == MANY { return }
+    let points = w.points_at(w.shapes[i])
+    let end = pt(w.gridded(w.hand.x), w.gridded(w.hand.y))
+    if w.shapes[i].elbow { points = [pt(w.hand.ax, w.hand.ay), end] }
+    let n = points.len()
+    points[0] = pt(w.hand.ax, w.hand.ay)
+    if has(w.hand.mods, SHIFT) { end = straightened(points[n - 2], end) }
+    points[n - 1] = end
+    w.lay_line(i, points)
+}
+
+/// Turns the way from `a` to `b` to the nearest 15 degrees.
+priv fn straightened(a: Point, b: Point) -> Point {
+    let angle = std.f64.round(std.f64.atan2(b.y - a.y, b.x - a.x) / (std.f64.PI / 12.0)) * (std.f64.PI / 12.0)
+    let long = (b.x - a.x) * std.f64.cos(angle) + (b.y - a.y) * std.f64.sin(angle)
+    pt(a.x + long * std.f64.cos(angle), a.y + long * std.f64.sin(angle))
+}
+
+/// Gives a line that is being drawn its points, and lets it hold on to what is under its ends.
+priv fn World.lay_line(mut w: World, i: u64, points: Vec<Point>) {
+    let n = points.len()
+    let arrow = w.shapes[i].kind == ARROW
+    w.shapes[i].start = Bind {}
+    w.shapes[i].end = Bind {}
+    w.set_points_at(i, points)
+    w.hand.hold1 = 0
+    if arrow {
+        let a = w.find(w.hand.hold0)
+        let b = if has(w.hand.mods, CONTROL) { MANY } else { w.holder_at(points[n - 1].x, points[n - 1].y, w.hand.id) }
+        if a < MANY && a != b { w.shapes[i].start = w.hold(a, points[0]) }
+        if b < MANY && a != b {
+            w.shapes[i].end = w.hold(b, points[n - 1])
+            w.hand.hold1 = w.shapes[b].id
+        }
+    }
+    w.follow()
+    w.stale = true
+    w.stale_over = true
+}
+
+/// The next click while a line is drawn from click to click.
+priv fn World.place_next(mut w: World) {
+    let i = w.find(w.hand.id)
+    if i == MANY {
+        w.hand.mode = IDLE
+        return
+    }
+    w.stretch_line()
+    let points = w.points_at(w.shapes[i])
+    let n = points.len()
+    let z = w.camera.zoom
+    let double = w.now - w.hand.tap_time < 400.0 && distance(points[n - 1], points[n - 2]) * z < 6.0
+    w.hand.tap_time = w.now
+    let closes = w.shapes[i].kind == LINE && n > 3 && distance(points[n - 1], points[0]) * z < 10.0
+    if closes { points[n - 1] = points[0] }
+    if double && n > 2 { points.truncate(n - 1) }
+    if double || closes || w.shapes[i].elbow || w.shapes[i].end.to != 0 {
+        if !w.shapes[i].elbow && w.shapes[i].end.to == 0 { w.lay_line(i, points) }
+        w.finish_line()
+        w.hand.mode = NOTHING
+        return
+    }
+    let hold = w.shapes[i].start
+    points.push(points[n - 1])
+    w.set_points_at(i, points)
+    w.shapes[i].start = hold
+}
+
+/// Ends the line that is being drawn.
+pub fn World.finish_line(mut w: World) {
+    let i = w.find(w.hand.id)
+    w.hand.mode = IDLE
+    if i < MANY {
+        let points = w.points_at(w.shapes[i])
+        // The last point still followed the hand.
+        while points.len() > 2 && distance(points[points.len() - 1], points[points.len() - 2]) < 1.0 { points.truncate(points.len() - 1) }
+        if length_of(points) * w.camera.zoom < 4.0 {
+            w.restore()
+        } else {
+            if points.len() != w.shapes[i].points.len.to_u64() { w.set_points_at(i, points) }
+            w.finish_shape(i)
+        }
+    }
+    w.hand.id = 0
+    w.hand.hold0 = 0
+    w.hand.hold1 = 0
+    let _ = w.commit()
+}
+
+/// Drags one point of a line, or makes a new one halfway.
+priv fn World.drag_point(mut w: World) {
+    let i = w.find(w.hand.id)
+    if i == MANY { return }
+    let s = w.old_of(w.shapes[i])
+    let points = w.points_at(s)
+    let n = points.len()
+    let k = w.hand.point
+    let to = pt(w.gridded(w.hand.x), w.gridded(w.hand.y))
+    if k > 1000 {
+        k -= 1000
+        points.insert(k, to) ?? {}
+        n += 1
+    }
+    if has(w.hand.mods, SHIFT) { to = straightened(points[if k > 0 { k - 1 } else { 1 }], to) }
+    // The two ends of a loop stay together.
+    if w.is_loop(s) && k == 0 { points[n - 1] = to }
+    if w.is_loop(s) && k == n - 1 { points[0] = to }
+    points[k] = to
+    if s.elbow { points = [points[0], points[n - 1]] }
+    let last = points.len() - 1
+    if s.elbow && k > 0 { k = last }
+    w.set_points_at(i, points)
+    w.shapes[i].start = s.start
+    w.shapes[i].end = s.end
+    if s.kind == ARROW && (k == 0 || k == last) {
+        let at = if has(w.hand.mods, CONTROL) { MANY } else { w.holder_at(to.x, to.y, s.id) }
+        let other = if k == 0 { s.end.to } else { s.start.to }
+        let hold = if at < MANY && w.shapes[at].id != other { w.hold(at, to) } else { Bind {} }
+        if k == 0 { w.shapes[i].start = hold } else { w.shapes[i].end = hold }
+        w.hand.hold1 = hold.to
+    }
+    w.follow()
+}
+
+priv fn World.finish_point(mut w: World) {
+    let i = w.find(w.hand.id)
+    if i == MANY { return }
+    if !w.hand.moved {
+        // Alt takes a point away.
+        let points = w.points_at(w.shapes[i])
+        if has(w.hand.mods, ALT) && w.hand.point < points.len() && points.len() > 2 {
+            points.remove(w.hand.point) ?? Point {}
+            w.set_points_at(i, points)
+        }
+        return
+    }
+    if w.hand.point >= 1000 { return }
+    // A line whose ends meet becomes a loop.
+    let points = w.points_at(w.shapes[i])
+    let n = points.len()
+    if w.shapes[i].kind == LINE && n > 3 && distance(points[0], points[n - 1]) * w.camera.zoom < 10.0 {
+        if w.hand.point == 0 { points[0] = points[n - 1] } else { points[n - 1] = points[0] }
+        w.set_points_at(i, points)
+    }
+}
+
+// ── The pen ──
+
+priv fn World.begin_pen(mut w: World, press: f64, felt: bool) {
+    let i = w.add(w.new_shape(DRAW, Area {}))
+    if i == MANY {
+        w.hand.mode = NOTHING
+        return
+    }
+    w.hand.id = w.shapes[i].id
+    w.hand.mode = PENNING
+    w.hand.was_on = felt
+    w.set_points_at(i, [Point { x: w.hand.x, y: w.hand.y, press: if felt { press } else { 0.45 } }])
+    let _ = w.no_points()
+}
+
+/// Whether the line that was just begun got no points because the drawing is full. Then it is taken away again.
+priv fn World.no_points(mut w: World) -> bool {
+    let i = w.find(w.hand.id)
+    if i < MANY && w.shapes[i].points.len > 0 { return false }
+    w.restore()
+    w.hand.mode = NOTHING
+    true
+}
+
+priv fn World.go_on_pen(mut w: World, x: f64, y: f64, press: f64) {
+    let i = w.find(w.hand.id)
+    if i == MANY { return }
+    let points = w.points_at(w.shapes[i])
+    let last = points[points.len() - 1]
+    if std.f64.hypot(last.x - x, last.y - y) * w.camera.zoom < 1.0 { return }
+    if has(w.hand.mods, SHIFT) {
+        // With shift the pen draws a straight line.
+        let end = straightened(points[0], pt(x, y))
+        end.press = points[0].press
+        points = [points[0], end]
+    } else {
+        points.push(next_point(last, Point { x, y, press }, w.hand.was_on, w.shapes[i].thick, w.camera.zoom))
+    }
+    w.set_points_at(i, points)
+}
+
+priv fn World.finish_pen(mut w: World) {
+    let i = w.find(w.hand.id)
+    if i == MANY { return }
+    let points = w.points_at(w.shapes[i])
+    if w.hand.moved && !has(w.hand.mods, SHIFT) { points.push(Point { x: w.hand.x, y: w.hand.y, press: points[points.len() - 1].press * 0.8 }) }
+    w.set_points_at(i, simpler(points, 0.2 / w.camera.zoom))
+    let marked: Vec<bool> = []
+    for k in 0..w.count { marked.push(k == i) }
+    w.enframe(marked)
+    w.done_drawing()
+}
+
+// ── The eraser, the laser and the picker ──
+
+priv fn World.erase_to(mut w: World, x: f64, y: f64) {
+    let i = w.shape_at(x, y, false)
+    if i == MANY || w.shapes[i].doomed { return }
+    let group = w.group_of(w.shapes[i])
+    for k in 0..w.count {
+        if k == i || in_group(w.shapes[k], group) { w.shapes[k].doomed = true }
+    }
+    w.redraw()
+}
+
+priv fn World.spark(mut w: World, x: f64, y: f64, first: bool) {
+    if w.sparks_len == 600 {
+        // The oldest fade first.
+        for k in 100..600 { w.sparks[k - 100] = w.sparks[k] }
+        w.sparks_len = 500
+        w.sparks[0].first = true
+    }
+    w.sparks[w.sparks_len] = Spark { x, y, time: w.now, first }
+    w.sparks_len += 1
+    w.stale_over = true
+}
+
+/// Takes the colour of the shape under the hand: its line at the edge, or its filling.
+priv fn World.pick_colour(mut w: World, x: f64, y: f64, for_back: bool) {
+    let i = w.shape_at(x, y, true)
+    if i < MANY {
+        let s = w.shapes[i]
+        let edge = gap_to(pt(x, y), w.outline_at(s, 0.0), true) < w.reach() + s.thick
+        let colour = if s.kind <= ELLIPSE && !edge && seen(s.back) { s.back } else { s.stroke }
+        w.restyle() { mut s => if for_back { s.back = colour } else { s.stroke = colour } }
+    }
+    w.set_tool(SELECT)
+    let _ = w.commit()
+}
+
+// ── Two fingers ──
+
+priv fn World.pinch(mut w: World, id: u32, sx: f64, sy: f64) {
+    let ax = w.hand.sx
+    let ay = w.hand.sy
+    let bx = w.hand.x1
+    let by = w.hand.y1
+    let before = std.f64.max(std.f64.hypot(bx - ax, by - ay), 10.0)
+    let mx = (ax + bx) * 0.5
+    let my = (ay + by) * 0.5
+    if id == w.hand.finger0 {
+        w.hand.sx = sx
+        w.hand.sy = sy
+    } else if id == w.hand.finger1 {
+        w.hand.x1 = sx
+        w.hand.y1 = sy
+    } else {
+        return
+    }
+    let after = std.f64.max(std.f64.hypot(w.hand.x1 - w.hand.sx, w.hand.y1 - w.hand.sy), 10.0)
+    w.zoom_to(w.camera.zoom * after / before, mx, my)
+    w.pan(mx - (w.hand.sx + w.hand.x1) * 0.5, my - (w.hand.sy + w.hand.y1) * 0.5)
+}
+
+// ── Links ──
+
+/// Where the sign for a link is: at the upper right corner of its shape.
+pub fn World.link_sign(w: World, s: Shape) -> Area {
+    let a = bounds(s)
+    let z = w.camera.zoom
+    Area { x0: a.x1 + 4.0 / z, y0: a.y0 - 20.0 / z, x1: a.x1 + 20.0 / z, y1: a.y0 - 4.0 / z }
+}
+
+pub fn World.on_link(w: World, x: f64, y: f64) -> u64 {
+    let i = w.count
+    while i > 0 {
+        i -= 1
+        if w.shapes[i].link.len > 0 && w.link_sign(w.shapes[i]).grown(3.0 / w.camera.zoom).holds(x, y) { return i }
+    }
+    MANY
+}
+
+/// Asks the page to open the link of the shape here.
+priv fn World.open_link(mut w: World, x: f64, y: f64) {
+    let i = w.on_link(x, y)
+    if i == MANY { i = w.shape_at(x, y, true) }
+    if i < MANY && w.shapes[i].link.len > 0 {
+        w.hand.id = w.shapes[i].id
+        w.ask = ASK_LINK
+    }
+}
+
+/// Selects what is here for a menu, unless it is selected already. Says whether anything is.
+pub fn World.menu_at(mut w: World, sx: f64, sy: f64) -> bool {
+    if w.hand.down { w.give_up() }
+    let p = w.to_drawing(sx, sy)
+    let i = w.shape_at(p.x, p.y, true)
+    if i == MANY {
+        w.select_none()
+        return false
+    }
+    if !w.shapes[i].on {
+        w.select_none()
+        w.choose(i, true)
+    }
+    true
+}

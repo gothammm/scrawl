@@ -1,0 +1,263 @@
+/// Points, areas and lines.
+namespace scrawl
+
+/// A box that is not turned.
+@repr(C)
+@derive(Copy)
+pub struct Area {
+    pub x0: f64 = 0.0
+    pub y0: f64 = 0.0
+    pub x1: f64 = 0.0
+    pub y1: f64 = 0.0
+}
+
+pub fn pt(x: f64, y: f64) -> Point { Point { x, y } }
+
+pub fn Area.w(a: Area) -> f64 { a.x1 - a.x0 }
+pub fn Area.h(a: Area) -> f64 { a.y1 - a.y0 }
+pub fn Area.mx(a: Area) -> f64 { (a.x0 + a.x1) * 0.5 }
+pub fn Area.my(a: Area) -> f64 { (a.y0 + a.y1) * 0.5 }
+pub fn Area.grown(a: Area, by: f64) -> Area { Area { x0: a.x0 - by, y0: a.y0 - by, x1: a.x1 + by, y1: a.y1 + by } }
+pub fn Area.holds(a: Area, x: f64, y: f64) -> bool { x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1 }
+pub fn Area.covers(a: Area, b: Area) -> bool { b.x0 >= a.x0 && b.x1 <= a.x1 && b.y0 >= a.y0 && b.y1 <= a.y1 }
+pub fn Area.meets(a: Area, b: Area) -> bool { a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1 }
+
+pub fn Area.with(a: Area, b: Area) -> Area {
+    Area { x0: std.f64.min(a.x0, b.x0), y0: std.f64.min(a.y0, b.y0), x1: std.f64.max(a.x1, b.x1), y1: std.f64.max(a.y1, b.y1) }
+}
+
+/// The area between two corners, whichever way they lie.
+pub fn between(ax: f64, ay: f64, bx: f64, by: f64) -> Area {
+    Area { x0: std.f64.min(ax, bx), y0: std.f64.min(ay, by), x1: std.f64.max(ax, bx), y1: std.f64.max(ay, by) }
+}
+
+pub fn box_around(points: [Point]) -> Area {
+    if points.len() == 0 { return Area {} }
+    let a = Area { x0: points[0].x, y0: points[0].y, x1: points[0].x, y1: points[0].y }
+    for p in points {
+        a.x0 = std.f64.min(a.x0, p.x)
+        a.y0 = std.f64.min(a.y0, p.y)
+        a.x1 = std.f64.max(a.x1, p.x)
+        a.y1 = std.f64.max(a.y1, p.y)
+    }
+    a
+}
+
+/// A point turned about another one.
+pub fn turned(x: f64, y: f64, cx: f64, cy: f64, angle: f64) -> (f64, f64) {
+    if angle == 0.0 { return (x, y) }
+    let c = std.f64.cos(angle)
+    let s = std.f64.sin(angle)
+    (cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c)
+}
+
+pub fn distance(a: Point, b: Point) -> f64 { std.f64.hypot(b.x - a.x, b.y - a.y) }
+
+pub fn mix(a: Point, b: Point, t: f64) -> Point {
+    Point { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, press: a.press + (b.press - a.press) * t }
+}
+
+/// The nearest place to `p` on the line from `a` to `b`.
+pub fn nearest(p: Point, a: Point, b: Point) -> Point {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let long = dx * dx + dy * dy
+    if long < 0.0000001 { return a }
+    mix(a, b, std.f64.clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / long, 0.0, 1.0))
+}
+
+/// How far `p` is from a path.
+pub fn gap_to(p: Point, path: [Point], closed: bool) -> f64 {
+    let n = path.len()
+    if n == 0 { return 1000000000.0 }
+    let best = distance(p, path[0])
+    for i in 1..n { best = std.f64.min(best, distance(p, nearest(p, path[i - 1], path[i]))) }
+    if closed { best = std.f64.min(best, distance(p, nearest(p, path[n - 1], path[0]))) }
+    best
+}
+
+/// Whether `p` is inside a closed path.
+pub fn within(p: Point, path: [Point]) -> bool {
+    let n = path.len()
+    let odd = false
+    for i in 0..n {
+        let a = path[i]
+        let b = path[if i + 1 == n { 0 } else { i + 1 }]
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y) { odd = !odd }
+    }
+    odd
+}
+
+/// Where the line from `a` to `b` meets the one from `c` to `d`, as a share of the way from `a`. -1 when it does not.
+pub fn meeting(a: Point, b: Point, c: Point, d: Point) -> f64 {
+    let under = (b.x - a.x) * (d.y - c.y) - (b.y - a.y) * (d.x - c.x)
+    if std.f64.abs(under) < 0.0000001 { return -1.0 }
+    let t = ((c.x - a.x) * (d.y - c.y) - (c.y - a.y) * (d.x - c.x)) / under
+    let u = ((c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x)) / under
+    if t < 0.0 || t > 1.0 || u < 0.0 || u > 1.0 { -1.0 } else { t }
+}
+
+/// The first place where the line from `a` to `b` meets a path, as a share of the way. -1 when it does not.
+pub fn first_meeting(a: Point, b: Point, path: [Point], closed: bool) -> f64 {
+    let n = path.len()
+    let best = -1.0
+    for i in 0..n {
+        if i + 1 == n && !closed { continue }
+        let t = meeting(a, b, path[i], path[if i + 1 == n { 0 } else { i + 1 }])
+        if t >= 0.0 && (best < 0.0 || t < best) { best = t }
+    }
+    best
+}
+
+/// A curve from `a` to `d` that `b` and `c` pull at.
+@derive(Copy)
+pub struct Bend {
+    pub a: Point
+    pub b: Point
+    pub c: Point
+    pub d: Point
+    /// Nothing pulls at it.
+    pub straight: bool = false
+}
+
+pub fn straight(a: Point, b: Point) -> Bend { Bend { a, b: mix(a, b, 0.33), c: mix(a, b, 0.67), d: b, straight: true } }
+
+pub fn Bend.at(k: Bend, t: f64) -> Point {
+    let u = 1.0 - t
+    let p = u * u * u
+    let q = 3.0 * u * u * t
+    let r = 3.0 * u * t * t
+    let s = t * t * t
+    pt(p * k.a.x + q * k.b.x + r * k.c.x + s * k.d.x, p * k.a.y + q * k.b.y + r * k.c.y + s * k.d.y)
+}
+
+/// Bends that pass smoothly through all points.
+pub fn through(points: [Point]) -> Vec<Bend> {
+    let n = points.len()
+    let out: Vec<Bend> = []
+    if n < 2 { return out }
+    let ring = n > 3 && distance(points[0], points[n - 1]) < 0.01
+    for i in 0..n - 1 {
+        let a = points[i]
+        let d = points[i + 1]
+        let before = if i > 0 { points[i - 1] } else if ring { points[n - 2] } else { a }
+        let after = if i + 2 < n { points[i + 2] } else if ring { points[1] } else { d }
+        out.push(Bend {
+            a
+            b: pt(a.x + (d.x - before.x) / 6.0, a.y + (d.y - before.y) / 6.0)
+            c: pt(d.x - (after.x - a.x) / 6.0, d.y - (after.y - a.y) / 6.0)
+            d
+        })
+    }
+    out
+}
+
+/// Straight lines between points, with corners that are rounded off by up to `r`.
+pub fn cornered(points: [Point], r: f64, closed: bool) -> Vec<Bend> {
+    let n = points.len()
+    let out: Vec<Bend> = []
+    if n < 2 { return out }
+    let from = points[0]
+    let first = from
+    for i in 0..(if closed { n + 1 } else { n }) {
+        let p = points[i % n]
+        let edge = !closed && (i == 0 || i == n - 1)
+        if edge || r <= 0.0 {
+            if i > 0 && distance(from, p) > 0.001 { out.push(straight(from, p)) }
+            from = p
+            continue
+        }
+        let before = points[(i + n - 1) % n]
+        let after = points[(i + 1) % n]
+        let room = std.f64.min(r, std.f64.min(distance(before, p), distance(p, after)) * 0.5)
+        if room < 0.01 { continue }
+        let a = mix(p, before, room / distance(before, p))
+        let d = mix(p, after, room / distance(p, after))
+        if closed && i == 0 {
+            // The first corner is drawn last.
+            from = d
+            first = d
+            continue
+        }
+        if distance(from, a) > 0.001 { out.push(straight(from, a)) }
+        out.push(Bend { a, b: mix(a, p, 0.6667), c: mix(d, p, 0.6667), d })
+        from = d
+    }
+    out
+}
+
+/// Short straight lines in place of bends.
+pub fn flat(bends: [Bend]) -> Vec<Point> {
+    let out: Vec<Point> = []
+    for k in bends {
+        if out.len() == 0 { out.push(k.a) }
+        if k.straight {
+            out.push(k.d)
+            continue
+        }
+        let steps = std.f64.clamp(std.f64.sqrt(distance(k.a, k.b) + distance(k.b, k.c) + distance(k.c, k.d)), 4.0, 24.0).to_u64()
+        for t in 1..steps + 1 { out.push(k.at(t.to_f64() / steps.to_f64())) }
+    }
+    out
+}
+
+/// Leaves out points that hardly change a line that was drawn by hand.
+pub fn simpler(points: [Point], slack: f64) -> Vec<Point> {
+    let n = points.len()
+    let out: Vec<Point> = []
+    if n < 3 {
+        for p in points { out.push(p) }
+        return out
+    }
+    let keep: Vec<bool> = []
+    for i in 0..n { keep.push(i == 0 || i == n - 1) }
+    let todo: Vec<(u64, u64)> = [(0, n - 1)]
+    while todo.len() > 0 {
+        let part = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        let far = slack
+        let at: u64 = 0
+        for i in part.0 + 1..part.1 {
+            let q = nearest(points[i], points[part.0], points[part.1])
+            // A line also has to stay as thick as it was.
+            let d = std.f64.hypot(distance(points[i], q), (points[i].press - q.press) * 5.0)
+            if d > far {
+                far = d
+                at = i
+            }
+        }
+        if at > 0 {
+            keep[at] = true
+            todo.push((part.0, at))
+            todo.push((at, part.1))
+        }
+    }
+    for i in 0..n {
+        if keep[i] { out.push(points[i]) }
+    }
+    out
+}
+
+/// How long a path is.
+pub fn length_of(path: [Point]) -> f64 {
+    let sum = 0.0
+    for i in 1..std.num.max(path.len(), 1) { sum += distance(path[i - 1], path[i]) }
+    sum
+}
+
+/// The place that far along a path.
+pub fn along(path: [Point], far: f64) -> Point {
+    let left = far
+    for i in 1..std.num.max(path.len(), 1) {
+        let d = distance(path[i - 1], path[i])
+        if d >= left && d > 0.0 { return mix(path[i - 1], path[i], left / d) }
+        left -= d
+    }
+    if path.len() == 0 { Point {} } else { path[path.len() - 1] }
+}
+
+/// An angle from 0 up to a full turn.
+pub fn full_turn(angle: f64) -> f64 {
+    let a = std.f64.rem_euclid(angle, std.f64.TAU)
+    if a > std.f64.TAU - 0.0000001 { 0.0 } else { a }
+}

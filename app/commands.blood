@@ -1,0 +1,404 @@
+/// Everything that can be done by a button, a menu or a key.
+namespace scrawl
+
+// ── What the page has to do, because only the browser can ──
+pub const ASK_WRITE: u32 = 1
+pub const ASK_LINK: u32 = 2
+pub const ASK_FRAME: u32 = 3
+pub const ASK_COPY: u32 = 4
+pub const ASK_PASTE: u32 = 5
+pub const ASK_IMAGE: u32 = 6
+pub const ASK_EDIT_LINK: u32 = 7
+pub const ASK_CUT: u32 = 8
+
+/// A command, the keys that call it, and what it is called in lists. An empty name keeps it out of them.
+pub struct Command {
+    pub id: str
+    pub keys: str
+    pub name: str
+    pub part: str
+}
+
+priv fn cmd(id: str, keys: str, name: str, part: str) -> Command { Command { id: id.clone(), keys: keys.clone(), name: name.clone(), part: part.clone() } }
+
+/// All commands. Keys are written as the page names them, and several are apart by a space.
+pub fn commands() -> Vec<Command> {
+    [
+        cmd("select", "v 1", "Select", "Tools")
+        cmd("rectangle", "r 2", "Rectangle", "Tools")
+        cmd("diamond", "d 3", "Diamond", "Tools")
+        cmd("ellipse", "o 4", "Ellipse", "Tools")
+        cmd("arrow", "a 5", "Arrow", "Tools")
+        cmd("line", "l 6", "Line", "Tools")
+        cmd("pen", "p x 7", "Draw", "Tools")
+        cmd("text", "t 8", "Text", "Tools")
+        cmd("image", "9", "Insert image", "Tools")
+        cmd("eraser", "e 0", "Eraser", "Tools")
+        cmd("hand", "h", "Hand", "Tools")
+        cmd("frame", "f", "Frame", "Tools")
+        cmd("laser", "k", "Laser pointer", "Tools")
+        cmd("lasso", "", "Lasso selection", "Tools")
+        cmd("picker", "i", "Pick colour", "Tools")
+        cmd("keep", "q", "Keep tool selected", "Tools")
+
+        cmd("undo", "ctrl+z", "Undo", "Edit")
+        cmd("redo", "ctrl+shift+z ctrl+y", "Redo", "Edit")
+        cmd("cut", "ctrl+x", "Cut", "Edit")
+        cmd("copy", "ctrl+c", "Copy", "Edit")
+        cmd("paste", "ctrl+v", "Paste", "Edit")
+        cmd("duplicate", "ctrl+d", "Duplicate", "Edit")
+        cmd("delete", "delete backspace", "Delete", "Edit")
+        cmd("select-all", "ctrl+a", "Select all", "Edit")
+        cmd("copy-style", "ctrl+alt+c", "Copy style", "Edit")
+        cmd("paste-style", "ctrl+alt+v", "Paste style", "Edit")
+        cmd("write", "enter", "Edit text", "Edit")
+        cmd("link", "ctrl+k", "Link", "Edit")
+        cmd("lock", "ctrl+shift+l", "Lock or unlock", "Edit")
+        cmd("unlock-all", "", "Unlock all", "Edit")
+        cmd("escape", "escape", "", "")
+
+        cmd("group", "ctrl+g", "Group", "Arrange")
+        cmd("ungroup", "ctrl+shift+g", "Ungroup", "Arrange")
+        cmd("frame-selection", "", "Frame selection", "Arrange")
+        cmd("to-front", "ctrl+shift+]", "Bring to front", "Arrange")
+        cmd("forward", "ctrl+]", "Bring forward", "Arrange")
+        cmd("backward", "ctrl+[", "Send backward", "Arrange")
+        cmd("to-back", "ctrl+shift+[", "Send to back", "Arrange")
+        cmd("align-left", "ctrl+shift+arrowleft", "Align left", "Arrange")
+        cmd("align-centre", "", "Centre horizontally", "Arrange")
+        cmd("align-right", "ctrl+shift+arrowright", "Align right", "Arrange")
+        cmd("align-top", "ctrl+shift+arrowup", "Align top", "Arrange")
+        cmd("align-middle", "", "Centre vertically", "Arrange")
+        cmd("align-bottom", "ctrl+shift+arrowdown", "Align bottom", "Arrange")
+        cmd("spread-across", "alt+h", "Distribute horizontally", "Arrange")
+        cmd("spread-down", "alt+v", "Distribute vertically", "Arrange")
+        cmd("flip-across", "shift+h", "Flip horizontally", "Arrange")
+        cmd("flip-down", "shift+v", "Flip vertically", "Arrange")
+        cmd("branch-right", "ctrl+arrowright", "Add connected shape right", "Flowchart")
+        cmd("branch-down", "ctrl+arrowdown", "Add connected shape below", "Flowchart")
+        cmd("branch-left", "ctrl+arrowleft", "Add connected shape left", "Flowchart")
+        cmd("branch-up", "ctrl+arrowup", "Add connected shape above", "Flowchart")
+        cmd("nudge-left", "arrowleft", "", "")
+        cmd("nudge-right", "arrowright", "", "")
+        cmd("nudge-up", "arrowup", "", "")
+        cmd("nudge-down", "arrowdown", "", "")
+        cmd("jump-left", "shift+arrowleft", "", "")
+        cmd("jump-right", "shift+arrowright", "", "")
+        cmd("jump-up", "shift+arrowup", "", "")
+        cmd("jump-down", "shift+arrowdown", "", "")
+
+        cmd("zoom-in", "ctrl+= ctrl++ ctrl+shift++", "Zoom in", "View")
+        cmd("zoom-out", "ctrl+-", "Zoom out", "View")
+        cmd("zoom-reset", "ctrl+0", "Zoom to 100%", "View")
+        cmd("zoom-fit", "shift+1", "Zoom to fit", "View")
+        cmd("zoom-selection", "shift+2", "Zoom to selection", "View")
+        cmd("grid", "ctrl+'", "Grid", "View")
+        cmd("snap", "alt+s", "Snap to shapes", "View")
+        cmd("dark", "shift+alt+d", "Dark mode", "View")
+        cmd("zen", "alt+z", "Zen mode", "View")
+        cmd("view", "alt+r", "View mode", "View")
+        cmd("bigger", "ctrl+shift+>", "Larger text", "Style")
+        cmd("smaller", "ctrl+shift+<", "Smaller text", "Style")
+        cmd("clear", "", "Clear drawing", "Edit")
+    ]
+}
+
+/// Does what a key is for. Says whether it was for anything.
+pub fn World.key(mut w: World, key: str) -> bool {
+    for c in commands() {
+        for k in c.keys.split(" ") {
+            if k == key {
+                w.act(c.id)
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Whether a command changes the drawing, so that it is no use while it is only looked at.
+priv fn for_looking(id: str) -> bool {
+    id == "hand" || id == "laser" || id == "select-all" || id == "copy" || id == "escape" || id == "grid" || id == "dark" || id == "zen" || id == "view" || id.starts_with("zoom")
+}
+
+/// Carries out a command. Some have a value after a colon.
+pub fn World.act(mut w: World, full: str) {
+    let parts = full.splitn(":", 2)
+    let id = parts[0].clone()
+    let value = if parts.len() > 1 { parts[1].clone() } else { "" }
+    if w.view_only && !for_looking(id) { return }
+    if w.hand.down && id != "escape" { return }
+    if w.hand.mode == PLACING && id != "escape" && id != "write" { w.finish_line() }
+    w.stale_panel = true
+    w.stale_over = true
+    if w.act_tool(id) || w.act_view(id, value) || w.act_style(id, value) {
+        if w.writing == 0 { let _ = w.commit() }
+        return
+    }
+    if id == "undo" { w.undo() }
+    if id == "redo" { w.redo() }
+    if id == "escape" { w.escape() }
+    if id == "copy" { w.ask = ASK_COPY }
+    if id == "cut" { w.ask = ASK_CUT }
+    if id == "paste" { w.ask = ASK_PASTE }
+    if id == "write" {
+        if w.hand.mode == PLACING {
+            w.finish_line()
+            return
+        }
+        let i = w.only()
+        if i < MANY { w.write_on(i) }
+        return
+    }
+    if id == "link" && w.only() < MANY {
+        w.hand.id = w.shapes[w.only()].id
+        w.ask = ASK_EDIT_LINK
+    }
+    if id == "delete" { w.drop_selected() }
+    if id == "duplicate" { w.duplicate(10.0, 10.0) }
+    if id == "select-all" { w.select_all() }
+    if id == "clear" {
+        let all: Vec<bool> = []
+        for _ in 0..w.count { all.push(true) }
+        w.drop(all)
+    }
+    if id == "copy-style" { w.copy_style() }
+    if id == "paste-style" { w.paste_style() }
+    if id == "lock" { w.lock() }
+    if id == "unlock-all" {
+        for i in 0..w.count {
+            w.shapes[i].on = w.shapes[i].locked && w.shapes[i].inside == 0
+            if w.shapes[i].locked {
+                w.shapes[i].locked = false
+                w.touch(i)
+            }
+        }
+    }
+    if id == "group" { w.group() }
+    if id == "ungroup" { w.ungroup() }
+    if id == "frame-selection" { w.frame_selected() }
+    if id == "to-front" { w.restack(true, true) }
+    if id == "forward" { w.restack(true, false) }
+    if id == "backward" { w.restack(false, false) }
+    if id == "to-back" { w.restack(false, true) }
+    let sides: [str; 6] = ["align-left", "align-centre", "align-right", "align-top", "align-middle", "align-bottom"]
+    for k in 0..6 {
+        if sides[k] == id { w.align(k.to_u32()) }
+    }
+    if id == "spread-across" { w.distribute(true) }
+    if id == "spread-down" { w.distribute(false) }
+    if id == "flip-across" { w.flip(true) }
+    if id == "flip-down" { w.flip(false) }
+    let ways: [str; 4] = ["branch-right", "branch-down", "branch-left", "branch-up"]
+    for k in 0..4 {
+        if ways[k] == id { w.branch(k.to_u32()) }
+    }
+    if id.starts_with("nudge-") { w.nudge(id[6..], if w.grid { 20.0 } else { 1.0 }) }
+    if id.starts_with("jump-") { w.nudge(id[5..], if w.grid { 20.0 } else { 5.0 }) }
+    if w.writing == 0 { let _ = w.commit() }
+}
+
+priv fn World.act_tool(mut w: World, id: str) -> bool {
+    let tools: [str; 15] = ["select", "hand", "rectangle", "diamond", "ellipse", "arrow", "line", "pen", "text", "image", "frame", "eraser", "laser", "lasso", "picker"]
+    if id == "keep" {
+        w.keep = !w.keep
+        return true
+    }
+    if id == "image" {
+        w.ask = ASK_IMAGE
+        return true
+    }
+    for k in 0..15 {
+        if tools[k] == id {
+            // Pressing the same key again goes back to choosing.
+            w.set_tool(if w.tool == k && w.tool == ERASER { SELECT } else { k.to_u32() })
+            return true
+        }
+    }
+    false
+}
+
+priv fn World.act_view(mut w: World, id: str, value: str) -> bool {
+    let c = w.camera
+    if id == "zoom-in" || id == "zoom-out" {
+        // Even steps, so that zooming in and out ends where it began.
+        let steps = std.f64.round(std.f64.ln(c.zoom) / std.f64.ln(1.25)) + (if id == "zoom-in" { 1.0 } else { -1.0 })
+        w.zoom_to(std.f64.pow(1.25, steps), c.w * 0.5, c.h * 0.5)
+    } else if id == "zoom-reset" {
+        w.zoom_to(1.0, c.w * 0.5, c.h * 0.5)
+    } else if id == "zoom-fit" {
+        if w.count > 0 { w.fit_view(w.everything(), 1.0) }
+    } else if id == "zoom-selection" {
+        if w.handles().any { w.fit_view(w.selected_area(), 2.0) }
+    } else if id == "grid" {
+        w.grid = !w.grid
+        w.redraw()
+    } else if id == "snap" {
+        w.snap = !w.snap
+    } else if id == "dark" {
+        w.dark = !w.dark
+        w.redraw()
+    } else if id == "zen" {
+        w.zen = !w.zen
+    } else if id == "view" {
+        w.view_only = !w.view_only
+        w.select_none()
+        w.set_tool(if w.view_only { PAN_TOOL } else { SELECT })
+    } else if id == "paper" {
+        w.paper = colour_of(value)
+        w.unsaved = true
+        w.redraw()
+    } else {
+        return false
+    }
+    true
+}
+
+priv fn World.act_style(mut w: World, id: str, value: str) -> bool {
+    let number = std.num.parse_f64(value) ?? 0.0
+    let small = std.f64.clamp(number, 0.0, 255.0).to_u8()
+    if id == "stroke" {
+        let c = colour_of(value)
+        w.restyle() { mut s => s.stroke = c }
+    } else if id == "back" {
+        let c = colour_of(value)
+        w.restyle() { mut s => if s.kind != TEXT { s.back = c } }
+    } else if id == "fill" {
+        w.restyle() { mut s => s.fill = small }
+    } else if id == "thick" {
+        w.restyle() { mut s => s.thick = number }
+    } else if id == "dash" {
+        w.restyle() { mut s => s.dash = small }
+    } else if id == "rough" {
+        w.restyle() { mut s =>
+            s.rough = small
+            s.seed = s.seed + 1
+        }
+    } else if id == "round" {
+        w.restyle() { mut s => s.round = small == 1 }
+    } else if id == "opacity" {
+        w.restyle() { mut s => s.opacity = small }
+    } else if id == "arrow-kind" {
+        // Straight, curved, or with square corners.
+        w.restyle() { mut s => if s.kind == ARROW || s.id == 0 {
+            s.elbow = small == 2
+            if small != 2 { s.round = small == 1 }
+        } }
+    } else if id == "head0" {
+        w.restyle() { mut s => if s.kind == ARROW || s.kind == LINE || s.id == 0 { s.head0 = small } }
+    } else if id == "head1" {
+        w.restyle() { mut s => if s.kind == ARROW || s.kind == LINE || s.id == 0 { s.head1 = small } }
+    } else if id == "font" {
+        w.restyle() { mut s => s.font = small }
+    } else if id == "size" {
+        w.restyle() { mut s => s.size = number }
+    } else if id == "bigger" {
+        w.restyle() { mut s => s.size = std.f64.min(std.f64.round(s.size * 1.1), 2000.0) }
+    } else if id == "smaller" {
+        w.restyle() { mut s => s.size = std.f64.max(std.f64.round(s.size / 1.1), 4.0) }
+    } else if id == "align" {
+        w.restyle() { mut s => s.align = small }
+    } else if id == "valign" {
+        w.restyle() { mut s => s.valign = small }
+    } else {
+        return false
+    }
+    let i = w.find(w.writing)
+    if i < MANY {
+        // The words that are being written change as well.
+        let s = w.shapes[i]
+        s.stroke = w.pen.stroke
+        s.font = w.pen.font
+        s.size = w.pen.size
+        s.align = w.pen.align
+        s.opacity = w.pen.opacity
+        w.shapes[i] = s
+        w.touch(i)
+        w.learn(s.font, w.text_of(s.text))
+        w.fit_written(i)
+        w.ask = ASK_WRITE
+    }
+    true
+}
+
+priv fn World.escape(mut w: World) {
+    if w.hand.mode == PLACING {
+        w.finish_line()
+    } else if w.hand.down {
+        w.give_up()
+    } else if w.tool != SELECT && !w.view_only {
+        w.set_tool(SELECT)
+    } else if w.open_group != 0 {
+        w.open_group = 0
+        for i in 0..w.count {
+            if w.shapes[i].on { w.choose(i, true) }
+        }
+    } else {
+        w.select_none()
+    }
+}
+
+priv fn World.select_all(mut w: World) {
+    w.open_group = 0
+    if w.tool != SELECT { w.set_tool(SELECT) }
+    for i in 0..w.count { w.shapes[i].on = !w.shapes[i].locked && w.shapes[i].inside == 0 }
+}
+
+priv fn World.lock(mut w: World) {
+    let open = false
+    let marked = w.with_parts()
+    for i in 0..w.count { open = open || (marked[i] && !w.shapes[i].locked) }
+    for i in 0..w.count {
+        if marked[i] {
+            w.shapes[i].locked = open
+            w.touch(i)
+        }
+    }
+    if open { w.select_none() }
+}
+
+priv fn World.nudge(mut w: World, way: str, by: f64) {
+    let marked = w.with_parts()
+    let dx = if way == "left" { -by } else if way == "right" { by } else { 0.0 }
+    let dy = if way == "up" { -by } else if way == "down" { by } else { 0.0 }
+    if !w.handles().any {
+        w.pan(dx * 40.0, dy * 40.0)
+        return
+    }
+    w.loosen(marked)
+    w.move_by(marked, dx, dy)
+    w.follow()
+}
+
+// ── Colours in words ──
+
+/// Reads a colour such as `#1e1e1e` or `transparent`.
+pub fn colour_of(text: str) -> u32 {
+    let b: [u8] = text
+    if b.len() < 4 || b[0] != '#' { return 0 }
+    let v: u32 = 0
+    let n: u64 = 0
+    for k in 1..b.len() {
+        let c = b[k]
+        let d: u32 = if c >= '0' && c <= '9' { (c - '0').to_u32() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u32() + 10 } else if c >= 'A' && c <= 'F' { (c - 'A').to_u32() + 10 } else { return 0 }
+        if n < 8 { v = (v << 4) | d }
+        n += 1
+    }
+    if n == 3 { return 0xff000000 | ((v >> 8) * 0x110000) | (((v >> 4) & 15) * 0x1100) | ((v & 15) * 0x11) }
+    if n == 8 { return (v >> 8) | (v << 24) }
+    0xff000000 | (v & 0xffffff)
+}
+
+pub fn colour_name(c: u32) -> str {
+    if !seen(c) { return "transparent" }
+    let out: Vec<u8> = []
+    out.push('#')
+    let digits: [u8; 16] = b"0123456789abcdef"
+    for k in 0..6 { out.push(digits[((c >> (20 - k * 4).to_u32()) & 15).to_u64()]) }
+    let a = c >> 24
+    if a < 255 {
+        out.push(digits[(a >> 4).to_u64()])
+        out.push(digits[(a & 15).to_u64()])
+    }
+    out.to_str() ?? "transparent"
+}

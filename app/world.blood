@@ -1,0 +1,739 @@
+/// What a drawing is made of, and the pools that hold it.
+///
+/// Everything lives in one `World` in the page's memory. Points and text are only ever added to
+/// their pools, never changed in place once a step is finished. So a shape is a small value that can
+/// be copied freely, and an undo step can keep the old one without copying what it points to.
+namespace scrawl
+
+/// The most shapes in a drawing.
+pub const MANY: u64 = 5000
+const POINTS: u64 = 200000
+const LETTERS: u64 = 400000
+const CHANGES: u64 = 5200
+const STEPS: u64 = 400
+const FILES: u64 = 400
+
+// ── Kinds of shapes ──
+pub const RECT: u8 = 0
+pub const DIAMOND: u8 = 1
+pub const ELLIPSE: u8 = 2
+pub const ARROW: u8 = 3
+pub const LINE: u8 = 4
+pub const DRAW: u8 = 5
+pub const TEXT: u8 = 6
+pub const IMAGE: u8 = 7
+pub const FRAME: u8 = 8
+
+// ── How a shape is filled ──
+pub const HACHURE: u8 = 0
+pub const CROSSED: u8 = 1
+pub const SOLID: u8 = 2
+pub const ZIGZAG: u8 = 3
+
+// ── Ends of an arrow ──
+pub const PLAIN: u8 = 0
+pub const POINTED: u8 = 1
+pub const TRIANGLE: u8 = 2
+pub const HOLLOW: u8 = 3
+pub const BAR: u8 = 4
+pub const DOT: u8 = 5
+pub const KITE: u8 = 6
+pub const CROWFOOT: u8 = 7
+pub const HEADS: u8 = 8
+
+@repr(C)
+@derive(Copy)
+pub struct Point {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    /// How hard the pen pressed, from 0 to 1.
+    pub press: f64 = 0.5
+}
+
+/// A point as it is kept, in less room.
+@repr(C)
+@derive(Copy)
+pub struct Dot {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub press: f32 = 0.5
+}
+
+/// Part of a pool.
+@repr(C)
+@derive(Copy)
+pub struct Span {
+    pub at: u32 = 0
+    pub len: u32 = 0
+}
+
+/// What an end of an arrow holds on to: a shape, and the place in it that the arrow aims at,
+/// from 0 to 1 across and down.
+@repr(C)
+@derive(Copy)
+pub struct Bind {
+    pub to: u32 = 0
+    pub across: f32 = 0.5
+    pub down: f32 = 0.5
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Shape {
+    /// Never 0, and never used twice.
+    pub id: u32 = 0
+    pub kind: u8 = 0
+    /// Shapes are drawn from the lowest to the highest.
+    pub z: f64 = 0.0
+    /// The box before it is turned about its middle.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+    pub angle: f64 = 0.0
+    /// Colours are 0xAARRGGBB. With an alpha of 0 there is none.
+    pub stroke: u32 = 0xff1e1e1e
+    pub back: u32 = 0
+    pub fill: u8 = 0
+    pub thick: f64 = 2.0
+    /// Solid, dashed or dotted.
+    pub dash: u8 = 0
+    /// How sloppy the hand is, from 0 to 2.
+    pub rough: u8 = 1
+    pub round: bool = true
+    /// From 0 to 100.
+    pub opacity: u8 = 100
+    pub seed: u32 = 1
+    /// The groups it is in, from the innermost outwards. 0 is none.
+    pub groups: [u32; 4] = [0; 4]
+    pub frame: u32 = 0
+    pub locked: bool = false
+    /// Whether it is selected.
+    pub on: bool = false
+    /// Whether the eraser has touched it.
+    pub doomed: bool = false
+    /// Points from the corner of the box, for a box of `nw` by `nh`. They stretch with it.
+    pub points: Span = Span {}
+    pub nw: f64 = 1.0
+    pub nh: f64 = 1.0
+    pub flip_x: bool = false
+    pub flip_y: bool = false
+    pub start: Bind = Bind {}
+    pub end: Bind = Bind {}
+    pub head0: u8 = 0
+    pub head1: u8 = 0
+    /// Whether an arrow goes only across and down.
+    pub elbow: bool = false
+    /// The words of a text, or the name of a frame.
+    pub text: Span = Span {}
+    pub font: u8 = 0
+    pub size: f64 = 20.0
+    /// Left, middle or right, and top, middle or bottom.
+    pub align: u8 = 0
+    pub valign: u8 = 0
+    /// Whether a text is as wide as its words, instead of wrapping them.
+    pub fit: bool = true
+    /// The shape a text belongs to, and the text that belongs to a shape.
+    pub inside: u32 = 0
+    pub label: u32 = 0
+    pub image: u32 = 0
+    pub link: Span = Span {}
+    /// Different after every change, over the whole life of the drawing.
+    pub rev: u32 = 0
+}
+
+/// A shape before and after a step. A kind of `NONE` means that it was not there.
+@repr(C)
+@derive(Copy)
+pub struct Change {
+    pub before: Shape = Shape {}
+    pub after: Shape = Shape {}
+}
+
+pub const NONE: u8 = 99
+
+@repr(C)
+@derive(Copy)
+pub struct Step {
+    /// Which changes it made, counted from the start of the drawing.
+    pub from: u64 = 0
+    pub to: u64 = 0
+}
+
+/// A picture that shapes show. The page keeps its bytes under this name.
+@repr(C)
+@derive(Copy)
+pub struct Image {
+    pub name: Span = Span {}
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+}
+
+/// Which part of the drawing the window shows.
+@repr(C)
+@derive(Copy)
+pub struct Camera {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub zoom: f64 = 1.0
+    /// The window, in its own points.
+    pub w: f64 = 1000.0
+    pub h: f64 = 700.0
+}
+
+/// A line that helps to align things.
+@repr(C)
+@derive(Copy)
+pub struct Guide {
+    pub x0: f64 = 0.0
+    pub y0: f64 = 0.0
+    pub x1: f64 = 0.0
+    pub y1: f64 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Spark {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub time: f64 = 0.0
+    /// Whether a new line begins here.
+    pub first: bool = false
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Hand {
+    pub mode: u32 = 0
+    /// Where it is, in the drawing and in the window, and where it was when it went down.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub sx: f64 = 0.0
+    pub sy: f64 = 0.0
+    pub x0: f64 = 0.0
+    pub y0: f64 = 0.0
+    pub sx0: f64 = 0.0
+    pub sy0: f64 = 0.0
+    /// Where the line that is being drawn began.
+    pub ax: f64 = 0.0
+    pub ay: f64 = 0.0
+    /// Shift, control and alt.
+    pub mods: u32 = 0
+    /// Whether it is a finger, and whether a pen was ever used.
+    pub touch: bool = false
+    pub pen: bool = false
+    pub down: bool = false
+    pub moved: bool = false
+    /// Whether the shape under it was selected before.
+    pub was_on: bool = false
+    /// The shape that is being drawn or changed, and which of its points, or which handle.
+    pub id: u32 = 0
+    pub point: u64 = 0
+    pub handle: u32 = 9
+    /// How far a selection was moved already.
+    pub dx: f64 = 0.0
+    pub dy: f64 = 0.0
+    /// What was selected when the hand went down.
+    pub area: Area = Area {}
+    pub angle: f64 = 0.0
+    /// The shapes that an arrow would hold on to here.
+    pub hold0: u32 = 0
+    pub hold1: u32 = 0
+    /// The last tap, to tell a double one.
+    pub tap_time: f64 = 0.0
+    pub tap_x: f64 = 0.0
+    pub tap_y: f64 = 0.0
+    /// Two fingers.
+    pub finger0: u32 = 0
+    pub finger1: u32 = 0
+    pub x1: f64 = 0.0
+    pub y1: f64 = 0.0
+}
+
+@repr(C)
+pub struct World {
+    pub shapes: [Shape; 5000] = [Shape {}; 5000]
+    pub count: u64 = 0
+    /// The drawing after the last finished step, which is also where whatever the hand does now began.
+    pub old: [Shape; 5000] = [Shape {}; 5000]
+    pub old_count: u64 = 0
+    /// Where shapes were last seen, by id.
+    pub seen: [u32; 32768] = [0; 32768]
+
+    pub points: [Dot; 200000] = [Dot {}; 200000]
+    pub points_len: u64 = 0
+    pub letters: [u8; 400000] = [0; 400000]
+    pub letters_len: u64 = 0
+    /// How much of the pools finished steps use. Beyond it, things may still be written over.
+    pub points_kept: u64 = 0
+    pub letters_kept: u64 = 0
+
+    pub changes: [Change; 5200] = [Change {}; 5200]
+    pub steps: [Step; 400] = [Step {}; 400]
+    /// Steps are counted from the start of the drawing. Those from `undo_from` to `undo_to` can be
+    /// undone, and those from there to `redo_to` redone.
+    pub undo_from: u64 = 0
+    pub undo_to: u64 = 0
+    pub redo_to: u64 = 0
+
+    pub images: [Image; 400] = [Image {}; 400]
+    pub images_len: u64 = 0
+
+    /// How wide each letter is in each of the three fonts, in thousandths of the size, plus 1. 0 is not known yet.
+    pub widths: [u16; 196608] = [0; 196608]
+    /// Letters the page is asked to measure: the font in the upper bits.
+    pub wanted: [u32; 256] = [0; 256]
+    pub wanted_len: u64 = 0
+    /// Goes up whenever letters were measured.
+    pub learned: u32 = 0
+    /// What was selected before a finger came down, for when it turns out to be the first of two.
+    pub was_on: [bool; 5000] = [false; 5000]
+
+    pub next_id: u32 = 1
+    pub next_rev: u32 = 1
+    pub next_group: u32 = 1
+    pub dice: Dice = Dice {}
+
+    /// What the next shape will look like.
+    pub pen: Shape = Shape {}
+    pub camera: Camera = Camera {}
+    pub paper: u32 = 0xffffffff
+    pub dark: bool = false
+    pub grid: bool = false
+    pub snap: bool = false
+    pub zen: bool = false
+    pub view_only: bool = false
+
+    pub tool: u32 = 0
+    /// Whether the tool stays after a shape is drawn.
+    pub keep: bool = false
+    pub hand: Hand = Hand {}
+    /// A look that was copied, to give it to other shapes.
+    pub style: Shape = Shape {}
+    pub styled: bool = false
+    /// What the page has to do, because only the browser can. See `commands.blood`.
+    pub ask: u32 = 0
+    /// The group that is open, so that its parts can be chosen one by one.
+    pub open_group: u32 = 0
+    /// The text being written, or 0.
+    pub writing: u32 = 0
+    /// Whether that text is new, so that nothing is left when it stays empty.
+    pub writing_new: bool = false
+    pub guides: [Guide; 16] = [Guide {}; 16]
+    pub guides_len: u64 = 0
+    pub sparks: [Spark; 600] = [Spark {}; 600]
+    pub sparks_len: u64 = 0
+    pub now: f64 = 0.0
+
+    /// What was looked for, which find is shown, and how many there are.
+    pub sought: Span = Span {}
+    pub found: u64 = 0
+    pub finds: u64 = 0
+
+    /// Whether the picture, the marks over it, the panels, or the saved copy are out of date.
+    pub stale: bool = true
+    pub stale_over: bool = true
+    pub stale_panel: bool = true
+    pub unsaved: bool = false
+    /// How many shapes of the last file had no room.
+    pub lost: u64 = 0
+}
+
+/// Chance that can be repeated.
+@repr(C)
+@derive(Copy)
+pub struct Dice {
+    pub state: u32 = 1
+}
+
+pub fn dice(seed: u32) -> Dice {
+    Dice { state: seed % 2147483646 + 1 }
+}
+
+/// From 0 up to 1.
+pub fn Dice.roll(mut d: Dice) -> f64 {
+    d.state = (d.state.to_u64() * 48271 % 2147483647).to_u32()
+    d.state.to_f64() / 2147483648.0
+}
+
+/// A new seed for a shape.
+pub fn World.seed(mut w: World) -> u32 {
+    w.dice.roll()
+    w.dice.state
+}
+
+/// Makes a new drawing in memory that is all zeros.
+pub fn World.begin(mut w: World, luck: u32) {
+    w.dice = dice(luck)
+    w.next_id = 1
+    w.next_rev = 1
+    w.next_group = 1
+    w.pen = Shape {}
+    w.camera = Camera {}
+    w.paper = 0xffffffff
+    w.hand = Hand {}
+    w.redraw()
+}
+
+/// Everything has to be shown anew.
+pub fn World.redraw(mut w: World) {
+    w.stale = true
+    w.stale_over = true
+    w.stale_panel = true
+}
+
+// ── Finding and changing shapes ──
+
+/// Where the shape with this id is. `MANY` when there is none.
+pub fn World.find(mut w: World, id: u32) -> u64 {
+    if id == 0 { return MANY }
+    let slot = (id % 32768).to_u64()
+    let guess = w.seen[slot].to_u64()
+    if guess < w.count && w.shapes[guess].id == id { return guess }
+    for i in 0..w.count {
+        if w.shapes[i].id == id {
+            w.seen[slot] = i.to_u32()
+            return i
+        }
+    }
+    MANY
+}
+
+/// Whether there is no room for more shapes, or hardly any for more points.
+pub fn World.is_full(w: World) -> bool { w.count >= MANY || w.points_len + 100 > POINTS }
+
+/// Notes that a shape has changed.
+pub fn World.touch(mut w: World, i: u64) {
+    w.shapes[i].rev = w.next_rev
+    w.next_rev += 1
+    w.stale = true
+    w.stale_over = true
+}
+
+/// Puts a new shape on top, or where its `z` says when that is not 0. Gives its place, or `MANY`
+/// when the drawing is full.
+pub fn World.add(mut w: World, shape: Shape) -> u64 {
+    if w.count >= MANY { return MANY }
+    let s = shape
+    s.id = w.next_id
+    w.next_id += 1
+    let i = w.count
+    if s.z == 0.0 { s.z = if i == 0 { 1.0 } else { w.shapes[i - 1].z + 1.0 } }
+    w.count += 1
+    // Moves down to its place among the others.
+    while i > 0 && w.shapes[i - 1].z > s.z {
+        w.shapes[i] = w.shapes[i - 1]
+        i -= 1
+    }
+    w.shapes[i] = s
+    w.touch(i)
+    i
+}
+
+/// Takes away all shapes for which `gone` is set, by place.
+pub fn World.remove(mut w: World, gone: Vec<bool>) {
+    let to: u64 = 0
+    for i in 0..w.count {
+        if i < gone.len() && gone[i] { continue }
+        w.shapes[to] = w.shapes[i]
+        to += 1
+    }
+    if to != w.count { w.redraw() }
+    w.count = to
+}
+
+/// Puts the shapes in order of `z` again. They are nearly in order most of the time.
+pub fn World.sort(mut w: World) {
+    for i in 1..std.num.max(w.count, 1) {
+        let s = w.shapes[i]
+        let k = i
+        while k > 0 && w.shapes[k - 1].z > s.z {
+            w.shapes[k] = w.shapes[k - 1]
+            k -= 1
+        }
+        w.shapes[k] = s
+    }
+    w.redraw()
+}
+
+// ── Pools ──
+
+/// The points of a shape from the corner of its box, stretched to its size.
+pub fn World.points_of(w: World, s: Shape) -> Vec<Point> {
+    let out: Vec<Point> = Vec.with_capacity<Point>(s.points.len.to_u64())
+    let sx = if s.nw > 0.0001 { s.w / s.nw } else { 1.0 }
+    let sy = if s.nh > 0.0001 { s.h / s.nh } else { 1.0 }
+    for k in 0..s.points.len.to_u64() {
+        let p = w.points[s.points.at.to_u64() + k]
+        let x = p.x.to_f64() * sx
+        let y = p.y.to_f64() * sy
+        out.push(Point { x: if s.flip_x { s.w - x } else { x }, y: if s.flip_y { s.h - y } else { y }, press: p.press.to_f64() })
+    }
+    out
+}
+
+/// Gives a shape points that are measured from its corner, and makes its box fit around them.
+pub fn World.set_points(mut w: World, i: u64, points: Vec<Point>) {
+    let n = points.len()
+    if n == 0 { return }
+    let s = w.shapes[i]
+    let box = box_around(points)
+    let at = s.points.at.to_u64()
+    if at < w.points_kept || s.points.len.to_u64() != n {
+        // What it had belongs to an earlier step, so this goes to a new place, unless it only grew at the end.
+        let grows = at >= w.points_kept && at + s.points.len.to_u64() == w.points_len
+        if !grows { at = w.points_len }
+        if at + n > POINTS { return }
+        w.points_len = at + n
+    }
+    // Turning is about the middle, so the box moves in a way that leaves every point where it was.
+    let middle = turned(s.x + (box.x0 + box.x1) * 0.5, s.y + (box.y0 + box.y1) * 0.5, s.x + s.w * 0.5, s.y + s.h * 0.5, s.angle)
+    s.w = box.x1 - box.x0
+    s.h = box.y1 - box.y0
+    s.x = middle.0 - s.w * 0.5
+    s.y = middle.1 - s.h * 0.5
+    s.nw = s.w
+    s.nh = s.h
+    s.flip_x = false
+    s.flip_y = false
+    s.points = Span { at: at.to_u32(), len: n.to_u32() }
+    for k in 0..n {
+        let p = points[k]
+        w.points[at + k] = Dot { x: (p.x - box.x0).to_f32(), y: (p.y - box.y0).to_f32(), press: p.press.to_f32() }
+    }
+    w.shapes[i] = s
+    w.touch(i)
+}
+
+/// Keeps some text and gives its place.
+pub fn World.keep_text(mut w: World, text: [u8]) -> Span {
+    let n = std.num.min(text.len(), LETTERS - w.letters_len)
+    let at = w.letters_len
+    for k in 0..n { w.letters[at + k] = text[k] }
+    w.letters_len += n
+    Span { at: at.to_u32(), len: n.to_u32() }
+}
+
+/// Text that takes the place of `old`, which is written over when no finished step needs it.
+pub fn World.replace_text(mut w: World, old: Span, text: [u8]) -> Span {
+    if old.at.to_u64() >= w.letters_kept && old.at.to_u64() + old.len.to_u64() == w.letters_len { w.letters_len = old.at.to_u64() }
+    w.keep_text(text)
+}
+
+pub fn World.text_of(w: World, s: Span) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(s.len.to_u64())
+    for k in 0..s.len.to_u64() { out.push(w.letters[s.at.to_u64() + k]) }
+    out
+}
+
+/// Moves everything that is still needed to the front of the pools. Old steps go first when that is not enough.
+pub fn World.tidy(mut w: World) {
+    if w.points_len > POINTS * 7 / 10 || w.letters_len > LETTERS * 7 / 10 { w.squeeze() }
+    while (w.points_len > POINTS * 7 / 10 || w.letters_len > LETTERS * 7 / 10) && w.undo_from < w.undo_to {
+        w.undo_from += (w.undo_to - w.undo_from + 1) / 2
+        w.squeeze()
+    }
+}
+
+priv fn World.squeeze(mut w: World) {
+    // All spans in use, sorted by place. Several shapes can share one.
+    let points: Vec<Span> = []
+    let texts: Vec<Span> = []
+    for i in 0..w.count { gather(w.shapes[i], mut points, mut texts) }
+    for i in 0..w.old_count { gather(w.old[i], mut points, mut texts) }
+    for n in w.first_change()..w.last_change() {
+        let c = w.changes[n % CHANGES]
+        gather(c.before, mut points, mut texts)
+        gather(c.after, mut points, mut texts)
+    }
+    for i in 0..w.images_len { texts.push(w.images[i].name) }
+    let points_moved = settle(mut points)
+    let texts_moved = settle(mut texts)
+    w.points_len = 0
+    for k in 0..points.len() {
+        let from = points[k].at.to_u64()
+        let to = points_moved[k].to_u64()
+        for n in 0..points[k].len.to_u64() { w.points[to + n] = w.points[from + n] }
+        w.points_len = to + points[k].len.to_u64()
+    }
+    w.letters_len = 0
+    for k in 0..texts.len() {
+        let from = texts[k].at.to_u64()
+        let to = texts_moved[k].to_u64()
+        for n in 0..texts[k].len.to_u64() { w.letters[to + n] = w.letters[from + n] }
+        w.letters_len = to + texts[k].len.to_u64()
+    }
+    for i in 0..w.count { w.shapes[i] = moved(w.shapes[i], points, points_moved, texts, texts_moved) }
+    for i in 0..w.old_count { w.old[i] = moved(w.old[i], points, points_moved, texts, texts_moved) }
+    for n in w.first_change()..w.last_change() {
+        let c = w.changes[n % CHANGES]
+        w.changes[n % CHANGES] = Change { before: moved(c.before, points, points_moved, texts, texts_moved), after: moved(c.after, points, points_moved, texts, texts_moved) }
+    }
+    for i in 0..w.images_len { w.images[i].name.at = new_place(w.images[i].name, texts, texts_moved) }
+    w.sought = Span {}
+    w.points_kept = w.points_len
+    w.letters_kept = w.letters_len
+}
+
+priv fn gather(s: Shape, mut points: Vec<Span>, mut texts: Vec<Span>) {
+    if s.points.len > 0 { points.push(s.points) }
+    if s.text.len > 0 { texts.push(s.text) }
+    if s.link.len > 0 { texts.push(s.link) }
+}
+
+/// Sorts spans, drops the doubles, and gives each its new place.
+priv fn settle(mut spans: Vec<Span>) -> Vec<u32> {
+    spans.sort_by({ (a: Span, b: Span) -> Ordering => if a.at != b.at { a.at.cmp(b.at) } else { b.len.cmp(a.len) } })
+    let kept: Vec<Span> = []
+    let places: Vec<u32> = []
+    let next: u32 = 0
+    for s in spans {
+        if kept.len() > 0 && kept[kept.len() - 1].at == s.at { continue }
+        kept.push(s)
+        places.push(next)
+        next += s.len
+    }
+    spans = kept
+    places
+}
+
+priv fn new_place(s: Span, spans: Vec<Span>, places: Vec<u32>) -> u32 {
+    if s.len == 0 { return 0 }
+    let low: u64 = 0
+    let high = spans.len()
+    while low + 1 < high {
+        let middle = (low + high) / 2
+        if spans[middle].at <= s.at { low = middle } else { high = middle }
+    }
+    places[low] + (s.at - spans[low].at)
+}
+
+priv fn moved(shape: Shape, points: Vec<Span>, points_moved: Vec<u32>, texts: Vec<Span>, texts_moved: Vec<u32>) -> Shape {
+    let s = shape
+    s.points.at = new_place(s.points, points, points_moved)
+    s.text.at = new_place(s.text, texts, texts_moved)
+    s.link.at = new_place(s.link, texts, texts_moved)
+    s
+}
+
+// ── Undo ──
+
+priv fn World.first_change(w: World) -> u64 {
+    if w.redo_to == w.undo_from { 0 } else { w.steps[w.undo_from % STEPS].from }
+}
+
+priv fn World.last_change(w: World) -> u64 {
+    if w.redo_to == w.undo_from { 0 } else { w.steps[(w.redo_to - 1) % STEPS].to }
+}
+
+/// Finishes a step: whatever is different since the last one can be undone together. Says whether anything was.
+pub fn World.commit(mut w: World) -> bool {
+    let from: u64 = if w.undo_to == w.undo_from { 0 } else { w.steps[(w.undo_to - 1) % STEPS].to }
+    let to = from
+    // Old shapes by id, so that they are found quickly.
+    let places: Map<u32, u64> = Map.new<u32, u64>()
+    for i in 0..w.old_count { places.insert(w.old[i].id, i) }
+    let stays: Vec<bool> = []
+    for _ in 0..w.old_count { stays.push(false) }
+    let changed: Vec<Change> = []
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if places.lookup(s.id) is .Some(k) {
+            stays[k] = true
+            if w.old[k].rev != s.rev { changed.push(Change { before: w.old[k], after: s }) }
+        } else {
+            changed.push(Change { before: Shape { kind: NONE }, after: s })
+        }
+    }
+    for i in 0..w.old_count {
+        if !stays[i] { changed.push(Change { before: w.old[i], after: Shape { kind: NONE } }) }
+    }
+    if changed.len() == 0 { return false }
+    // Whatever was undone cannot come back now.
+    w.redo_to = w.undo_to
+    while w.undo_from < w.undo_to && (w.undo_to - w.undo_from >= STEPS || from + changed.len() - w.steps[w.undo_from % STEPS].from > CHANGES) { w.undo_from += 1 }
+    for c in changed {
+        w.changes[to % CHANGES] = c
+        to += 1
+    }
+    w.steps[w.undo_to % STEPS] = Step { from, to }
+    w.undo_to += 1
+    w.redo_to = w.undo_to
+    w.settle()
+    w.tidy()
+    w.unsaved = true
+    w.stale_panel = true
+    true
+}
+
+/// Takes the drawing as it is for the last finished step.
+pub fn World.settle(mut w: World) {
+    for i in 0..w.count { w.old[i] = w.shapes[i] }
+    w.old_count = w.count
+    w.points_kept = w.points_len
+    w.letters_kept = w.letters_len
+}
+
+/// Goes back to the last finished step.
+pub fn World.restore(mut w: World) {
+    for i in 0..w.old_count { w.shapes[i] = w.old[i] }
+    w.count = w.old_count
+    w.points_len = w.points_kept
+    w.letters_len = w.letters_kept
+    w.redraw()
+}
+
+/// Forgets all steps, for a drawing that was just opened.
+pub fn World.fresh(mut w: World) {
+    w.undo_from = 0
+    w.undo_to = 0
+    w.redo_to = 0
+    w.settle()
+    w.redraw()
+}
+
+pub fn World.undo(mut w: World) {
+    if w.undo_to == w.undo_from { return }
+    w.undo_to -= 1
+    w.replay(w.steps[w.undo_to % STEPS], false)
+}
+
+pub fn World.redo(mut w: World) {
+    if w.redo_to == w.undo_to { return }
+    w.undo_to += 1
+    w.replay(w.steps[(w.undo_to - 1) % STEPS], true)
+}
+
+priv fn World.replay(mut w: World, step: Step, forward: bool) {
+    for i in 0..w.count { w.shapes[i].on = false }
+    let gone: Vec<bool> = []
+    for _ in 0..w.count { gone.push(false) }
+    let added: Vec<Shape> = []
+    for n in step.from..step.to {
+        let c = w.changes[n % CHANGES]
+        let s = if forward { c.after } else { c.before }
+        let id = if c.after.kind == NONE { c.before.id } else { c.after.id }
+        let i = w.find(id)
+        if s.kind == NONE {
+            if i < MANY { gone[i] = true }
+        } else {
+            s.on = true
+            if i < MANY { w.shapes[i] = s } else { added.push(s) }
+        }
+    }
+    w.remove(gone)
+    for s in added {
+        if w.count < MANY {
+            w.shapes[w.count] = s
+            w.count += 1
+        }
+    }
+    w.sort()
+    // Parts of a shape are not chosen without it.
+    for i in 0..w.count {
+        if w.shapes[i].inside != 0 { w.shapes[i].on = false }
+    }
+    w.open_group = 0
+    w.settle()
+    w.unsaved = true
+}

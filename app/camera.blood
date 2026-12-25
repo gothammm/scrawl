@@ -1,0 +1,56 @@
+/// Moving about the drawing.
+namespace scrawl
+
+pub fn World.to_drawing(w: World, sx: f64, sy: f64) -> Point {
+    pt(w.camera.x + sx / w.camera.zoom, w.camera.y + sy / w.camera.zoom)
+}
+
+/// The part of the drawing in the window.
+pub fn World.view(w: World) -> Area {
+    let c = w.camera
+    Area { x0: c.x, y0: c.y, x1: c.x + c.w / c.zoom, y1: c.y + c.h / c.zoom }
+}
+
+pub fn World.pan(mut w: World, dx: f64, dy: f64) {
+    w.camera.x += dx / w.camera.zoom
+    w.camera.y += dy / w.camera.zoom
+    w.stale = true
+    w.stale_over = true
+}
+
+/// Zooms, and keeps the place under this spot of the window where it is.
+pub fn World.zoom_to(mut w: World, zoom: f64, sx: f64, sy: f64) {
+    let p = w.to_drawing(sx, sy)
+    let z = std.f64.clamp(zoom, 0.1, 30.0)
+    w.camera.zoom = z
+    w.camera.x = p.x - sx / z
+    w.camera.y = p.y - sy / z
+    w.redraw()
+}
+
+/// Makes this area fill the window, as far as that is at most as large as `most`.
+pub fn World.fit_view(mut w: World, a: Area, most: f64) {
+    let c = w.camera
+    // The tools are on top of the drawing, so there is more space there.
+    let zoom = std.f64.min((c.w - 80.0) / std.f64.max(a.w(), 1.0), (c.h - 200.0) / std.f64.max(a.h(), 1.0))
+    let z = std.f64.clamp(zoom, 0.1, most)
+    w.camera.zoom = z
+    w.camera.x = a.mx() - c.w * 0.5 / z
+    w.camera.y = a.my() - c.h * 0.5 / z
+    w.redraw()
+}
+
+/// Moves the window just enough to show this area.
+pub fn World.show(mut w: World, a: Area) {
+    let v = w.view().grown(-60.0 / w.camera.zoom)
+    if a.x1 > v.x1 { w.camera.x += a.x1 - v.x1 } else if a.x0 < v.x0 { w.camera.x += a.x0 - v.x0 }
+    if a.y1 > v.y1 { w.camera.y += a.y1 - v.y1 } else if a.y0 < v.y0 { w.camera.y += a.y0 - v.y0 }
+    w.redraw()
+}
+
+/// The area of the whole drawing.
+pub fn World.everything(w: World) -> Area {
+    let marked: Vec<bool> = []
+    for _ in 0..w.count { marked.push(true) }
+    w.area_of(marked)
+}

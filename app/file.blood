@@ -1,0 +1,515 @@
+/// Files, in the format of Excalidraw, so that drawings can go back and forth.
+namespace scrawl
+
+const KINDS: [str; 9] = ["rectangle", "diamond", "ellipse", "arrow", "line", "freedraw", "text", "image", "frame"]
+const FILLS: [str; 4] = ["hachure", "cross-hatch", "solid", "zigzag"]
+const DASHES: [str; 3] = ["solid", "dashed", "dotted"]
+const ALIGNS: [str; 3] = ["left", "center", "right"]
+const VALIGNS: [str; 3] = ["top", "middle", "bottom"]
+const HEAD_NAMES: [str; 8] = ["", "arrow", "triangle", "triangle_outline", "bar", "dot", "diamond", "crowfoot_many"]
+
+/// The number of a word in a list. The first one when it is not there.
+priv fn place_in(list: [str], word: str) -> u8 {
+    for k in 0..list.len() {
+        if list[k] == word { return k.to_u8() }
+    }
+    0
+}
+
+/// Excalidraw's numbers for fonts that look alike.
+priv fn font_number(font: u8) -> u64 { if font == SCRIPT { 5 } else if font == PLAIN_FONT { 6 } else { 8 } }
+priv fn font_of(number: u64) -> u8 { if number == 2 || number == 6 || number == 9 { PLAIN_FONT } else if number == 3 || number == 8 { CODE } else { SCRIPT } }
+
+priv fn words_of(text: Vec<u8>) -> str { std.text.from_utf8_lossy(text) }
+
+// ── Writing ──
+
+/// The drawing as a file: all of it, or only the marked shapes for the clipboard. `files` is JSON with the images, which the page keeps.
+pub fn World.save(mut w: World, only: bool, files: str) -> str {
+    let marked = w.with_parts()
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("type", if only { "excalidraw/clipboard" } else { "excalidraw" })
+    if !only {
+        out.field_u64("version", 2)
+        out.field_str("source", "scrawl")
+    }
+    out.key("elements")
+    out.begin_array()
+    for i in 0..w.count {
+        if only && !marked[i] { continue }
+        w.write_shape(mut out, i)
+    }
+    out.end_array()
+    if !only {
+        let c = w.camera
+        out.key("appState")
+        out.begin_object()
+        out.field_str("viewBackgroundColor", colour_name(w.paper))
+        out.field_bool("gridModeEnabled", w.grid)
+        out.field_u64("gridSize", 20)
+        out.field_f64("scrollX", -c.x)
+        out.field_f64("scrollY", -c.y)
+        out.key("zoom")
+        out.begin_object()
+        out.field_f64("value", c.zoom)
+        out.end_object()
+        out.end_object()
+    }
+    out.key("files")
+    try { out.raw(files)? } catch { _ => out.null() }
+    out.end_object()
+    out.finish()
+}
+
+priv fn write_id(mut out: std.json.Writer, name: str, id: u32) {
+    if id == 0 { out.field_null(name) } else { out.field_str(name, "s$id") }
+}
+
+priv fn write_bind(mut out: std.json.Writer, name: str, b: Bind) {
+    if b.to == 0 {
+        out.field_null(name)
+        return
+    }
+    out.key(name)
+    out.begin_object()
+    out.field_str("elementId", "s${b.to}")
+    out.field_f64("focus", 0.0)
+    out.field_f64("gap", 5.0)
+    out.key("fixedPoint")
+    out.begin_array()
+    out.f64(b.across.to_f64())
+    out.f64(b.down.to_f64())
+    out.end_array()
+    out.end_object()
+}
+
+priv fn World.write_shape(w: World, mut out: std.json.Writer, i: u64) {
+    let s = w.shapes[i]
+    let lines = s.kind == ARROW || s.kind == LINE || s.kind == DRAW
+    let points = w.points_of(s)
+    // Excalidraw measures the points of a line from the first one.
+    let first = if points.len() > 0 { points[0] } else { Point {} }
+    out.begin_object()
+    out.field_str("id", "s${s.id}")
+    out.field_str("type", KINDS[s.kind])
+    out.field_f64("x", s.x + (if lines { first.x } else { 0.0 }))
+    out.field_f64("y", s.y + (if lines { first.y } else { 0.0 }))
+    out.field_f64("width", s.w)
+    out.field_f64("height", s.h)
+    out.field_f64("angle", s.angle)
+    out.field_str("strokeColor", colour_name(s.stroke))
+    out.field_str("backgroundColor", colour_name(s.back))
+    out.field_str("fillStyle", FILLS[s.fill])
+    out.field_f64("strokeWidth", s.thick)
+    out.field_str("strokeStyle", DASHES[s.dash])
+    out.field_u64("roughness", s.rough.to_u64())
+    out.field_u64("opacity", s.opacity.to_u64())
+    out.key("groupIds")
+    out.begin_array()
+    for g in s.groups {
+        if g != 0 { out.str("g$g") }
+    }
+    out.end_array()
+    write_id(mut out, "frameId", s.frame)
+    if s.round && s.kind != TEXT && s.kind != DRAW && s.kind != FRAME {
+        out.key("roundness")
+        out.begin_object()
+        out.field_u64("type", if s.kind == RECT || s.kind == IMAGE { 3 } else { 2 })
+        out.end_object()
+    } else {
+        out.field_null("roundness")
+    }
+    out.field_u64("seed", s.seed.to_u64())
+    out.field_u64("version", s.rev.to_u64())
+    out.field_u64("versionNonce", s.rev.to_u64())
+    out.field_bool("isDeleted", false)
+    out.key("boundElements")
+    out.begin_array()
+    if s.label != 0 { write_tie(mut out, s.label, "text") }
+    if can_hold(s) {
+        for k in 0..w.count {
+            if w.shapes[k].start.to == s.id || w.shapes[k].end.to == s.id { write_tie(mut out, w.shapes[k].id, "arrow") }
+        }
+    }
+    out.end_array()
+    out.field_u64("updated", 1)
+    if s.link.len > 0 { out.field_str("link", words_of(w.text_of(s.link))) } else { out.field_null("link") }
+    out.field_bool("locked", s.locked)
+    if s.kind == TEXT { w.write_words(mut out, s) }
+    if s.kind == FRAME { out.field_str("name", words_of(w.text_of(s.text))) }
+    if s.kind == IMAGE {
+        out.field_str("fileId", words_of(w.text_of(w.images[s.image].name)))
+        out.field_str("status", "saved")
+        out.key("scale")
+        out.begin_array()
+        out.i64(if s.flip_x { -1 } else { 1 })
+        out.i64(if s.flip_y { -1 } else { 1 })
+        out.end_array()
+        out.field_null("crop")
+    }
+    if lines {
+        out.key("points")
+        out.begin_array()
+        for p in points {
+            out.begin_array()
+            out.f64(p.x - first.x)
+            out.f64(p.y - first.y)
+            out.end_array()
+        }
+        out.end_array()
+        out.field_null("lastCommittedPoint")
+    }
+    if s.kind == DRAW {
+        out.field_bool("simulatePressure", false)
+        out.key("pressures")
+        out.begin_array()
+        for p in points { out.f64(std.f64.round(p.press * 1000.0) / 1000.0) }
+        out.end_array()
+    }
+    if s.kind == ARROW || s.kind == LINE {
+        write_bind(mut out, "startBinding", s.start)
+        write_bind(mut out, "endBinding", s.end)
+        if s.head0 == PLAIN { out.field_null("startArrowhead") } else { out.field_str("startArrowhead", HEAD_NAMES[s.head0]) }
+        if s.head1 == PLAIN { out.field_null("endArrowhead") } else { out.field_str("endArrowhead", HEAD_NAMES[s.head1]) }
+        if s.kind == ARROW { out.field_bool("elbowed", s.elbow) }
+    }
+    out.end_object()
+}
+
+priv fn write_tie(mut out: std.json.Writer, id: u32, kind: str) {
+    out.begin_object()
+    out.field_str("id", "s$id")
+    out.field_str("type", kind)
+    out.end_object()
+}
+
+priv fn World.write_words(w: World, mut out: std.json.Writer, s: Shape) {
+    let text = w.text_of(s.text)
+    let lines: Vec<u8> = []
+    let rows = w.rows(text, s.font, s.size, if s.fit { 0.0 } else { s.w + 0.01 })
+    for k in 0..rows.len() {
+        if k > 0 { lines.push('\n') }
+        lines.push_bytes(text[rows[k].from..rows[k].to])
+    }
+    out.field_str("text", words_of(lines))
+    out.field_str("originalText", words_of(text))
+    out.field_f64("fontSize", s.size)
+    out.field_u64("fontFamily", font_number(s.font))
+    out.field_str("textAlign", ALIGNS[s.align])
+    out.field_str("verticalAlign", VALIGNS[s.valign])
+    write_id(mut out, "containerId", s.inside)
+    out.field_bool("autoResize", s.fit)
+    out.field_f64("lineHeight", leading(s.font))
+}
+
+// ── Reading ──
+
+priv fn num_in(n: std.json.DocNode, key: str, other: f64) -> f64 {
+    if n.get(key) is .Some(v) { v.as_f64() ?? other } else { other }
+}
+
+priv fn text_in(n: std.json.DocNode, key: str) -> str {
+    if n.get(key) is .Some(v) { v.as_str() ?? "" } else { "" }
+}
+
+priv fn yes_in(n: std.json.DocNode, key: str, other: bool) -> bool {
+    if n.get(key) is .Some(v) { v.as_bool() ?? other } else { other }
+}
+
+/// Reads a file into new shapes. Says how many there are. `ids` learns which id each name got.
+priv fn World.read(mut w: World, root: std.json.DocNode) -> Vec<Shape> {
+    let out: Vec<Shape> = []
+    w.lost = 0
+    let ids: Map<str, u32> = Map.new<str, u32>()
+    let groups: Map<str, u32> = Map.new<str, u32>()
+    let .Some(list) = root.get("elements") else { return out }
+    // Names first, because shapes refer to later ones.
+    for k in 0..list.len() {
+        if list.at(k) is .Some(n) {
+            // Without a name, nothing can refer to it.
+            let name = text_in(n, "id")
+            if name != "" { ids.insert(name, k.to_u32() + 1) }
+        }
+    }
+    let labels: Vec<(u32, u32)> = []
+    let each = list.elems()
+    let k: u32 = 0
+    while each.next(list) is .Some(n) {
+        k += 1
+        if yes_in(n, "isDeleted", false) { continue }
+        let kind = text_in(n, "type")
+        let known = false
+        for name in KINDS { known = known || name == kind }
+        if kind == "magicframe" {
+            kind = "frame"
+            known = true
+        }
+        if !known { continue }
+        if out.len() + w.count >= MANY {
+            w.lost += 1
+            continue
+        }
+        let s = w.read_shape(n, place_in(KINDS, kind))
+        if (s.kind == ARROW || s.kind == LINE || s.kind == DRAW) && s.points.len == 0 {
+            // There was no room for its points.
+            w.lost += 1
+            continue
+        }
+        s.id = k
+        s.frame = ids.lookup(text_in(n, "frameId")) ?? 0
+        s.inside = ids.lookup(text_in(n, "containerId")) ?? 0
+        if s.inside != 0 { labels.push((s.inside, k)) }
+        s.start = read_bind(n, "startBinding", ids)
+        s.end = read_bind(n, "endBinding", ids)
+        if n.get("groupIds") is .Some(list_of) {
+            for g in 0..std.num.min(list_of.len(), 4) {
+                let name = if list_of.at(g) is .Some(v) { v.as_str() ?? "" } else { "" }
+                if !groups.contains(name) {
+                    groups.insert(name.clone(), w.next_group)
+                    w.next_group += 1
+                }
+                s.groups[g] = groups.lookup(name) ?? 0
+            }
+        }
+        out.push(s)
+    }
+    for l in labels {
+        for s in mut out {
+            if s.id == l.0 { s.label = l.1 }
+        }
+    }
+    out
+}
+
+priv fn read_bind(n: std.json.DocNode, key: str, ids: Map<str, u32>) -> Bind {
+    let b = Bind {}
+    if n.get(key) is .Some(v) {
+        b.to = ids.lookup(text_in(v, "elementId")) ?? 0
+        if v.get("fixedPoint") is .Some(p) {
+            if p.at(0) is .Some(x) { b.across = std.f64.clamp(x.as_f64() ?? 0.5, -1.0, 2.0).to_f32() }
+            if p.at(1) is .Some(y) { b.down = std.f64.clamp(y.as_f64() ?? 0.5, -1.0, 2.0).to_f32() }
+        }
+    }
+    b
+}
+
+/// A number from a file, or 0 when it is out of all bounds.
+priv fn sane(x: f64) -> f64 { if x > -10000000.0 && x < 10000000.0 { x } else { 0.0 } }
+
+priv fn World.read_shape(mut w: World, n: std.json.DocNode, kind: u8) -> Shape {
+    let s = Shape { kind }
+    s.x = sane(num_in(n, "x", 0.0))
+    s.y = sane(num_in(n, "y", 0.0))
+    s.w = std.f64.abs(sane(num_in(n, "width", 0.0)))
+    s.h = std.f64.abs(sane(num_in(n, "height", 0.0)))
+    s.angle = full_turn(sane(num_in(n, "angle", 0.0)))
+    s.stroke = colour_of(text_in(n, "strokeColor"))
+    s.back = colour_of(text_in(n, "backgroundColor"))
+    s.fill = place_in(FILLS, text_in(n, "fillStyle"))
+    s.thick = std.f64.clamp(num_in(n, "strokeWidth", 2.0), 0.1, 100.0)
+    s.dash = place_in(DASHES, text_in(n, "strokeStyle"))
+    s.rough = std.f64.clamp(num_in(n, "roughness", 1.0), 0.0, 2.0).to_u8()
+    s.opacity = std.f64.clamp(num_in(n, "opacity", 100.0), 0.0, 100.0).to_u8()
+    s.round = if n.get("roundness") is .Some(r) { r.is_object() } else { false }
+    s.seed = num_in(n, "seed", 1.0).to_u32()
+    s.locked = yes_in(n, "locked", false)
+    let link = text_in(n, "link")
+    if link.len() > 0 { s.link = w.keep_text(link) }
+    if kind == TEXT {
+        let text = text_in(n, "originalText")
+        if text.len() == 0 { text = text_in(n, "text") }
+        s.text = w.keep_text(text)
+        s.size = std.f64.clamp(num_in(n, "fontSize", 20.0), 1.0, 2000.0)
+        s.font = font_of(num_in(n, "fontFamily", 5.0).to_u64())
+        s.align = place_in(ALIGNS, text_in(n, "textAlign"))
+        s.valign = place_in(VALIGNS, text_in(n, "verticalAlign"))
+        s.fit = yes_in(n, "autoResize", true)
+        w.learn(s.font, text)
+    }
+    if kind == FRAME {
+        let name = text_in(n, "name")
+        s.text = w.keep_text(if name.len() > 0 { name } else { "Frame" })
+        s.round = true
+    }
+    if kind == IMAGE {
+        s.image = w.image_named(text_in(n, "fileId"), s.w, s.h)
+        if n.get("scale") is .Some(v) {
+            if v.at(0) is .Some(x) { s.flip_x = (x.as_f64() ?? 1.0) < 0.0 }
+            if v.at(1) is .Some(y) { s.flip_y = (y.as_f64() ?? 1.0) < 0.0 }
+        }
+    }
+    if kind == ARROW || kind == LINE {
+        s.head0 = place_head(text_in(n, "startArrowhead"))
+        s.head1 = place_head(text_in(n, "endArrowhead"))
+        s.elbow = yes_in(n, "elbowed", false)
+    }
+    if kind == ARROW || kind == LINE || kind == DRAW { w.read_points(n, mut s) }
+    s
+}
+
+priv fn place_head(name: str) -> u8 {
+    if name == "circle" || name == "circle_outline" { return DOT }
+    if name == "diamond_outline" { return KITE }
+    if name.starts_with("crowfoot") { return CROWFOOT }
+    place_in(HEAD_NAMES, name)
+}
+
+priv fn World.read_points(mut w: World, n: std.json.DocNode, mut s: Shape) {
+    let points: Vec<Point> = []
+    if n.get("points") is .Some(list) {
+        let each = list.elems()
+        while each.next(list) is .Some(p) {
+            let x = if p.at(0) is .Some(v) { sane(v.as_f64() ?? 0.0) } else { 0.0 }
+            let y = if p.at(1) is .Some(v) { sane(v.as_f64() ?? 0.0) } else { 0.0 }
+            points.push(pt(x, y))
+        }
+    }
+    if points.len() == 0 { points.push(pt(0.0, 0.0)) }
+    if s.kind != DRAW && points.len() == 1 { points.push(pt(1.0, 1.0)) }
+    if s.kind == DRAW {
+        // Without pressures, the speed of the hand tells them, as it does while drawing.
+        let felt = false
+        if !yes_in(n, "simulatePressure", true) && n.get("pressures") is .Some(list) {
+            let each = list.elems()
+            let k: u64 = 0
+            while each.next(list) is .Some(p) {
+                if k < points.len() { points[k].press = std.f64.clamp(p.as_f64() ?? 0.5, 0.0, 1.0) }
+                k += 1
+            }
+            felt = k > 0
+        }
+        if !felt {
+            points[0].press = 0.45
+            for k in 1..points.len() { points[k].press = next_point(points[k - 1], points[k], false, s.thick, 1.0).press }
+        }
+    }
+    let a = box_around(points)
+    if w.points_len + points.len() > 200000 { return }
+    s.points = Span { at: w.points_len.to_u32(), len: points.len().to_u32() }
+    for p in points {
+        w.points[w.points_len] = Dot { x: (p.x - a.x0).to_f32(), y: (p.y - a.y0).to_f32(), press: p.press.to_f32() }
+        w.points_len += 1
+    }
+    s.x += a.x0
+    s.y += a.y0
+    s.w = a.w()
+    s.h = a.h()
+    s.nw = s.w
+    s.nh = s.h
+}
+
+/// The number of an image, which is new when its name is.
+pub fn World.image_named(mut w: World, name: str, wide: f64, high: f64) -> u32 {
+    for i in 0..w.images_len {
+        if words_of(w.text_of(w.images[i].name)) == name { return i.to_u32() }
+    }
+    if w.images_len >= FILES { return 0 }
+    w.images[w.images_len] = Image { name: w.keep_text(name), w: wide, h: high }
+    w.images_len += 1
+    (w.images_len - 1).to_u32()
+}
+
+/// Opens a file in place of the drawing. Says whether it could be read.
+pub fn World.open(mut w: World, text: str) -> bool {
+    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => { return false } }
+    let root = doc.root()
+    let .Some(list) = root.get("elements") else { return false }
+    if !list.is_array() { return false }
+    w.count = 0
+    w.old_count = 0
+    w.points_len = 0
+    w.letters_len = 0
+    w.points_kept = 0
+    w.letters_kept = 0
+    w.images_len = 0
+    w.writing = 0
+    w.open_group = 0
+    w.hand.mode = IDLE
+    w.hand.down = false
+    w.sought = Span {}
+    w.styled = false
+    w.paper = 0xffffffff
+    w.pen.text = Span {}
+    w.pen.link = Span {}
+    w.pen.points = Span {}
+    let shapes = w.read(root)
+    if root.get("appState") is .Some(state) {
+        let paper = text_in(state, "viewBackgroundColor")
+        if paper.len() > 0 { w.paper = colour_of(paper) }
+        w.grid = yes_in(state, "gridModeEnabled", false)
+        if state.get("zoom") is .Some(z) {
+            w.camera.zoom = std.f64.clamp(num_in(z, "value", 1.0), 0.1, 30.0)
+            w.camera.x = -sane(num_in(state, "scrollX", 0.0))
+            w.camera.y = -sane(num_in(state, "scrollY", 0.0))
+        }
+    }
+    w.add_copies(shapes, 0.0, 0.0, false)
+    w.select_none()
+    w.settle_texts()
+    w.fresh()
+    w.unsaved = false
+    true
+}
+
+priv fn World.settle_texts(mut w: World) {
+    for i in 0..w.count {
+        if w.shapes[i].kind == TEXT && w.shapes[i].inside == 0 { w.fit_text(i) }
+    }
+    w.follow()
+}
+
+/// Adds shapes from the clipboard, with their middle here. Says whether there were any.
+pub fn World.paste(mut w: World, text: str, x: f64, y: f64) -> bool {
+    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => { return false } }
+    let root = doc.root()
+    let shapes = w.read(root)
+    if shapes.len() == 0 { return false }
+    let a = bounds(shapes[0])
+    for s in mut shapes {
+        a = a.with(bounds(s))
+        s.seed = w.seed()
+    }
+    w.set_tool(SELECT)
+    w.select_none()
+    w.add_copies(shapes, x - a.mx(), y - a.my(), false)
+    w.settle_texts()
+    let marked = w.with_parts()
+    w.enframe(marked)
+    let _ = w.commit()
+    true
+}
+
+/// Adds words from the clipboard as a text.
+pub fn World.paste_text(mut w: World, text: str, x: f64, y: f64) {
+    let s = w.new_shape(TEXT, between(x, y, x, y))
+    s.text = w.keep_text(text)
+    s.align = 0
+    w.learn(s.font, text)
+    let i = w.add(s)
+    if i == MANY { return }
+    w.fit_text(i)
+    let t = w.shapes[i]
+    t.x = x - t.w * 0.5
+    t.y = y - t.h * 0.5
+    w.shapes[i] = t
+    w.set_tool(SELECT)
+    w.select_none()
+    w.shapes[i].on = true
+    let _ = w.commit()
+}
+
+/// Adds an image that the page keeps under this name.
+pub fn World.insert_image(mut w: World, name: str, wide: f64, high: f64, x: f64, y: f64) {
+    // At most half as large as the window.
+    let most = std.f64.min(w.camera.w, w.camera.h) * 0.6 / w.camera.zoom
+    let k = std.f64.min(1.0, most / std.f64.max(std.f64.max(wide, high), 1.0))
+    let s = w.new_shape(IMAGE, Area { x0: x - wide * k * 0.5, y0: y - high * k * 0.5, x1: x + wide * k * 0.5, y1: y + high * k * 0.5 })
+    s.image = w.image_named(name, wide, high)
+    let i = w.add(s)
+    if i == MANY { return }
+    w.set_tool(SELECT)
+    w.select_none()
+    w.shapes[i].on = true
+    let _ = w.commit()
+}

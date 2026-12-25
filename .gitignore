@@ -1,0 +1,5 @@
+.blood/
+.beamline/
+site/
+.DS_Store
+checks/out/

@@ -1,0 +1,126 @@
+/// Orders that say what to draw. The page follows them on its canvas, and `svg.blood` writes them down as a file.
+///
+/// Each is one word that names it, and then its numbers.
+namespace scrawl
+
+pub const MOVE: u32 = 1
+pub const LINE_TO: u32 = 2
+pub const CURVE: u32 = 3
+pub const CLOSE: u32 = 4
+/// Fills the path so far with a colour, and starts a new one.
+pub const FILL: u32 = 5
+/// Draws the path so far with a pen: colour, width, dash and gap.
+pub const STROKE: u32 = 6
+/// Font, size, colour, left, baseline, and then the bytes of one line.
+pub const WRITE: u32 = 7
+/// Number, left, top, width, height, corners, and whether it is mirrored across and down.
+pub const PICTURE: u32 = 8
+/// Nothing that follows is drawn inside this box.
+pub const HOLE: u32 = 9
+/// A whole shape: its place, two words that name its look, its middle, angle and opacity.
+pub const PLAY: u32 = 10
+/// Only what is inside this box is drawn, until the next one.
+pub const CLIP: u32 = 11
+pub const UNCLIP: u32 = 12
+/// What follows is in the drawing's own measure: zoom, and the corner of the window.
+pub const CAMERA: u32 = 13
+
+pub struct Ink {
+    pub words: Vec<u32> = []
+}
+
+pub fn Ink.num(mut k: Ink, x: f64) { k.words.push(x.to_f32().to_bits()) }
+
+priv fn Ink.nums(mut k: Ink, op: u32, xs: [f64]) {
+    k.words.push(op)
+    for x in xs { k.num(x) }
+}
+
+pub fn Ink.move_to(mut k: Ink, x: f64, y: f64) { k.nums(MOVE, [x, y]) }
+pub fn Ink.line_to(mut k: Ink, x: f64, y: f64) { k.nums(LINE_TO, [x, y]) }
+pub fn Ink.curve(mut k: Ink, x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64) { k.nums(CURVE, [x1, y1, x2, y2, x, y]) }
+pub fn Ink.close(mut k: Ink) { k.words.push(CLOSE) }
+
+pub fn Ink.fill(mut k: Ink, colour: u32) {
+    k.words.push(FILL)
+    k.words.push(colour)
+}
+
+pub fn Ink.stroke(mut k: Ink, colour: u32, width: f64, dash: f64, gap: f64) {
+    k.words.push(STROKE)
+    k.words.push(colour)
+    k.num(width)
+    k.num(dash)
+    k.num(gap)
+}
+
+pub fn Ink.write(mut k: Ink, font: u32, size: f64, colour: u32, x: f64, y: f64, text: [u8]) {
+    k.words.push(WRITE)
+    k.words.push(font)
+    k.num(size)
+    k.words.push(colour)
+    k.num(x)
+    k.num(y)
+    k.words.push(text.len().to_u32())
+    let word: u32 = 0
+    for i in 0..text.len() {
+        word = word | (text[i].to_u32() << (i % 4 * 8).to_u32())
+        if i % 4 == 3 || i + 1 == text.len() {
+            k.words.push(word)
+            word = 0
+        }
+    }
+}
+
+pub fn Ink.area(mut k: Ink, op: u32, a: Area) { k.nums(op, [a.x0, a.y0, a.x1 - a.x0, a.y1 - a.y0]) }
+
+/// The outline of a path of straight lines.
+pub fn Ink.path(mut k: Ink, points: [Point], closed: bool) {
+    for i in 0..points.len() {
+        if i == 0 { k.move_to(points[i].x, points[i].y) } else { k.line_to(points[i].x, points[i].y) }
+    }
+    if closed { k.close() }
+}
+
+pub fn Ink.bends(mut k: Ink, bends: [Bend]) {
+    for i in 0..bends.len() {
+        let b = bends[i]
+        if i == 0 || distance(bends[i - 1].d, b.a) > 0.001 { k.move_to(b.a.x, b.a.y) }
+        if b.straight { k.line_to(b.d.x, b.d.y) } else { k.curve(b.b.x, b.b.y, b.c.x, b.c.y, b.d.x, b.d.y) }
+    }
+}
+
+pub fn Ink.box(mut k: Ink, a: Area, corner: f64) {
+    k.bends(cornered([pt(a.x0, a.y0), pt(a.x1, a.y0), pt(a.x1, a.y1), pt(a.x0, a.y1)], corner, true))
+    k.close()
+}
+
+pub fn Ink.round(mut k: Ink, x: f64, y: f64, rx: f64, ry: f64) { k.bends(ring(x, y, rx, ry)) }
+
+/// Four bends that make an ellipse.
+pub fn ring(x: f64, y: f64, rx: f64, ry: f64) -> Vec<Bend> {
+    let a = rx * 0.5523
+    let b = ry * 0.5523
+    [
+        Bend { a: pt(x, y - ry), b: pt(x + a, y - ry), c: pt(x + rx, y - b), d: pt(x + rx, y) }
+        Bend { a: pt(x + rx, y), b: pt(x + rx, y + b), c: pt(x + a, y + ry), d: pt(x, y + ry) }
+        Bend { a: pt(x, y + ry), b: pt(x - a, y + ry), c: pt(x - rx, y + b), d: pt(x - rx, y) }
+        Bend { a: pt(x - rx, y), b: pt(x - rx, y - b), c: pt(x - a, y - ry), d: pt(x, y - ry) }
+    ]
+}
+
+/// The same colour for a dark page: light and dark change places, and the hue stays.
+pub fn shade(colour: u32, dark: bool) -> u32 {
+    if !dark { return colour }
+    let r = 0.93 - 0.86 * ((colour >> 16) & 255).to_f64() / 255.0
+    let g = 0.93 - 0.86 * ((colour >> 8) & 255).to_f64() / 255.0
+    let b = 0.93 - 0.86 * (colour & 255).to_f64() / 255.0
+    (colour & 0xff000000) | (part(-0.574 * r + 1.43 * g + 0.144 * b) << 16) | (part(0.426 * r + 0.43 * g + 0.144 * b) << 8) | part(0.426 * r + 1.43 * g - 0.856 * b)
+}
+
+priv fn part(x: f64) -> u32 { std.f64.round(std.f64.clamp(x, 0.0, 1.0) * 255.0).to_u32() }
+
+/// The same colour, more see-through.
+pub fn faint(colour: u32, share: f64) -> u32 {
+    (colour & 0xffffff) | (((colour >> 24).to_f64() * share).to_u32() << 24)
+}

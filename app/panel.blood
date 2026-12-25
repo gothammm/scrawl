@@ -1,0 +1,282 @@
+/// What the panels, menus and buttons show.
+namespace scrawl
+
+/// Whether any of these kinds is selected, or is what the tool draws.
+priv fn World.kinds(w: World) -> [bool; 9] {
+    let out: [bool; 9] = [false; 9]
+    let any = false
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        let mine = s.on || s.id == w.writing
+        if s.inside != 0 && !mine {
+            // The words of a selected shape can be changed along with it.
+            for k in 0..w.count {
+                if w.shapes[k].on && w.shapes[k].label == s.id { mine = true }
+            }
+        }
+        if mine {
+            out[s.kind] = true
+            any = true
+        }
+    }
+    if !any && w.tool >= DRAWING && w.tool <= TOOL_FRAME { out[w.tool - DRAWING] = true }
+    out
+}
+
+/// The look that the panel shows: that of what is selected. Where selected shapes differ, a value is left out.
+struct Looks {
+    names: Vec<str> = []
+    values: Vec<str> = []
+    mixed: Vec<bool> = []
+    count: u64 = 0
+}
+
+priv fn Looks.take(mut l: Looks, name: str, value: str) {
+    for k in 0..l.names.len() {
+        if l.names[k] == name {
+            if l.values[k] != value { l.mixed[k] = true }
+            return
+        }
+    }
+    l.names.push(name.clone())
+    l.values.push(value.clone())
+    l.mixed.push(false)
+}
+
+priv fn short(x: f64) -> str {
+    let n = std.f64.round(x * 100.0) / 100.0
+    if n == std.f64.round(n) { "${n.to_i64()}" } else { "$n" }
+}
+
+priv fn Looks.shape(mut l: Looks, s: Shape, any: bool) {
+    l.count += 1
+    l.take("opacity", "${s.opacity}")
+    if any || s.kind != IMAGE { l.take("stroke", colour_name(s.stroke)) }
+    if any || (s.kind != TEXT && s.kind != ARROW && s.kind != IMAGE) {
+        l.take("back", colour_name(s.back))
+        l.take("fill", "${s.fill}")
+    }
+    if any || s.kind <= DRAW { l.take("thick", short(s.thick)) }
+    if any || s.kind <= LINE {
+        l.take("dash", "${s.dash}")
+        l.take("rough", "${s.rough}")
+    }
+    if any || s.kind != TEXT { l.take("round", if s.round { "1" } else { "0" }) }
+    if any || s.kind == ARROW { l.take("arrow-kind", if s.elbow { "2" } else if s.round { "1" } else { "0" }) }
+    if any || s.kind == ARROW || s.kind == LINE {
+        l.take("head0", "${s.head0}")
+        l.take("head1", "${s.head1}")
+    }
+    if any || s.kind == TEXT {
+        l.take("font", "${s.font}")
+        l.take("size", short(s.size))
+        l.take("align", "${s.align}")
+        l.take("valign", "${s.valign}")
+    }
+}
+
+/// Everything that the page's own parts show, as JSON.
+pub fn World.panel(mut w: World) -> str {
+    let kinds = w.kinds()
+    let marked = w.with_parts()
+    let looks = Looks {}
+    let chosen: u64 = 0
+    let locked = false
+    let grouped = false
+    let labelled = false
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if (marked[i] && (s.on || s.inside != 0)) || s.id == w.writing { looks.shape(s, false) }
+        if s.on {
+            chosen += 1
+            locked = locked || s.locked
+            grouped = grouped || w.group_of(s) != 0
+        }
+        labelled = labelled || ((marked[i] || s.id == w.writing) && s.inside != 0)
+    }
+    if looks.count == 0 { looks.shape(w.pen, true) }
+    let box = kinds[RECT] || kinds[DIAMOND] || kinds[ELLIPSE]
+    let lined = box || kinds[ARROW] || kinds[LINE]
+    let back = false
+    for k in 0..looks.names.len() {
+        if looks.names[k] == "back" { back = looks.values[k] != "transparent" || looks.mixed[k] }
+    }
+    let show: Vec<str> = []
+    let any = false
+    for k in kinds { any = any || k }
+    if lined || kinds[DRAW] || kinds[TEXT] { show.push("stroke") }
+    if box || kinds[LINE] || kinds[DRAW] { show.push("back") }
+    if (box || kinds[LINE] || kinds[DRAW]) && back { show.push("fill") }
+    if lined || kinds[DRAW] { show.push("thick") }
+    if lined {
+        show.push("dash")
+        show.push("rough")
+    }
+    if kinds[RECT] || kinds[DIAMOND] || kinds[LINE] || kinds[IMAGE] { show.push("round") }
+    if kinds[ARROW] { show.push("arrow-kind") }
+    if kinds[ARROW] { show.push("heads") }
+    if kinds[TEXT] { show.push("text") }
+    if labelled { show.push("valign") }
+    if any && !(kinds[FRAME] && !lined && !kinds[TEXT] && !kinds[IMAGE] && !kinds[DRAW]) { show.push("opacity") }
+    if chosen > 0 { show.push("chosen") }
+    if chosen == 1 { show.push("one") }
+    if chosen > 1 { show.push("many") }
+    if chosen > 2 { show.push("several") }
+    if grouped { show.push("grouped") }
+    show.push(if locked { "locked" } else { "unlocked" })
+    if chosen == 0 { show.push("nothing") }
+    if w.styled { show.push("styled") }
+    if show.len() > 0 && (any || chosen > 0) && !w.view_only { show.push("panel") }
+    let hidden_locks = false
+    for i in 0..w.count { hidden_locks = hidden_locks || w.shapes[i].locked }
+    if hidden_locks { show.push("some-locked") }
+
+    let tools: [str; 15] = ["select", "hand", "rectangle", "diamond", "ellipse", "arrow", "line", "pen", "text", "image", "frame", "eraser", "laser", "lasso", "picker"]
+    let on: Vec<str> = [tools[w.tool].clone()]
+    if w.keep { on.push("keep") }
+    if w.grid { on.push("grid") }
+    if w.snap { on.push("snap") }
+    if w.dark { on.push("dark") }
+    if w.zen { on.push("zen") }
+    if w.view_only { on.push("view") }
+    if locked { on.push("lock") }
+    on.push("paper:${colour_name(w.paper)}")
+    for k in 0..looks.names.len() {
+        if !looks.mixed[k] { on.push("${looks.names[k]}:${looks.values[k]}") }
+    }
+
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.key("show")
+    out.begin_array()
+    for s in show { out.str(s) }
+    out.end_array()
+    out.key("on")
+    out.begin_array()
+    for s in on { out.str(s) }
+    out.end_array()
+    out.key("off")
+    out.begin_array()
+    if w.undo_to == w.undo_from { out.str("undo") }
+    if w.redo_to == w.undo_to { out.str("redo") }
+    out.end_array()
+    out.key("values")
+    out.begin_object()
+    for k in 0..looks.names.len() { out.field_str(looks.names[k], if looks.mixed[k] { "" } else { looks.values[k] }) }
+    out.field_str("paper", colour_name(w.paper))
+    out.field_str("zoom", "${std.f64.round(w.camera.zoom * 100.0).to_i64()}%")
+    out.end_object()
+    out.field_u64("count", w.count)
+    out.field_u64("chosen", chosen)
+    out.field_bool("full", w.is_full())
+    out.field_u64("lost", w.lost)
+    let f = w.handles()
+    if f.any {
+        out.key("box")
+        out.begin_array()
+        for x in [f.cx - f.w * 0.5, f.cy - f.h * 0.5, f.w, f.h, f.angle * 180.0 / std.f64.PI] { out.f64(std.f64.round(x * 10.0) / 10.0) }
+        out.end_array()
+    }
+    out.field_str("back", colour_name(shade(w.paper, w.dark)))
+    out.field_u64("found", w.found)
+    out.field_u64("finds", w.finds)
+    out.end_object()
+    w.stale_panel = false
+    out.finish()
+}
+
+/// Where and how the page has to show the words that are being written, as JSON.
+pub fn World.pose(mut w: World) -> str {
+    let i = w.find(w.writing)
+    if i == MANY { return "null" }
+    let s = w.shapes[i]
+    let h = w.find(s.inside)
+    let wide = s.w
+    if h < MANY && w.shapes[h].kind <= ELLIPSE { wide = inner(w.shapes[h]).0 }
+    let x = s.x + s.w * 0.5
+    let y = s.y + s.h * 0.5
+    if h < MANY && w.shapes[h].kind <= ELLIPSE {
+        // The box for writing is as wide as the shape allows.
+        let dx = (wide - s.w) * (0.5 - s.align.to_f64() * 0.5)
+        let q = turned(dx, 0.0, 0.0, 0.0, s.angle)
+        x += q.0
+        y += q.1
+    }
+    let z = w.camera.zoom
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_f64("x", (x - w.camera.x) * z)
+    out.field_f64("y", (y - w.camera.y) * z)
+    out.field_f64("w", wide)
+    out.field_f64("h", s.h)
+    out.field_f64("angle", s.angle)
+    out.field_f64("zoom", z)
+    out.field_f64("size", s.size)
+    out.field_f64("leading", leading(s.font))
+    out.field_u64("font", s.font.to_u64())
+    out.field_str("colour", colour_name(shade(s.stroke, w.dark)))
+    out.field_f64("opacity", s.opacity.to_f64() / 100.0)
+    out.field_u64("align", s.align.to_u64())
+    out.field_bool("wraps", !s.fit)
+    out.field_str("text", std.text.from_utf8_lossy(w.text_of(s.text)))
+    out.end_object()
+    out.finish()
+}
+
+/// All commands, for the list of them, the help and the tips on buttons, as JSON.
+pub fn command_list() -> str {
+    let out = std.json.Writer.new()
+    out.begin_array()
+    for c in commands() {
+        out.begin_object()
+        out.field_str("id", c.id)
+        out.field_str("keys", c.keys)
+        out.field_str("name", c.name)
+        out.field_str("part", c.part)
+        out.end_object()
+    }
+    out.end_array()
+    out.finish()
+}
+
+// ── Finding words ──
+
+priv fn small(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+priv fn holds_text(text: Vec<u8>, part: [u8]) -> bool {
+    if part.len() == 0 || text.len() < part.len() { return false }
+    for at in 0..text.len() - part.len() + 1 {
+        let same = true
+        for k in 0..part.len() {
+            if small(text[at + k]) != small(part[k]) {
+                same = false
+                break
+            }
+        }
+        if same { return true }
+    }
+    false
+}
+
+/// Selects the next shape with these words, or the one before with a step of -1, and shows it.
+pub fn World.seek(mut w: World, part: [u8], step: i32) {
+    let hits: Vec<u64> = []
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if (s.kind == TEXT || s.kind == FRAME) && holds_text(w.text_of(s.text), part) { hits.push(i) }
+    }
+    w.finds = hits.len()
+    w.stale_panel = true
+    w.select_none()
+    if w.finds == 0 {
+        w.found = 0
+        return
+    }
+    let n = w.finds.to_i64()
+    w.found = if step == 0 || w.found == 0 { 1 } else { ((w.found.to_i64() - 1 + step.to_i64() + n) % n + 1).to_u64() }
+    let i = hits[w.found - 1]
+    let h = w.find(w.shapes[i].inside)
+    if h < MANY { i = h }
+    w.shapes[i].on = true
+    w.show(bounds(w.shapes[i]))
+}

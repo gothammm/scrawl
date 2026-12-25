@@ -1,0 +1,198 @@
+/// What each shape looks like.
+namespace scrawl
+
+pub fn seen(colour: u32) -> bool { colour >> 24 > 0 }
+
+/// Whether a line comes back to where it began.
+pub fn World.is_loop(w: World, s: Shape) -> bool {
+    if (s.kind != LINE && s.kind != DRAW) || s.points.len < 4 { return false }
+    let a = w.points[s.points.at.to_u64()]
+    let b = w.points[(s.points.at + s.points.len - 1).to_u64()]
+    let slack = if s.kind == DRAW { 8.0 } else { 0.5 }
+    std.f64.hypot((a.x - b.x).to_f64(), (a.y - b.y).to_f64()) <= slack
+}
+
+priv fn corner_of(s: Shape) -> f64 { if s.round { std.f64.min(std.f64.min(s.w, s.h) * 0.25, 32.0) } else { 0.0 } }
+
+/// The outline of a shape, or the way that a line goes, about its middle.
+pub fn World.track(w: World, s: Shape) -> Vec<Bend> {
+    let x = s.w * 0.5
+    let y = s.h * 0.5
+    if s.kind == ELLIPSE { return ring(0.0, 0.0, x, y) }
+    if s.kind == DIAMOND { return cornered([pt(0.0, -y), pt(x, 0.0), pt(0.0, y), pt(-x, 0.0)], corner_of(s), true) }
+    if s.kind == ARROW || s.kind == LINE || s.kind == DRAW {
+        let points: Vec<Point> = []
+        for p in w.points_of(s) { points.push(Point { x: p.x - x, y: p.y - y, press: p.press }) }
+        if s.elbow && s.kind == ARROW { return cornered(points, if s.round { 16.0 } else { 0.0 }, false) }
+        if s.kind == DRAW || s.round && points.len() > 2 { return through(points) }
+        return cornered(points, 0.0, false)
+    }
+    cornered([pt(-x, -y), pt(x, -y), pt(x, y), pt(-x, y)], if s.kind == RECT { corner_of(s) } else { 0.0 }, true)
+}
+
+/// Draws a shape about its middle.
+pub fn World.ink_shape(mut w: World, mut ink: Ink, s: Shape, dark: bool) {
+    let line = shade(s.stroke, dark)
+    if s.kind == TEXT {
+        w.ink_text(mut ink, s, line)
+        return
+    }
+    if s.kind == IMAGE {
+        ink.area(PICTURE, Area { x0: -s.w * 0.5, y0: -s.h * 0.5, x1: s.w * 0.5, y1: s.h * 0.5 })
+        ink.num(if s.round { std.f64.min(std.f64.min(s.w, s.h) * 0.25, 32.0) } else { 0.0 })
+        ink.words.push(s.image)
+        ink.words.push((if s.flip_x { 1 } else { 0 }) + (if s.flip_y { 2 } else { 0 }))
+        return
+    }
+    let track = w.track(s)
+    let large = std.f64.max(s.w, s.h)
+    let level = s.rough.to_f64()
+    // Small shapes stay readable.
+    if large < 20.0 && s.kind != ARROW && s.kind != LINE { level = level / (if large < 10.0 { 3.0 } else { 2.0 }) }
+    let k = sketch(s.seed, level, s.dash == 0)
+    let looped = w.is_loop(s)
+    let filled = seen(s.back) && (s.kind <= ELLIPSE || looped)
+    if filled {
+        let back = shade(s.back, dark)
+        if s.fill == SOLID {
+            ink.bends(track)
+            ink.close()
+            ink.fill(back)
+        } else {
+            let shape = flat(track)
+            let gap = s.thick * 4.0
+            let pen = sketch(s.seed, level, true)
+            pen.hatch(mut ink, shape, -0.7156, gap, s.fill == ZIGZAG)
+            if s.fill == CROSSED { pen.hatch(mut ink, shape, 0.8552, gap, false) }
+            ink.stroke(back, s.thick * 0.5, 0.0, 0.0)
+        }
+    }
+    if !seen(s.stroke) { return }
+    if s.kind == DRAW {
+        let points = w.points_of(s)
+        for p in mut points {
+            p.x -= s.w * 0.5
+            p.y -= s.h * 0.5
+        }
+        ink_pen(mut ink, points, s.thick)
+        ink.fill(line)
+        return
+    }
+    let wide = if s.dash == 0 { s.thick } else { s.thick + 0.5 }
+    let dash = if s.dash == 0 { 0.0 } else if s.dash == 1 { 8.0 } else { 1.5 }
+    let gap = if s.dash == 0 { 0.0 } else if s.dash == 1 { 8.0 + s.thick } else { 6.0 + s.thick }
+    if s.kind == ARROW || s.kind == LINE {
+        let t = w.find(s.label)
+        if t < MANY {
+            // The line leaves room for its words.
+            let words = w.shapes[t]
+            let middle = turned(words.x + words.w * 0.5, words.y + words.h * 0.5, s.x + s.w * 0.5, s.y + s.h * 0.5, -s.angle)
+            let x = middle.0 - s.x - s.w * 0.5
+            let y = middle.1 - s.y - s.h * 0.5
+            ink.area(HOLE, Area { x0: x - words.w * 0.5 - 4.0, y0: y - words.h * 0.5 - 2.0, x1: x + words.w * 0.5 + 4.0, y1: y + words.h * 0.5 + 2.0 })
+        }
+    }
+    if s.kind == ELLIPSE { k.ellipse(mut ink, s.w * 0.5, s.h * 0.5) } else { k.bends(mut ink, track) }
+    if level <= 0.0 && (s.kind <= DIAMOND || looped) { ink.close() }
+    ink.stroke(line, wide, dash, gap)
+    if s.kind == ARROW || s.kind == LINE {
+        let path = flat(track)
+        w.ink_head(mut ink, mut k, path, s.head1, s, line, dark)
+        path.reverse()
+        w.ink_head(mut ink, mut k, path, s.head0, s, line, dark)
+    }
+}
+
+/// Draws one end of an arrow, where `path` ends.
+priv fn World.ink_head(w: World, mut ink: Ink, mut k: Sketch, path: Vec<Point>, head: u8, s: Shape, line: u32, dark: bool) {
+    if head == PLAIN || path.len() < 2 { return }
+    let long = length_of(path)
+    let wish = (if head == POINTED { 22.0 } else if head == CROWFOOT { 16.0 } else { 14.0 }) + s.thick * 1.5
+    let size = std.f64.min(wish, long * 0.5)
+    let tip = path[path.len() - 1]
+    let back = along(path, long - size)
+    let away = distance(tip, back)
+    if away < 0.01 { return }
+    let ux = (tip.x - back.x) / away
+    let uy = (tip.y - back.y) / away
+    // A place that far behind the tip, and that far to the side.
+    let half = size * (if head == POINTED { 0.42 } else if head == BAR { 0.6 } else if head == CROWFOOT { 0.55 } else { 0.5 })
+    let left = pt(tip.x - ux * size - uy * half, tip.y - uy * size + ux * half)
+    let right = pt(tip.x - ux * size + uy * half, tip.y - uy * size - ux * half)
+    let paper = shade(w.paper, dark)
+    if head == POINTED {
+        k.line(mut ink, left, tip)
+        k.line(mut ink, right, tip)
+    } else if head == BAR {
+        k.line(mut ink, pt(tip.x - uy * half, tip.y + ux * half), pt(tip.x + uy * half, tip.y - ux * half))
+    } else if head == CROWFOOT {
+        let root = pt(tip.x - ux * size, tip.y - uy * size)
+        k.line(mut ink, root, pt(tip.x - uy * half, tip.y + ux * half))
+        k.line(mut ink, root, pt(tip.x + uy * half, tip.y - ux * half))
+    } else if head == DOT {
+        ink.round(tip.x - ux * half * 0.7, tip.y - uy * half * 0.7, half * 0.7, half * 0.7)
+        ink.fill(line)
+        return
+    } else {
+        let points: Vec<Point> = [tip, left, right]
+        if head == KITE {
+            let middle = pt(tip.x - ux * size * 0.5, tip.y - uy * size * 0.5)
+            points = [tip, pt(middle.x - uy * half * 0.7, middle.y + ux * half * 0.7), pt(tip.x - ux * size, tip.y - uy * size), pt(middle.x + uy * half * 0.7, middle.y - ux * half * 0.7)]
+        }
+        ink.path(points, true)
+        ink.fill(if head == HOLLOW { paper } else { line })
+        k.path(mut ink, points, true)
+    }
+    ink.stroke(line, s.thick, 0.0, 0.0)
+}
+
+/// Names what a shape looks like: the same for any two that look the same, wherever they are.
+pub fn World.look_of(mut w: World, s: Shape) -> (u32, u32) {
+    let h: u64 = 1469598103934665603
+    let words: Vec<u64> = [
+        s.kind.to_u64(), s.w.to_bits(), s.h.to_bits(), s.stroke.to_u64(), s.back.to_u64(), s.fill.to_u64(), s.thick.to_bits(),
+        s.dash.to_u64(), s.rough.to_u64(), s.seed.to_u64(), s.image.to_u64(), if w.dark { 1 } else { 0 },
+        (if s.round { 1 } else { 0 }) + (if s.flip_x { 2 } else { 0 }) + (if s.flip_y { 4 } else { 0 }) + (if s.elbow { 8 } else { 0 }) + (if s.fit { 16 } else { 0 }),
+    ]
+    if s.kind == TEXT {
+        words.push(s.font.to_u64())
+        words.push(s.align.to_u64())
+        words.push(s.size.to_bits())
+        words.push(w.learned.to_u64())
+        for k in 0..s.text.len.to_u64() { words.push(w.letters[s.text.at.to_u64() + k].to_u64()) }
+    }
+    if s.kind == ARROW || s.kind == LINE || s.kind == DRAW {
+        words.push(s.head0.to_u64() * 256 + s.head1.to_u64())
+        words.push(w.paper.to_u64())
+        for k in 0..s.points.len.to_u64() {
+            let p = w.points[s.points.at.to_u64() + k]
+            words.push((p.x.to_bits().to_u64() << 32) | p.y.to_bits().to_u64())
+            words.push(p.press.to_bits().to_u64())
+        }
+        let t = w.find(s.label)
+        if t < MANY {
+            let l = w.shapes[t]
+            words.push((l.x - s.x).to_bits())
+            words.push((l.y - s.y).to_bits())
+            words.push(l.w.to_bits())
+            words.push(l.h.to_bits())
+        }
+    }
+    for x in words {
+        h = (h ^ x).wrapping_mul(1099511628211)
+        h = h ^ (h >> 29)
+    }
+    ((h & 0xffffffff).to_u32(), ((h >> 32) & 0x1fffff).to_u32())
+}
+
+/// The area that a shape covers when it is turned.
+pub fn bounds(s: Shape) -> Area {
+    if s.angle == 0.0 { return Area { x0: s.x, y0: s.y, x1: s.x + s.w, y1: s.y + s.h } }
+    let c = std.f64.abs(std.f64.cos(s.angle))
+    let d = std.f64.abs(std.f64.sin(s.angle))
+    let x = (s.w * c + s.h * d) * 0.5
+    let y = (s.w * d + s.h * c) * 0.5
+    let mx = s.x + s.w * 0.5
+    let my = s.y + s.h * 0.5
+    Area { x0: mx - x, y0: my - y, x1: mx + x, y1: my + y }
+}

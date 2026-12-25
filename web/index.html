@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Scrawl</title>
+<meta name="description" content="A whiteboard for quick, hand-drawn sketches and diagrams. Everything stays on your device.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Scrawl">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preload" href="fonts/plain-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/script-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="page.js"></script>
+</head>
+<body>
+<div id="icons" hidden></div>
+<main id="board" aria-label="Drawing">
+  <canvas id="scene"></canvas>
+  <canvas id="over"></canvas>
+  <textarea id="words" hidden aria-label="Text" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+</main>
+
+<section id="welcome" hidden>
+  <h1>Scrawl</h1>
+  <p>Drawings stay on this device.</p>
+  <ul>
+    <li><button data-page="open"><i data-icon="folder-open"></i>Open file<kbd>Ctrl+O</kbd></button></li>
+    <li><button data-page="drawings"><i data-icon="files"></i>My drawings</button></li>
+  </ul>
+</section>
+
+<header id="top" class="chrome">
+  <div class="group" id="corner">
+    <button class="icon" id="menu-button" aria-haspopup="menu" aria-expanded="false" aria-controls="main-menu" title="Menu"><i data-icon="menu"></i></button>
+    <button id="name" title="Rename this drawing"></button>
+    <span id="state" role="status"></span>
+  </div>
+  <div class="group" id="tools" role="toolbar" aria-label="Tools"></div>
+  <div class="group" id="share">
+    <button class="icon wide-only" data-page="library" title="Library" aria-pressed="false" id="library-button"><i data-icon="library"></i></button>
+    <button class="main" data-page="export" title="Export image"><i data-icon="download"></i><span class="wide-only">Export</span></button>
+  </div>
+</header>
+
+<aside id="panel" class="chrome" aria-label="Style" hidden></aside>
+
+<footer id="bottom" class="chrome">
+  <div class="group">
+    <button class="icon" data-do="zoom-out"><i data-icon="minus"></i></button>
+    <button id="zoom" data-do="zoom-reset"></button>
+    <button class="icon" data-do="zoom-in"><i data-icon="plus"></i></button>
+    <button class="icon" data-do="zoom-fit"><i data-icon="maximize"></i></button>
+  </div>
+  <div class="group">
+    <button class="icon" data-do="undo"><i data-icon="undo-2"></i></button>
+    <button class="icon" data-do="redo"><i data-icon="redo-2"></i></button>
+  </div>
+  <div class="group narrow-only">
+    <button class="icon" id="style-button" aria-pressed="false" title="Style"><i data-icon="palette"></i></button>
+  </div>
+  <span id="size" class="wide-only"></span>
+</footer>
+<button id="leave-zen" class="chrome-only" data-do="zen" hidden>Leave zen mode</button>
+<button id="leave-view" class="main" data-do="view" hidden><i data-icon="pencil"></i>Edit</button>
+
+<nav id="main-menu" class="menu" role="menu" hidden></nav>
+<nav id="more-menu" class="menu" role="menu" hidden></nav>
+<nav id="context" class="menu" role="menu" hidden></nav>
+
+<aside id="library" class="chrome" aria-label="Library" hidden>
+  <header><h2>Library</h2><button class="icon" data-page="library" title="Close"><i data-icon="x"></i></button></header>
+  <p id="library-empty">Select shapes to add them here.</p>
+  <button id="library-add" class="line"><i data-icon="plus"></i>Add selection</button>
+  <div id="library-items"></div>
+  <footer><button class="quiet" id="library-load">Load file</button><button class="quiet" id="library-save">Save file</button></footer>
+</aside>
+
+<form id="find" class="chrome" role="search" hidden>
+  <i data-icon="search"></i><input id="find-text" type="search" placeholder="Find text" aria-label="Find text" autocomplete="off">
+  <span id="find-count"></span>
+  <button type="button" class="icon" id="find-back" title="Previous"><i data-icon="chevron-up"></i></button>
+  <button class="icon" title="Next"><i data-icon="chevron-down"></i></button>
+  <button type="button" class="icon" id="find-close" title="Close"><i data-icon="x"></i></button>
+</form>
+
+<dialog id="export-dialog" aria-labelledby="export-title">
+  <header><h2 id="export-title" tabindex="-1" autofocus>Export image</h2><button class="icon" data-close title="Close"><i data-icon="x"></i></button></header>
+  <div id="export-body">
+    <div id="export-view"></div>
+    <div id="export-choices">
+      <label id="export-chosen-row"><span>Selection only</span><input type="checkbox" id="export-chosen"></label>
+      <label><span>Background</span><input type="checkbox" id="export-paper" checked></label>
+      <label><span>Dark mode</span><input type="checkbox" id="export-dark"></label>
+      <label><span>Include editable drawing</span><input type="checkbox" id="export-within" checked></label>
+      <fieldset id="export-scale"><legend>Size<small id="export-size"></small></legend>
+        <label><input type="radio" name="scale" value="1"><span>1×</span></label>
+        <label><input type="radio" name="scale" value="2" checked><span>2×</span></label>
+        <label><input type="radio" name="scale" value="3"><span>3×</span></label>
+      </fieldset>
+      <div class="row"><button class="main" id="export-png">Download PNG</button><button class="line" id="export-svg">SVG</button><button class="line" id="export-copy">Copy</button></div>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="drawings-dialog" aria-labelledby="drawings-title">
+  <header><h2 id="drawings-title" tabindex="-1" autofocus>My drawings</h2><button class="main" id="drawing-new"><i data-icon="plus"></i>New</button><button class="icon" data-close title="Close"><i data-icon="x"></i></button></header>
+  <div id="drawing-list"></div>
+</dialog>
+
+<dialog id="help-dialog" aria-labelledby="help-title">
+  <header><h2 id="help-title" tabindex="-1" autofocus>Shortcuts</h2><button class="icon" data-close title="Close"><i data-icon="x"></i></button></header>
+  <div id="help-scroll"><div id="help-list"></div></div>
+</dialog>
+
+<dialog id="palette-dialog" aria-label="Commands">
+  <input id="palette-text" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" placeholder="Search commands" autocomplete="off" spellcheck="false">
+  <ul id="palette-list" role="listbox"></ul>
+</dialog>
+
+<dialog id="question" aria-labelledby="question-title">
+  <form method="dialog">
+    <h2 id="question-title"></h2>
+    <p id="question-text"></p>
+    <input id="question-input" autocomplete="off" aria-labelledby="question-title">
+    <div class="row end"><button value="no" class="line" type="button" id="question-no">Cancel</button><button value="yes" class="main" id="question-yes"></button></div>
+  </form>
+</dialog>
+
+<div id="colours" class="menu" hidden></div>
+<div id="note" popover="manual" role="status" aria-live="polite" hidden></div>
+<input type="file" id="pick-file" accept=".excalidraw,.scrawl,.json,.excalidrawlib,.png,.svg,application/json,image/png,image/svg+xml" hidden>
+<input type="file" id="pick-image" accept="image/*" multiple hidden>
+<div id="problem" role="alert" hidden></div>
+<noscript>Scrawl needs JavaScript and WebAssembly.</noscript>
+</body>
+</html>
