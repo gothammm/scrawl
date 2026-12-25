@@ -47,7 +47,7 @@ The connection to shared boards is encrypted by Blood's own TLS, which its autho
 
 ## Themes
 
-A theme sets how shapes look from then on, in all drawings: sketch, simple, neat, blueprint, pastel, marker or chalk. Choose it in the menu, with `scrawl theme NAME`, or let an agent name it. Each looks right in light and in dark mode.
+A theme sets how shapes look: sketch, simple, neat, blueprint, pastel, marker or chalk. In the menu it changes the whole drawing, or only what is selected, and what you draw from then on, in all drawings. It keeps the colours that are there unless you say otherwise, and can also be only for new shapes. For new shapes you can choose it as well with `scrawl theme NAME`, or let an agent name it. Each looks right in light and in dark mode.
 
 ## Files
 

@@ -122,7 +122,14 @@ export function buildUi(app) {
       if (item === null) { menu.append(el("hr")); continue; }
       if (item === "themes") {
         const all = app.commands.filter((c) => c.id.startsWith("theme:"));
-        menu.append(el("h3", {}, "Theme for all you draw"), el("div", { class: "themes" }, ...all.map((c) => el("button", { "data-do": c.id, title: c.about, class: `font-${c.font}`, style: `--line:${c.stroke};--back:${c.back};--night-line:${c["night-stroke"]};--night-back:${c["night-back"]};--thick:${c.thick}px;--round:${c.round ? 6 : 0}px` }, el("span", {}, "Aa"), c.id.slice(6)))));
+        menu.append(el("div", { class: "looks" },
+          el("h3", {}, "Theme"),
+          el("div", { class: "either", role: "group", "aria-label": "Apply a theme to" },
+            el("button", { "data-do": "theme-for:all" }, el("span", { "data-show": "nothing" }, "Whole drawing"), el("span", { "data-show": "chosen" }, "Selected shapes")),
+            el("button", { "data-do": "theme-for:new" }, "New shapes")),
+          el("button", { class: "item", role: "menuitemcheckbox", "data-do": "theme-keep" }, icon("palette"), "Keep the colours", el("span", { class: "tick" }, icon("check"))),
+          el("p", { class: "everyone" }, "Everyone on this board sees the change."),
+          el("div", { class: "themes" }, ...all.map((c) => el("button", { "data-do": c.id, title: c.about, class: `font-${c.font}`, style: `--line:${c.stroke};--back:${c.back};--night-line:${c["night-stroke"]};--night-back:${c["night-back"]};--thick:${c.thick}px;--round:${c.round ? 6 : 0}px` }, el("span", {}, "Aa"), c.id.slice(6))))));
         continue;
       }
       if (item === "paper") {
@@ -208,7 +215,8 @@ export function buildUi(app) {
     if (b.dataset.do) {
       const menu = b.closest(".menu");
       app.act(b.dataset.do);
-      if (menu && !b.classList.contains("swatch")) closeMenus();
+      // Several themes can be tried one after the other.
+      if (menu && !b.classList.contains("swatch") && !b.closest(".looks")) closeMenus();
     } else if (b.dataset.page) { closeMenus(); b.closest("dialog")?.close(); app.page(b.dataset.page); }
     else if (b.dataset.colour) openColours(b.dataset.colour, b);
     else if (b.dataset.heads) openHeads(b.dataset.heads, b);
@@ -230,7 +238,7 @@ export function buildUi(app) {
   // ── Showing how things stand ──
   function show(p) {
     const on = new Set(p.on), off = new Set(p.off), shown = new Set(p.show);
-    const toggles = new Set(["grid", "snap", "dark", "zen", "view", "keep", "lock", ...TOOLS.map((t) => t[0]), ...MORE.filter(Boolean).map((t) => t[0])]);
+    const toggles = new Set(["grid", "snap", "dark", "zen", "view", "keep", "theme-keep", "lock", ...TOOLS.map((t) => t[0]), ...MORE.filter(Boolean).map((t) => t[0])]);
     for (const b of document.querySelectorAll("[data-do]")) {
       const id = b.dataset.do;
       if (toggles.has(id) || id.includes(":")) b.setAttribute(b.getAttribute("role") === "menuitemcheckbox" ? "aria-checked" : "aria-pressed", String(on.has(id)));
