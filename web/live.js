@@ -52,7 +52,7 @@ export function buildLive(app) {
     if (!text) return;
     b.saying = true;
     ask(b.c.secret, "POST", "/here", { body: text, type: JSON_TYPE, signal: AbortSignal.timeout?.(10000) })
-      .catch(() => { b.silent = Date.now() + 3000; }).finally(() => { b.saying = false; if (b === now) app.wake(); });
+      .catch(() => { b.silent = Date.now() + 3000; if (b === now) tool.greet(); }).finally(() => { b.saying = false; if (b === now) app.wake(); });
   }
   function hear(text) {
     tool.pass(performance.now()); tool.hereIn(text); app.wake();

@@ -152,6 +152,10 @@ priv fn share_at(mut p: Page, url: str) needs { Room } fails { Broken } {
     p.press("[data-do='theme-for:all']")?
     p.key("Escape")?
 
+    // Firefox waits for the first of it, and the next sign of life is 20 seconds away.
+    let soon = p.get<bool>("fetch('/api/board/events',{headers:{authorization:'Bearer '+location.pathname.slice(3)}}).then(r=>{const all=r.body.getReader();return Promise.race([all.read().then(r=>!r.done),new Promise(r=>setTimeout(r,5000,false))]).finally(()=>all.cancel())})")?
+    p.ok("whoever listens hears something at once", soon)
+
     let b = p.someone_else(edit)?
     let r = try two(mut p, mut b)
     if r is .Ok(_) { r = try agent(mut p, mut b) }
@@ -473,6 +477,18 @@ priv fn apart(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     b.has("b goes on", 3)?
 }
 
+/// The first message of a page about itself gets lost, and it still meets the others soon.
+priv fn unheard(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
+    let _ = b.cmd("Page.addScriptToEvaluateOnNewDocument", "{\"source\":${quote("(()=>{const f=window.fetch;let lost=false;window.fetch=(u,o)=>!lost&&String(u).endsWith('/here')?(lost=true,Promise.reject(new TypeError('lost'))):f(u,o)})()")}}")?
+    b.run("location.reload()")?
+    b.state_is("b is there again", "Shared")?
+    b.meets("Guest can edit")?
+    // Without asking again, it would hear of them only when they say that they are still there, after 20 seconds.
+    let soon = b.get<bool>("performance.now()<15000")?
+    b.ok("it does not wait for the others", soon)
+    a.meets("Ben can edit")?
+}
+
 priv fn whole_again(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     // b was opened with an older version, which it learns when it is connected again.
     b.run("(f=>{window.fetch=(u,o)=>u==='/api/build'?Promise.resolve(new Response('0123456789')):f(u,o)})(window.fetch)")?
@@ -484,4 +500,5 @@ priv fn whole_again(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     b.until("b is told of the new version", "document.getElementById('note').textContent.includes('new version')&&!!document.querySelector('#note button')")?
     a.has("a has all of it", 4)?
     alike(mut a, mut b, "the same after the break")?
+    unheard(mut a, mut b)?
 }
