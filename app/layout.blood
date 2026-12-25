@@ -1,0 +1,273 @@
+/// Puts connected shapes in rows, so that arrows lead one way and cross as little as is easy to get.
+namespace scrawl
+
+/// How far apart shapes are along the arrows, and beside each other.
+const ALONG: f64 = 90.0
+const BESIDE: f64 = 50.0
+
+priv struct Node {
+    id: u32
+    /// Its size along the arrows and beside them.
+    long: f64
+    wide: f64
+    row: u64 = 0
+    /// Where it goes: the start along the arrows, and the middle beside them.
+    at: f64 = 0.0
+    side: f64 = 0.0
+    tied: bool = false
+    /// Which nodes come before and after it.
+    before: Vec<u64> = []
+    after: Vec<u64> = []
+}
+
+/// Lays out these shapes. Arrows go to the right, or down. Those that were `new` go below what is there already, and
+/// others stay about where they are.
+pub fn World.lay_out(mut w: World, which: Map<u32, bool>, right: bool, new: bool) {
+    let nodes: Vec<Node> = []
+    let places: Map<u32, u64> = Map.new<u32, u64>()
+    let was = Area { x0: 1.0e9, y0: 1.0e9, x1: -1.0e9, y1: -1.0e9 }
+    let rest = was
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        let b = bounds(s)
+        let line = s.kind == ARROW || s.kind == LINE
+        if which.contains(s.id) && !line && s.kind != FRAME && s.inside == 0 && !s.locked {
+            places.insert(s.id, nodes.len())
+            nodes.push(Node { id: s.id, long: if right { b.w() } else { b.h() }, wide: if right { b.h() } else { b.w() } })
+            was = was.with(b)
+        } else if !which.contains(s.inside) && !(line && (which.contains(s.start.to) || which.contains(s.end.to))) { rest = rest.with(b) }
+    }
+    if nodes.is_empty() { return }
+    // Words on an arrow need room between the rows.
+    let room = ALONG
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.kind != ARROW && s.kind != LINE { continue }
+        let a = places.lookup(s.start.to) ?? continue
+        let b = places.lookup(s.end.to) ?? continue
+        nodes[a].tied = true
+        nodes[b].tied = true
+        nodes[a].after.push(b)
+        let t = w.find(s.label)
+        if t < MANY { room = std.f64.max(room, (if right { w.shapes[t].w } else { w.shapes[t].h }) + 60.0) }
+    }
+    open_rings(mut nodes)
+    let rows = into_rows(mut nodes)
+    order_rows(mut nodes, mut rows)
+    line_up(mut nodes, rows, room)
+    let far = 0.0
+    let least = 1.0e9
+    for n in nodes {
+        if !n.tied { continue }
+        far = std.f64.max(far, n.side + n.wide * 0.5)
+        least = std.f64.min(least, n.side - n.wide * 0.5)
+    }
+    if least > 1.0e8 { least = 0.0 }
+    // Those without arrows go beside the others, in lines that are about as long as there are lines.
+    let single: u64 = 0
+    for n in nodes { if !n.tied { single += 1 } }
+    let in_line = std.f64.ceil(std.f64.sqrt(single.to_f64())).to_u64()
+    let k: u64 = 0
+    let at: f64 = 0.0
+    let side = if far > 0.0 { far + BESIDE * 1.5 } else { least }
+    let widest = 0.0
+    for n in mut nodes {
+        if n.tied { continue }
+        if k > 0 && k % in_line == 0 {
+            side += widest + BESIDE
+            widest = 0.0
+            at = 0.0
+        }
+        n.at = at
+        n.side = side + n.wide * 0.5
+        at += n.long + BESIDE
+        widest = std.f64.max(widest, n.wide)
+        k += 1
+    }
+    let x0 = if new { if rest.x0 < 1.0e8 { rest.x0 } else { 0.0 } } else { was.x0 }
+    let y0 = if new { if rest.y0 < 1.0e8 { rest.y1 + 80.0 } else { 0.0 } } else { was.y0 }
+    for n in nodes {
+        let i = w.find(n.id)
+        let b = bounds(w.shapes[i])
+        let x = x0 + (if right { n.at } else { n.side - n.wide * 0.5 - least })
+        let y = y0 + (if right { n.side - n.wide * 0.5 - least } else { n.at })
+        w.shapes[i].x += std.f64.round(x) - b.x0
+        w.shapes[i].y += std.f64.round(y) - b.y0
+        w.touch(i)
+    }
+    w.unbend(places)
+    w.follow()
+}
+
+/// Arrows between shapes that were moved become straight again, or find a new way.
+priv fn World.unbend(mut w: World, places: Map<u32, u64>) {
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if (s.kind != ARROW && s.kind != LINE) || !places.contains(s.start.to) || !places.contains(s.end.to) { continue }
+        w.shapes[i].start = Bind { to: s.start.to }
+        w.shapes[i].end = Bind { to: s.end.to }
+        let points: Vec<Point> = [w.middle_or(s.start.to, 0.0), w.middle_or(s.end.to, 0.0)]
+        w.set_points_at(i, points)
+    }
+}
+
+/// Arrows that lead back to where they came from do not count, or there would be no first row.
+priv fn open_rings(mut nodes: Vec<Node>) {
+    // 0 is not seen, 1 is on the way there, 2 is done.
+    let state: Vec<u8> = []
+    for _ in 0..nodes.len() { state.push(0) }
+    let begin: Vec<u64> = []
+    let led: Vec<bool> = []
+    for _ in 0..nodes.len() { led.push(false) }
+    for k in 0..nodes.len() { for to in nodes[k].after.clone() { led[to] = true } }
+    // What nothing leads to is first, and then whatever only is in rings.
+    for k in 0..nodes.len() { if !led[k] { begin.push(k) } }
+    for k in 0..nodes.len() { if led[k] { begin.push(k) } }
+    for first in begin {
+        if state[first] != 0 { continue }
+        let way: Vec<(u64, u64)> = [(first, 0)]
+        state[first] = 1
+        while way.len() > 0 {
+            let top = way.len() - 1
+            let here = way[top].0
+            let k = way[top].1
+            if k >= nodes[here].after.len() {
+                state[here] = 2
+                way.truncate(top)
+                continue
+            }
+            way[top].1 = k + 1
+            let to = nodes[here].after[k]
+            if state[to] == 1 { nodes[here].after[k] = here } else {
+                nodes[to].before.push(here)
+                if state[to] == 0 {
+                    state[to] = 1
+                    way.push((to, 0))
+                }
+            }
+        }
+    }
+    for k in 0..nodes.len() {
+        let after: Vec<u64> = []
+        for to in nodes[k].after { if to != k { after.push(to) } }
+        nodes[k].after = after
+    }
+}
+
+/// Each comes after all that lead to it.
+priv fn into_rows(mut nodes: Vec<Node>) -> Vec<Vec<u64>> {
+    let left: Vec<u64> = []
+    let ready: Vec<u64> = []
+    for k in 0..nodes.len() {
+        left.push(nodes[k].before.len())
+        if nodes[k].before.is_empty() { ready.push(k) }
+    }
+    let rows: Vec<Vec<u64>> = []
+    let done: u64 = 0
+    while done < ready.len() {
+        let k = ready[done]
+        done += 1
+        if !nodes[k].tied { continue }
+        while rows.len() <= nodes[k].row { rows.push([]) }
+        rows[nodes[k].row].push(k)
+        for to in nodes[k].after.clone() {
+            nodes[to].row = std.num.max(nodes[to].row, nodes[k].row + 1)
+            left[to] -= 1
+            if left[to] == 0 { ready.push(to) }
+        }
+    }
+    rows
+}
+
+/// Puts each next to what it is connected with, a few times back and forth.
+priv fn order_rows(mut nodes: Vec<Node>, mut rows: Vec<Vec<u64>>) {
+    for r in 0..rows.len() { for k in 0..rows[r].len() { nodes[rows[r][k]].side = k.to_f64() } }
+    for turn in 0..6 {
+        for step in 0..rows.len() {
+            let r = if turn % 2 == 0 { step } else { rows.len() - 1 - step }
+            let wish: Vec<(f64, u64)> = []
+            for k in rows[r].clone() {
+                let near = if turn % 2 == 0 { nodes[k].before.clone() } else { nodes[k].after.clone() }
+                wish.push((mean_side(nodes, near) ?? nodes[k].side, k))
+            }
+            // Stays in order where nothing is better, so that the order of the request counts.
+            for a in 1..std.num.max(wish.len(), 1) {
+                let b = a
+                while b > 0 && wish[b - 1].0 > wish[b].0 + 0.0001 {
+                    let other = wish[b - 1]
+                    wish[b - 1] = wish[b]
+                    wish[b] = other
+                    b -= 1
+                }
+            }
+            for k in 0..wish.len() {
+                rows[r][k] = wish[k].1
+                nodes[wish[k].1].side = k.to_f64()
+            }
+        }
+    }
+}
+
+priv fn mean_side(nodes: Vec<Node>, near: Vec<u64>) -> Option<f64> {
+    if near.is_empty() { return .None }
+    let sum = 0.0
+    for k in near { sum += nodes[k].side }
+    .Some(sum / near.len().to_f64())
+}
+
+/// Finds the places: rows one after the other, and in them everything as near as can be to what it is connected with.
+priv fn line_up(mut nodes: Vec<Node>, rows: Vec<Vec<u64>>, room: f64) {
+    let at = 0.0
+    for row in rows {
+        let long = 0.0
+        let side = 0.0
+        for k in row { long = std.f64.max(long, nodes[k].long) }
+        for k in row {
+            nodes[k].at = at + (long - nodes[k].long) * 0.5
+            nodes[k].side = side + nodes[k].wide * 0.5
+            side += nodes[k].wide + BESIDE
+        }
+        for k in row { nodes[k].side -= (side - BESIDE) * 0.5 }
+        at += long + room
+    }
+    for turn in 0..10 {
+        for step in 0..rows.len() {
+            let r = if turn % 2 == 0 { step } else { rows.len() - 1 - step }
+            let row: Vec<u64> = rows[r].clone()
+            let near: Vec<u64> = []
+            let wish: Vec<f64> = []
+            for k in row {
+                near = if turn % 2 == 0 { nodes[k].before.clone() } else { nodes[k].after.clone() }
+                wish.push(mean_side(nodes, near) ?? nodes[k].side)
+            }
+            place_row(mut nodes, row, wish)
+        }
+    }
+}
+
+/// Those that want the same place share it: they stand side by side with their middle there.
+priv fn place_row(mut nodes: Vec<Node>, row: Vec<u64>, wish: Vec<f64>) {
+    // Groups of neighbours that touch: how many, the sum of where the first wants to be, and how wide they are.
+    let groups: Vec<(u64, f64, f64)> = []
+    for k in 0..row.len() {
+        let wide = nodes[row[k]].wide + BESIDE
+        groups.push((1, wish[k] - nodes[row[k]].wide * 0.5, wide))
+        while groups.len() > 1 {
+            let b = groups[groups.len() - 1]
+            let a = groups[groups.len() - 2]
+            if a.1 / a.0.to_f64() + a.2 <= b.1 / b.0.to_f64() + 0.001 { break }
+            groups.truncate(groups.len() - 1)
+            groups[groups.len() - 1] = (a.0 + b.0, a.1 + b.1 - a.2 * b.0.to_f64(), a.2 + b.2)
+        }
+    }
+    let k: u64 = 0
+    for g in groups {
+        let side = g.1 / g.0.to_f64()
+        for _ in 0..g.0 {
+            let n = row[k]
+            nodes[n].side = side + nodes[n].wide * 0.5
+            side += nodes[n].wide + BESIDE
+            k += 1
+        }
+    }
+}

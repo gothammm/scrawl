@@ -1,0 +1,101 @@
+namespace server
+
+priv fn rpc_ask(path: str, method: str, params: str) -> bl.Resp needs { bl.Web } {
+    let body = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"$method\",\"params\":$params}"
+    bl.Web.respond(bl.Req.post(path, body).with_header("content-type", "application/json").with_header("host", "scrawl.example"))
+}
+
+/// Uses a tool, and gives the text or the picture of the answer. Mistakes begin with "!".
+priv fn use_tool(path: str, name: str, args: str) -> str needs { bl.Web } fails { std.json.Bad } {
+    let resp = rpc_ask(path, "tools/call", "{\"name\":\"$name\",\"arguments\":$args}")
+    assert resp.status == 200
+    let doc = std.json.Doc.parse(resp.body)?
+    let result = doc.root().get("result") ?? return "no result: ${resp.body}"
+    let content = result.get("content") ?? return "no content"
+    let part = content.at(0) ?? return "nothing"
+    let text = "${word_in(part, "text")}${word_in(part, "data")}"
+    if result.get("isError").is_some() { "!$text" } else { text }
+}
+
+test "an agent is greeted, and told what tools there are" {
+    provide { Bench } {
+        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+            let hello = rpc_ask("/mcp", "initialize", "{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"x\",\"version\":\"1\"}}")
+            assert hello.status == 200 && (hello.header("content-type") ?? "") == "application/json"
+            assert hello.body.contains("\"id\":7") && hello.body.contains("\"protocolVersion\":\"2025-03-26\"")
+            assert rpc_ask("/mcp", "initialize", "{\"protocolVersion\":\"\\\"evil\"}").body.contains("\"protocolVersion\":\"2025-06-18\"")
+            let all = rpc_ask("/mcp", "tools/list", "{}").body
+            let doc = std.json.Doc.parse(all)?
+            let result = doc.root().get("result") ?? return
+            let list = result.get("tools") ?? return
+            assert list.len() == 5
+            assert all.contains("create_board") && all.contains("\"board\"")
+            let links = begin_board()?
+            let own = rpc_ask("/mcp/${links.edit}", "tools/list", "{}").body
+            assert !own.contains("create_board") && !own.contains("\"board\":{")
+            assert std.json.Doc.parse(own)?.root().get("result").is_some()
+            assert rpc_ask("/mcp", "ping", "{}").body.contains("\"result\":{}")
+            assert rpc_ask("/mcp", "resources/list", "{}").body.contains("-32601")
+        }
+    }
+}
+
+test "an agent makes a board, draws a chart and looks at it" {
+    provide { Bench } {
+        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+            let made = use_tool("/mcp", "create_board", "{\"name\":\"How it works\"}")?
+            let doc = std.json.Doc.parse(made)?
+            let edit = word_in(doc.root(), "edit_link")
+            let view = word_in(doc.root(), "view_link")
+            assert edit.starts_with("https://scrawl.example/#board=") && edit != view
+            let shapes = "[{\"id\":\"a\",\"type\":\"rectangle\",\"text\":\"Browser\"},{\"id\":\"b\",\"type\":\"ellipse\",\"text\":\"Server\"},{\"type\":\"arrow\",\"from\":\"a\",\"to\":\"b\",\"text\":\"asks\"}]"
+            let report = use_tool("/mcp", "draw", "{\"board\":\"$edit\",\"shapes\":$shapes}")?
+            assert report.contains("\"ids\"")
+            let seen = use_tool("/mcp", "read_board", "{\"board\":\"$view\"}")?
+            assert seen.contains("How it works") && seen.contains("Browser") && seen.contains("asks")
+            // The same through the address for one board.
+            let own = "/mcp/${secret_in(edit)}"
+            assert use_tool(own, "read_board", "{}")? == seen
+            assert use_tool(own, "look", "{}")?.starts_with("iVBORw0KGgo")
+            assert !use_tool(own, "arrange", "{\"direction\":\"down\"}")?.starts_with("!")
+            // People who have the board open get it too.
+            assert ask("GET", "/api/board", secret_in(edit), "").body.contains("Browser")
+        }
+    }
+}
+
+test "an agent is refused what its link does not allow, and nothing changes" {
+    provide { Bench } {
+        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+            let links = begin_board()?
+            let one = "{\"shapes\":[{\"type\":\"rectangle\"}]}"
+            assert use_tool("/mcp/${links.view}", "draw", one)?.contains("only for viewing")
+            assert use_tool("/mcp/${links.edit}", "create_board", "{}")?.starts_with("!There is no tool")
+            assert use_tool("/mcp", "draw", one)?.contains("\"board\" is missing")
+            assert use_tool("/mcp", "draw", "{\"board\":\"https://scrawl.example/#board=nothing\",\"shapes\":[]}")?.contains("opens no board")
+            assert use_tool("/mcp/${links.edit}", "draw", "{\"shapes\":[{\"type\":\"rectangle\"},{\"type\":\"dragon\"}]}")?.starts_with("!Nothing was changed")
+            assert !ask("GET", "/api/board", links.edit, "").body.contains("rectangle")
+            assert rpc_ask("/mcp/nothing", "ping", "{}").status == 404
+        }
+    }
+}
+
+test "what is no question from an agent is turned away" {
+    provide { Bench } {
+        provide { Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
+            assert bl.Web.respond(bl.Req.get("/mcp")).status == 405
+            assert bl.Web.respond(bl.Req.post("/mcp", "{}")).status == 415
+            let good = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+            let req = bl.Req.post("/mcp", good.clone()).with_header("content-type", "application/json").with_header("host", "scrawl.example")
+            assert bl.Web.respond(req).status == 200
+            assert bl.Web.respond(req.clone().with_header("origin", "https://scrawl.example")).status == 200
+            assert bl.Web.respond(req.clone().with_header("origin", "https://evil.example")).status == 403
+            for bad in ["", "{", "[]", "7", "{\"jsonrpc\":\"2.0\"}", "[$good,$good]"] {
+                req.body = bad.clone()
+                assert bl.Web.respond(req).body.contains("\"error\"")
+            }
+            req.body = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+            assert bl.Web.respond(req).status == 202
+        }
+    }
+}

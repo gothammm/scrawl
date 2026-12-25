@@ -6,11 +6,12 @@
 namespace server
 
 const SITE: str = "site"
+const FONTS: str = "site/fonts"
 
 /// The page draws its own pictures and fonts into exports, which is what `data:` and `blob:` are for.
 const POLICY: str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-pub layer App: bl.Web needs { std.sys.Fs, bl.Log, std.sys.Random, Boards, Gate, bl.Live } {
+pub layer App: bl.Web needs { std.sys.Fs, bl.Log, std.sys.Random, Boards, Gate, Easel, bl.Live } {
     fn respond(req: bl.Req) -> bl.Resp {
         let who = visitor_of(req)
         let resp = bl.trace(req) { req =>
@@ -34,11 +35,12 @@ priv fn loggable(path: str) -> str {
     path.clone()
 }
 
-priv fn answer(req: bl.Req, who: str) -> bl.Resp needs { std.sys.Fs, Boards, Gate, bl.Live } fails { bl.Fail } {
+priv fn answer(req: bl.Req, who: str) -> bl.Resp needs { std.sys.Fs, Boards, Gate, Easel, bl.Live } fails { bl.Fail } {
     if req.path == "/health" { return bl.Resp.text(200, "ok") }
     if !Gate.is_open() { fail .ServiceUnavailable }
     if !Gate.may_ask(who) { fail .TooManyRequests }
     if req.path.starts_with("/api/") { return api(req)? }
+    if req.path == "/mcp" || req.path.starts_with("/mcp/") { return mcp(req, who)? }
     if req.method != "GET" && req.method != "HEAD" { fail .MethodNotAllowed("GET, HEAD") }
     bl.serve_file(SITE, req.path[1..], req)?
         // The browser asks each time, and gets a 304 for what it has.
@@ -73,7 +75,7 @@ pub fn main() -> u8 {
 priv fn run(address: [u8; 4], port: u16, folder: str) needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
     let topics = http.SseHubConfig { max_topics_per_conn: 1 }
     let limits = bl.server.Limits { body: MOST_BODY, connections: 400, waiting: 2_500_000 }
-    provide { bl.Log.Stderr, http.SseHub.Memory(topics), bl.server.Sender, Easel.One, Boards.Disk(folder.clone()), Gate.Disk(folder.clone()), App } {
+    provide { bl.Log.Stderr, http.SseHub.Memory(topics), bl.server.Sender, Easel.One(FONTS), Boards.Disk(folder.clone()), Gate.Disk(folder.clone()), App } {
         bl.server.serve_live_on(address, port, limits)?
     }
 }
@@ -95,7 +97,7 @@ priv fn parse_address(text: str) -> Option<[u8; 4]> {
 }
 
 test "the site is served, and nothing else" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, Easel.One, Boards.Disk("data"), Gate.Open, App } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, Easel.One(FONTS), Boards.Disk("data"), Gate.Open, App } {
         std.sys.Fs.make_dir_all(SITE)?
         std.sys.write_text("site/index.html", "home")?
         std.sys.write_text("secret", "no")?

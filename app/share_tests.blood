@@ -3,11 +3,11 @@ namespace scrawl
 // ── A server that only puts messages in order, and people who draw at once ──
 
 /// What the server knows: each shape as it last came, and all messages in order.
-priv struct Desk { shapes: Map<str, str>, paper: str, seen: Vec<str> }
+pub struct Desk { shapes: Map<str, str>, paper: str, seen: Vec<str> }
 
-priv fn desk() -> Desk { Desk { shapes: Map.new<str, str>(), paper: "#ffffff", seen: [] } }
+pub fn desk() -> Desk { Desk { shapes: Map.new<str, str>(), paper: "#ffffff", seen: [] } }
 
-priv fn Desk.post(mut d: Desk, text: str) {
+pub fn Desk.post(mut d: Desk, text: str) {
     let doc = std.json.Doc.parse(text) ?? return
     if doc.root().get("put") is .Some(list) {
         for k in 0..list.len() {
@@ -24,7 +24,7 @@ priv fn Desk.post(mut d: Desk, text: str) {
     d.seen.push(text.clone())
 }
 
-priv fn Desk.whole(d: Desk) -> str {
+pub fn Desk.whole(d: Desk) -> str {
     let list = ""
     for one in d.shapes.values_view() { list = if list == "" { one.clone() } else { "$list,$one" } }
     "{\"all\":true,\"paper\":\"${d.paper}\",\"put\":[$list]}"

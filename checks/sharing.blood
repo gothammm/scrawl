@@ -69,7 +69,8 @@ priv fn Page.has(mut p: Page, name: str, n: u64) needs { Web, std.sys.Stdio } fa
         if got == n { break }
     }
     if got != n { p.seen = p.line.ask("new Promise(r=>{const t=setTimeout(()=>r('no frames, '+document.visibilityState),1500);requestAnimationFrame(()=>{clearTimeout(t);r('frames, '+document.visibilityState+' '+document.getElementById('state').textContent)})})")? }
-    p.ok("$name: $got shapes, not $n", got == n)
+    let all = if got == n { "" } else { p.board()? }
+    p.ok("$name: $got shapes, not $n: $all", got == n)
 }
 
 /// All that is on the board, in an order that is the same for everybody.
@@ -126,6 +127,7 @@ pub fn sharing(mut p: Page) needs { Room } fails { Broken } {
 
     let b = p.someone_else(edit)?
     let r = try two(mut p, mut b)
+    if r is .Ok(_) { r = try agent(mut p, mut b) }
     if r is .Ok(_) { r = try third(mut p, mut b, view) }
     p.right += b.right
     p.wrong += b.wrong
@@ -150,16 +152,16 @@ priv fn two(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     b.key("o")?
     b.drag([(500, 550), (600, 620)])?
     a.has("a sees what b draws", 3)?
-    // Both at once.
+    // Both at once, away from the style panel at the left.
     a.key("r")?
     b.key("o")?
-    a.down((200, 600))?
+    a.down((300, 600))?
     b.down((900, 600))?
-    a.move_to((280, 660))?
+    a.move_to((380, 660))?
     b.move_to((980, 660))?
     b.up((980, 660))?
     wait(300)
-    a.up((280, 660))?
+    a.up((380, 660))?
     a.has("a has both", 5)?
     alike(mut a, mut b, "the same after drawing at once")?
     // Undo takes back only what was done here.
@@ -189,6 +191,33 @@ priv fn two(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     b.until("the name arrives", "document.getElementById('name').textContent==='Plan'", 3000)?
 }
 
+/// Uses a tool of the server as an agent does, with the link from the dialog.
+priv fn Page.tool(mut p: Page, name: str, args: str) -> str needs { Web } fails { Broken } {
+    let body = "{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'$name',arguments:$args}}"
+    p.line.ask("fetch(document.getElementById('share-agent').value,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify($body)}).then(r=>r.json()).then(r=>{const c=r.result.content[0];return (r.result.isError?'!':'')+(c.text||c.data)})")?
+}
+
+priv fn agent(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
+    let before = a.shapes()?.len()
+    let drawn = a.tool("draw", "{shapes:[{id:'x',type:'rectangle',text:'By an agent'},{id:'y',type:'ellipse',text:'Next'},{type:'arrow',from:'x',to:'y'}]}")?
+    a.ok("an agent draws: $drawn", drawn.contains("\\\"ids") || drawn.contains("\"ids"))
+    // Two shapes, their words and an arrow.
+    a.has("a sees what the agent draws", before + 5)?
+    b.has("b sees what the agent draws", before + 5)?
+    alike(mut a, mut b, "the same after an agent")?
+    let read = a.tool("read_board", "{}")?
+    a.ok("the agent reads what people wrote", read.contains("Hello from A") && read.contains("By an agent"))
+    let picture = a.tool("look", "{}")?
+    a.ok("the agent gets a picture", picture.contains("iVBORw0KGgo"))
+    // The others can still undo only their own.
+    b.act("undo")?
+    b.has("b cannot take back what the agent drew", before + 5)?
+    let ids = "JSON.parse($drawn).ids"
+    let gone = a.tool("draw", "(()=>{const ids=$ids;return {remove:Object.values(ids)}})()")?
+    a.has("the agent takes its shapes away: $gone", before)?
+    b.has("b sees them go", before)?
+}
+
 priv fn onlooker(mut a: Page, mut b: Page, mut c: Page) needs { Room } fails { Broken } {
     c.state_is("c", "View only")?
     alike(mut a, mut c, "c sees the board")?
@@ -203,7 +232,7 @@ priv fn onlooker(mut a: Page, mut b: Page, mut c: Page) needs { Room } fails { B
     c.has("c can change nothing", 5)?
     c.press("[data-page=share]")?
     c.until("c sees its link", "document.getElementById('share-dialog').open", 3000)?
-    let only = c.hidden("#share-edit-row")? && c.hidden("#share-owner")?
+    let only = c.hidden("#share-edit-row")? && c.hidden("#share-agent-row")? && c.hidden("#share-owner")?
     c.ok("c gets no link for editing", only)
     c.press("#share-copy")?
     c.until("c has a copy", "document.getElementById('name').textContent==='Plan (copy)'&&document.getElementById('state').textContent===''", 3000)?

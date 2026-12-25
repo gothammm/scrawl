@@ -276,3 +276,8 @@ pub fn World.ink_text(w: World, mut ink: Ink, s: Shape, colour: u32) {
         ink.write(s.font.to_u32(), s.size, colour, x, y, text[r.from..r.to])
     }
 }
+
+/// Tells how wide a letter is, for a size of 1, where no page can measure it.
+pub fn World.set_width(mut w: World, font: u8, c: u32, wide: f64) {
+    w.widths[slot_of(font, c)] = (std.f64.clamp(wide, 0.0, 60.0) * 1000.0 + 0.5).to_u16() + 1
+}

@@ -1,6 +1,17 @@
 #!/bin/sh
-# Runs the tests. A whole drawing lives in one record of several megabytes, so they need a larger stack.
+# Runs the tests of the drawing tool and of the server at the same time. Give part of a name to run only some:
+#
+#   ./test.sh -k arrow
+#
+# A whole drawing lives in one record of several megabytes, so they need a larger stack.
 set -eu
 cd "$(dirname "$0")"
 ulimit -s 65520
-blood test scrawl --release "$@"
+mkdir -p checks/out
+blood test app --release "$@" > checks/out/test-app.txt 2>&1 & app=$!
+blood test server --release "$@" > checks/out/test-server.txt 2>&1 & server=$!
+bad=0
+wait $app || bad=1
+wait $server || bad=1
+grep -hv ' release$' checks/out/test-app.txt checks/out/test-server.txt || true
+exit $bad

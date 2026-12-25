@@ -263,7 +263,8 @@ export function buildLive(app) {
     try { await work(); } catch (error) { failed(error); } finally { button.disabled = false; }
   };
   function showLinks(links) {
-    $("share-edit-row").hidden = !links.edit;
+    $("share-edit-row").hidden = $("share-agent-row").hidden = !links.edit;
+    $("share-agent").value = links.edit ? `${location.origin}/mcp/${links.edit}` : "";
     $("share-edit").value = links.edit ? linkTo(links.edit) : "";
     $("share-view").value = linkTo(links.view);
   }
@@ -292,7 +293,7 @@ export function buildLive(app) {
     showLinks(links); showParts(true);
     await app.keepNow();
   }));
-  for (const which of ["edit", "view"]) {
+  for (const which of ["edit", "view", "agent"]) {
     $(`share-${which}`).addEventListener("focus", (e) => e.target.select());
     $(`share-${which}-copy`).addEventListener("click", async () => {
       try { await navigator.clipboard.writeText($(`share-${which}`).value); ui.note("Link copied"); } catch { $(`share-${which}`).select(); ui.note("The browser did not allow copying"); }

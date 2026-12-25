@@ -1,0 +1,320 @@
+/// The letters of the page's own fonts, so that the server can draw words and knows how wide they are.
+///
+/// The files are WOFF2: a list of tables that are packed together. The one with the outlines is rearranged besides, as
+/// https://www.w3.org/TR/WOFF2/ describes in section 5.1. Only what these files use is read here.
+namespace server
+
+const CMAP: u64 = 0
+const HEAD: u64 = 1
+const HHEA: u64 = 2
+const HMTX: u64 = 3
+const GLYF: u64 = 10
+const LOCA: u64 = 11
+
+/// A point of an outline. Those that are not `on` it pull it towards them.
+@derive(Copy)
+priv struct Spot { x: i32, y: i32, on: bool, last: bool }
+
+/// Another letter that is part of this one, such as an accent.
+@derive(Copy)
+priv struct Part { glyph: u64, a: f64, b: f64, c: f64, d: f64, x: f64, y: f64 }
+
+@derive(Copy)
+priv struct Glyph { spots: (u64, u64), parts: (u64, u64), wide: u32 }
+
+pub struct Font {
+    em: f64
+    ascent: f64
+    descent: f64
+    spots: Vec<Spot>
+    parts: Vec<Part>
+    glyphs: Vec<Glyph>
+    letters: Map<u32, u32>
+}
+
+// ── Reading numbers ──
+
+priv fn n16(d: [u8], at: u64) -> u32 { (d[at].to_u32() << 8) | d[at + 1].to_u32() }
+priv fn n32(d: [u8], at: u64) -> u32 { (n16(d, at) << 16) | n16(d, at + 2) }
+priv fn s16(d: [u8], at: u64) -> i32 {
+    let v = n16(d, at).to_i32()
+    if v > 32767 { v - 65536 } else { v }
+}
+
+priv fn next8(d: [u8], mut at: u64) -> u32 {
+    at += 1
+    d[at - 1].to_u32()
+}
+
+priv fn next16(d: [u8], mut at: u64) -> u32 {
+    at += 2
+    n16(d, at - 2)
+}
+
+/// A number in as few bytes as it needs, seven bits in each.
+priv fn next_packed(d: [u8], mut at: u64) -> u64 {
+    let v: u64 = 0
+    for _ in 0..5 {
+        let b = next8(d, mut at)
+        v = (v << 7) | (b & 127).to_u64()
+        if b < 128 { break }
+    }
+    v
+}
+
+/// A number in one byte when it is small, or up to three.
+priv fn next_count(d: [u8], mut at: u64) -> u32 {
+    let b = next8(d, mut at)
+    if b == 253 { next16(d, mut at) } else if b == 255 { next8(d, mut at) + 253 } else if b == 254 { next8(d, mut at) + 506 } else { b }
+}
+
+// ── The file ──
+
+/// Reads a font. The file has to be one of ours: it is not checked as one from a stranger would have to be.
+pub fn read_font(file: [u8]) -> Option<Font> {
+    if file.len() < 48 || file[0..4] != b"wOF2" { return .None }
+    let from: [u64; 64] = [0; 64]
+    let changed: [bool; 64] = [false; 64]
+    let total: u64 = 0
+    let at: u64 = 48
+    for _ in 0..n16(file, 12) {
+        let flags = next8(file, mut at)
+        let tag = (flags & 63).to_u64()
+        if tag == 63 { at += 4 }
+        let long = next_packed(file, mut at)
+        changed[tag] = if tag == GLYF || tag == LOCA { flags >> 6 == 0 } else { flags >> 6 != 0 }
+        if changed[tag] { long = next_packed(file, mut at) }
+        from[tag] = total
+        total += long
+    }
+    if !changed[GLYF] || changed[HMTX] || at + n32(file, 20).to_u64() > file.len() { return .None }
+    let d = brotli.decompress(file[at..at + n32(file, 20).to_u64()], total) ?? return .None
+    if d.len() < total { return .None }
+    let out = Font {
+        em: n16(d, from[HEAD] + 18).to_f64()
+        ascent: s16(d, from[HHEA] + 4).to_f64()
+        descent: -s16(d, from[HHEA] + 6).to_f64()
+        spots: []
+        parts: []
+        glyphs: []
+        letters: read_letters(d, from[CMAP])
+    }
+    out.read_outlines(d, from[GLYF])
+    let measured = n16(d, from[HHEA] + 34).to_u64()
+    for k in 0..out.glyphs.len() { out.glyphs[k].wide = n16(d, from[HMTX] + std.num.min(k, measured - 1) * 4) }
+    .Some(out)
+}
+
+/// Which glyph each letter has.
+priv fn read_letters(d: [u8], base: u64) -> Map<u32, u32> {
+    let out: Map<u32, u32> = Map.new<u32, u32>()
+    for k in 0..n16(d, base + 2).to_u64() {
+        let t = base + n32(d, base + 4 + k * 8 + 4).to_u64()
+        let format = n16(d, t)
+        if format == 12 {
+            for g in 0..n32(d, t + 12).to_u64() {
+                let first = n32(d, t + 16 + g * 12)
+                let glyph = n32(d, t + 24 + g * 12)
+                for c in first..=n32(d, t + 20 + g * 12) { out.insert(c, glyph + c - first) }
+            }
+        } else if format == 4 {
+            let n = (n16(d, t + 6) / 2).to_u64()
+            for g in 0..n {
+                let last = n16(d, t + 14 + g * 2)
+                let first = n16(d, t + 16 + (n + g) * 2)
+                let shift = n16(d, t + 16 + (n * 2 + g) * 2)
+                let slot = t + 16 + (n * 3 + g) * 2
+                let range = n16(d, slot)
+                if first == 0xffff { continue }
+                for c in first..=last {
+                    let glyph = if range == 0 { (c + shift) & 0xffff } else {
+                        let listed = n16(d, slot + range.to_u64() + (c - first).to_u64() * 2)
+                        if listed == 0 { 0 } else { (listed + shift) & 0xffff }
+                    }
+                    if glyph != 0 { out.insert(c, glyph) }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Seven streams, one for each kind of number, and every glyph takes the next ones from each.
+priv fn Font.read_outlines(mut f: Font, d: [u8], base: u64) {
+    let n = n16(d, base + 4).to_u64()
+    let ends = base + 36
+    let points = ends + n32(d, base + 8).to_u64()
+    let flags = points + n32(d, base + 12).to_u64()
+    let places = flags + n32(d, base + 16).to_u64()
+    let parts = places + n32(d, base + 20).to_u64()
+    for _ in 0..n {
+        let g = Glyph { spots: (f.spots.len(), 0), parts: (f.parts.len(), 0), wide: 0 }
+        let outlines = next16(d, mut ends)
+        if outlines == 0xffff {
+            if f.read_parts(d, mut parts) { let _ = next_count(d, mut places) }
+        } else if outlines > 0 {
+            let counts: Vec<u32> = []
+            for _ in 0..outlines { counts.push(next_count(d, mut points)) }
+            let x: i32 = 0
+            let y: i32 = 0
+            for c in counts {
+                for k in 0..c {
+                    let flag = next8(d, mut flags)
+                    let step = next_step(d, mut places, flag & 127)
+                    x += step.0
+                    y += step.1
+                    f.spots.push(Spot { x, y, on: flag < 128, last: k + 1 == c })
+                }
+            }
+            // How long its instructions are, which are for old screens.
+            let _ = next_count(d, mut places)
+        }
+        g.spots.1 = f.spots.len()
+        g.parts.1 = f.parts.len()
+        f.glyphs.push(g)
+    }
+}
+
+/// How far the next point is, in one to four bytes. The flag tells how they are divided.
+priv fn next_step(d: [u8], mut at: u64, flag: u32) -> (i32, i32) {
+    let a = next8(d, mut at)
+    let x: u32 = 0
+    let y: u32 = 0
+    if flag < 10 { y = ((flag & 14) << 7) + a } else if flag < 20 { x = (((flag - 10) & 14) << 7) + a } else if flag < 84 {
+        x = 1 + ((flag - 20) & 0x30) + (a >> 4)
+        y = 1 + (((flag - 20) & 0x0c) << 2) + (a & 15)
+    } else {
+        let b = next8(d, mut at)
+        if flag < 120 {
+            x = 1 + (((flag - 84) / 12) << 8) + a
+            y = 1 + ((((flag - 84) % 12) >> 2) << 8) + b
+        } else {
+            let c = next8(d, mut at)
+            if flag < 124 {
+                x = (a << 4) + (b >> 4)
+                y = ((b & 15) << 8) + c
+            } else {
+                x = (a << 8) + b
+                y = (c << 8) + next8(d, mut at)
+            }
+        }
+    }
+    // The lowest bits say which way. When only one of the two moves, it has the first.
+    let first = flag & 1 != 0
+    let second = if flag < 20 { first } else { flag & 2 != 0 }
+    (if first { x.to_i32() } else { -x.to_i32() }, if second { y.to_i32() } else { -y.to_i32() })
+}
+
+/// Reads the letters that another is made of. Says whether instructions follow.
+priv fn Font.read_parts(mut f: Font, d: [u8], mut at: u64) -> bool {
+    let told = false
+    loop {
+        let flags = next16(d, mut at)
+        let p = Part { glyph: next16(d, mut at).to_u64(), a: 1.0, b: 0.0, c: 0.0, d: 1.0, x: 0.0, y: 0.0 }
+        if flags & 1 != 0 {
+            p.x = s16(d, at).to_f64()
+            p.y = s16(d, at + 2).to_f64()
+            at += 4
+        } else {
+            p.x = small(d[at])
+            p.y = small(d[at + 1])
+            at += 2
+        }
+        if flags & 0x08 != 0 {
+            p.a = share(d, mut at)
+            p.d = p.a
+        } else if flags & 0x40 != 0 {
+            p.a = share(d, mut at)
+            p.d = share(d, mut at)
+        } else if flags & 0x80 != 0 {
+            p.a = share(d, mut at)
+            p.b = share(d, mut at)
+            p.c = share(d, mut at)
+            p.d = share(d, mut at)
+        }
+        f.parts.push(p)
+        told = told || flags & 0x100 != 0
+        if flags & 0x20 == 0 { return told }
+    }
+}
+
+priv fn small(b: u8) -> f64 { if b > 127 { b.to_f64() - 256.0 } else { b.to_f64() } }
+
+priv fn share(d: [u8], mut at: u64) -> f64 {
+    at += 2
+    s16(d, at - 2).to_f64() / 16384.0
+}
+
+// ── Using it ──
+
+/// How wide a letter is, for a size of 1. `.None` when the font does not have it.
+pub fn Font.width_of(f: Font, c: u32) -> Option<f64> {
+    let g = f.letters.lookup(c) ?? return .None
+    if g.to_u64() >= f.glyphs.len() { return .None }
+    .Some(f.glyphs[g.to_u64()].wide.to_f64() / f.em)
+}
+
+/// How far below the middle of a line its letters stand, for a size of 1.
+pub fn Font.standing(f: Font) -> f64 { (f.ascent - f.descent) * 0.5 / f.em }
+
+/// Adds the outline of a letter to a path. It stands at `x`, `y`.
+pub fn Font.trace(f: Font, mut path: svg.PathBuf, c: u32, x: f64, y: f64, size: f64) {
+    if f.letters.lookup(c) is .Some(g) {
+        let k = size / f.em
+        f.trace_glyph(mut path, g.to_u64(), Part { glyph: 0, a: k, b: 0.0, c: 0.0, d: -k, x, y }, 0)
+    }
+}
+
+priv fn Font.trace_glyph(f: Font, mut path: svg.PathBuf, glyph: u64, t: Part, deep: u64) {
+    if glyph >= f.glyphs.len() || deep > 4 { return }
+    let g = f.glyphs[glyph]
+    for k in g.parts.0..g.parts.1 {
+        let p = f.parts[k]
+        let inner = Part {
+            glyph: 0
+            a: p.a * t.a + p.b * t.c
+            b: p.a * t.b + p.b * t.d
+            c: p.c * t.a + p.d * t.c
+            d: p.c * t.b + p.d * t.d
+            x: p.x * t.a + p.y * t.c + t.x
+            y: p.x * t.b + p.y * t.d + t.y
+        }
+        f.trace_glyph(mut path, p.glyph, inner, deep + 1)
+    }
+    let from = g.spots.0
+    for k in g.spots.0..g.spots.1 {
+        if !f.spots[k].last { continue }
+        f.trace_ring(mut path, from, k + 1, t)
+        from = k + 1
+    }
+}
+
+/// One closed line. Between two points beside it, there is one on it in the middle.
+priv fn Font.trace_ring(f: Font, mut path: svg.PathBuf, from: u64, to: u64, t: Part) {
+    let n = to - from
+    if n < 2 { return }
+    let begin: u64 = 0
+    while begin < n && !f.spots[from + begin].on { begin += 1 }
+    let first = if begin < n { f.spots[from + begin].placed(t) } else {
+        let a = f.spots[from].placed(t)
+        let b = f.spots[to - 1].placed(t)
+        begin = n - 1
+        ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5)
+    }
+    path.move_to(first.0, first.1)
+    let pull: Option<(f64, f64)> = .None
+    for k in 1..=n {
+        let s = f.spots[from + (begin + k) % n]
+        let p = if k == n { first } else { s.placed(t) }
+        let on = k == n || s.on
+        if pull is .Some(q) {
+            if on { path.quad_to(q.0, q.1, p.0, p.1) } else { path.quad_to(q.0, q.1, (q.0 + p.0) * 0.5, (q.1 + p.1) * 0.5) }
+        } else if on { path.line_to(p.0, p.1) }
+        pull = if on { .None } else { .Some(p) }
+    }
+    path.close()
+}
+
+priv fn Spot.placed(s: Spot, t: Part) -> (f64, f64) {
+    (s.x.to_f64() * t.a + s.y.to_f64() * t.c + t.x, s.x.to_f64() * t.b + s.y.to_f64() * t.d + t.y)
+}

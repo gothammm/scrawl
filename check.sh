@@ -4,8 +4,10 @@
 set -eu
 cd "$(dirname "$0")"
 mkdir -p checks/out
-blood build checks --release -o checks/out/checks
-blood build server --release -o checks/out/server
+blood build checks --release -o checks/out/checks & one=$!
+blood build server --release -o checks/out/server & two=$!
+wait $one
+wait $two
 case ${1:-all} in
   all) set -- editing arranging tying files modes touch touch-pad formats keeping drawings sharing breaks ;;
   pictures) set -- board dark phone ;;

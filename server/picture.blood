@@ -1,0 +1,291 @@
+/// Draws a board as a picture, for those who have no browser. It follows the same orders as the page does in
+/// `web/paint.js`; what they mean is written in `app/ink.blood`.
+namespace server
+
+/// All fonts, those of the page in its order: handwriting, plain, code. Each comes in several files.
+pub struct Fonts { files: Vec<(u8, Font)> }
+
+pub fn read_fonts(dir: str) -> Fonts needs { std.sys.Fs } {
+    let out = Fonts { files: [] }
+    let names = ["script", "plain", "code"]
+    for k in 0..names.len() {
+        for part in ["latin", "latin-ext", "cyrillic"] {
+            if (try std.sys.Fs.read("$dir/${names[k]}-$part.woff2")) is .Ok(file) {
+                if read_font(file) is .Some(font) { out.files.push((k.to_u8(), font)) }
+            }
+        }
+    }
+    out
+}
+
+/// Tells the drawing tool how wide all letters are, which the page's browser would measure.
+pub fn Fonts.teach(f: Fonts, mut w: scrawl.World) {
+    for k in 0..f.files.len() {
+        let font: view Font = f.files[k].1
+        w.set_width(f.files[k].0, 0, font.standing())
+        for c in font.letters.keys() { w.set_width(f.files[k].0, c, font.width_of(c) ?? 0.55) }
+    }
+}
+
+priv struct Painter {
+    canvas: svg.Canvas
+    /// Where a shape is drawn that has to be laid over the rest as a whole.
+    layer: svg.Canvas
+    path: svg.PathBuf
+    line: svg.PathBuf
+    broken: svg.PathBuf
+    raster: svg.RasterScratch
+    pen: svg.StrokeScratch
+}
+
+/// What a part of the canvas can be drawn on, in its own points: left, top, right and bottom.
+@derive(Copy)
+priv struct Within { x0: f64, y0: f64, x1: f64, y1: f64 }
+
+/// The picture as a PNG, no wider or higher than `most`. It shows everything, or only what is in `part`.
+pub fn paint(mut w: scrawl.World, fonts: Fonts, part: Option<scrawl.Area>, most: f64) -> Vec<u8> fails { bl.Fail } {
+    let what = w.for_picture(false)
+    let area = part ?? what.1
+    let scale = std.f64.min(most / std.f64.max(std.f64.max(area.w(), area.h()), 1.0), 2.0)
+    let wide = std.f64.max(std.f64.ceil(area.w() * scale), 1.0).to_u64()
+    let high = std.f64.max(std.f64.ceil(area.h() * scale), 1.0).to_u64()
+    let ink = scrawl.Ink {}
+    w.ink_picture(mut ink, what.0, area, scale, true)
+    let p = Painter {
+        canvas: svg.canvas_try_new(wide, high) catch { _ => fail .PayloadTooLarge }
+        layer: svg.canvas_try_new(wide, high) catch { _ => fail .PayloadTooLarge }
+        path: svg.path_buf_new(256)
+        line: svg.path_buf_new(1024)
+        broken: svg.path_buf_new(256)
+        raster: svg.raster_scratch_new(wide, high)
+        pen: svg.stroke_scratch_new()
+    }
+    p.follow(mut w, fonts, ink.words)
+    let pixels: Vec<u8> = []
+    svg.canvas_to_rgba8(p.canvas, mut pixels)
+    image.png_encode(image.Image { w: wide.to_u32(), h: high.to_u32(), pixels }) catch { _ => fail .Internal }
+}
+
+priv fn number(word: u32) -> f64 { std.f32.from_bits(word).to_f64() }
+
+priv fn colour(c: u32) -> u32 {
+    svg.pack_premul(svg.rgba(((c >> 16) & 255).to_u8(), ((c >> 8) & 255).to_u8(), (c & 255).to_u8(), (c >> 24).to_u8()), 1.0)
+}
+
+/// How many numbers follow an order. Words are counted on their own.
+priv fn length_of(op: u32) -> u64 {
+    if op == scrawl.MOVE || op == scrawl.LINE_TO { 2 } else if op == scrawl.CURVE { 6 } else if op == scrawl.FILL { 1 } else if op == scrawl.STROKE { 4 }
+    else if op == scrawl.PICTURE || op == scrawl.PLAY { 7 } else if op == scrawl.HOLE || op == scrawl.CLIP { 4 } else if op == scrawl.CAMERA { 3 } else { 0 }
+}
+
+/// The whole picture: the paper, and then one shape after the other.
+priv fn Painter.follow(mut p: Painter, mut w: scrawl.World, fonts: Fonts, words: [u32]) {
+    let tf = svg.tf_identity()
+    let clip: Option<Within> = .None
+    let i: u64 = 0
+    while i < words.len() {
+        let op = words[i]
+        i += 1
+        if op == scrawl.CAMERA {
+            tf = svg.tf_mul(svg.tf_scale(number(words[i]), number(words[i])), svg.tf_translate(-number(words[i + 1]), -number(words[i + 2])))
+        } else if op == scrawl.CLIP {
+            let a = tf.apply(number(words[i]), number(words[i + 1]))
+            let b = tf.apply(number(words[i]) + number(words[i + 2]), number(words[i + 1]) + number(words[i + 3]))
+            clip = .Some(Within { x0: a.x, y0: a.y, x1: b.x, y1: b.y })
+        } else if op == scrawl.UNCLIP { clip = .None } else if op == scrawl.PLAY {
+            let ink = scrawl.Ink {}
+            let s = w.shapes[words[i].to_u64()]
+            w.ink_shape(mut ink, s, false)
+            let place = svg.tf_mul(svg.tf_mul(tf, svg.tf_translate(number(words[i + 3]), number(words[i + 4]))), svg.tf_rotate_deg(number(words[i + 5]) * 180.0 / std.f64.PI))
+            p.shape(fonts, ink.words, place, number(words[i + 6]), clip)
+        } else {
+            i = p.step(fonts, words, i - 1, tf, false)
+            continue
+        }
+        i += length_of(op)
+    }
+}
+
+/// Draws one shape. One that is see-through, or cut off by a frame or by words on an arrow, is drawn aside first.
+priv fn Painter.shape(mut p: Painter, fonts: Fonts, words: [u32], tf: svg.Transform, opacity: f64, clip: Option<Within>) {
+    let hole: Option<Within> = .None
+    let seen = svg.bbox_empty()
+    let i: u64 = 0
+    while i < words.len() {
+        let op = words[i]
+        if op == scrawl.HOLE { hole = .Some(Within { x0: number(words[i + 1]), y0: number(words[i + 2]), x1: number(words[i + 1]) + number(words[i + 3]), y1: number(words[i + 2]) + number(words[i + 4]) }) }
+        if op == scrawl.WRITE {
+            let size = number(words[i + 2])
+            let long = words[i + 6].to_u64()
+            include(mut seen, tf, number(words[i + 4]) - size, number(words[i + 5]) - size * 1.5)
+            include(mut seen, tf, number(words[i + 4]) + size * (long.to_f64() + 1.0), number(words[i + 5]) + size)
+            i += 7 + (long + 3) / 4
+            continue
+        }
+        let n = length_of(op)
+        if op == scrawl.MOVE || op == scrawl.LINE_TO || op == scrawl.CURVE {
+            for k in 0..n / 2 { include(mut seen, tf, number(words[i + 1 + k * 2]), number(words[i + 2 + k * 2])) }
+        }
+        if op == scrawl.PICTURE {
+            include(mut seen, tf, number(words[i + 1]), number(words[i + 2]))
+            include(mut seen, tf, number(words[i + 1]) + number(words[i + 3]), number(words[i + 2]) + number(words[i + 4]))
+        }
+        i += 1 + n
+    }
+    let aside = opacity < 0.995 || clip.is_some() || hole.is_some()
+    let at: u64 = 0
+    while at < words.len() { at = p.step(fonts, words, at, tf, aside) }
+    if aside && seen.valid { p.lay(tf, seen, opacity, clip, hole) }
+}
+
+/// All corners of a box can be the outermost one when it is turned, but pens reach further than that anyway.
+priv fn include(mut seen: svg.BBox, tf: svg.Transform, x: f64, y: f64) {
+    let q = tf.apply(x, y)
+    svg.bbox_include(mut seen, q.x, q.y)
+}
+
+/// Lays what was drawn aside over the picture, and wipes it away there.
+priv fn Painter.lay(mut p: Painter, tf: svg.Transform, seen: svg.BBox, opacity: f64, clip: Option<Within>, hole: Option<Within>) {
+    let wide = p.canvas.width
+    let edge = 60.0 * tf.max_scale() + 4.0
+    let long = std.f64.hypot(seen.max_x - seen.min_x, seen.max_y - seen.min_y)
+    let x0 = std.f64.clamp(seen.min_x - edge - long, 0.0, wide.to_f64()).to_u64()
+    let x1 = std.f64.clamp(seen.max_x + edge + long, 0.0, wide.to_f64()).to_u64()
+    let y0 = std.f64.clamp(seen.min_y - edge - long, 0.0, p.canvas.height.to_f64()).to_u64()
+    let y1 = std.f64.clamp(seen.max_y + edge + long, 0.0, p.canvas.height.to_f64()).to_u64()
+    let back = tf.invert()
+    let share = std.f64.round(opacity * 256.0).to_u32()
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let at = (y * wide + x) * 4
+            if p.layer.pixels[at + 3] == 0 { continue }
+            let fx = x.to_f64() + 0.5
+            let fy = y.to_f64() + 0.5
+            let shown = true
+            if clip is .Some(c) { shown = fx >= c.x0 && fx < c.x1 && fy >= c.y0 && fy < c.y1 }
+            if hole is .Some(h) && back is .Some(b) {
+                let q = b.apply(fx, fy)
+                shown = shown && !(q.x >= h.x0 && q.x < h.x1 && q.y >= h.y0 && q.y < h.y1)
+            }
+            let rest = 256 - ((p.layer.pixels[at + 3].to_u32() * share + 127) / 255)
+            for k in 0..4 {
+                let over = p.layer.pixels[at + k].to_u32() * share
+                if shown { p.canvas.pixels[at + k] = std.num.min((over + p.canvas.pixels[at + k].to_u32() * rest + 128) >> 8, 255).to_u8() }
+                p.layer.pixels[at + k] = 0
+            }
+        }
+    }
+}
+
+priv fn Painter.fill(mut p: Painter, tf: svg.Transform, c: u32, aside: bool) {
+    if aside { svg.raster_fill_solid(mut p.layer, p.path, tf, .NonZero, colour(c), mut p.raster) } else { svg.raster_fill_solid(mut p.canvas, p.path, tf, .NonZero, colour(c), mut p.raster) }
+}
+
+/// Carries out the order at `at`, and gives the place of the next.
+priv fn Painter.step(mut p: Painter, fonts: Fonts, words: [u32], at: u64, tf: svg.Transform, aside: bool) -> u64 {
+    let op = words[at]
+    let i = at + 1
+    if op == scrawl.MOVE { p.path.move_to(number(words[i]), number(words[i + 1])) }
+    else if op == scrawl.LINE_TO { p.path.line_to(number(words[i]), number(words[i + 1])) }
+    else if op == scrawl.CURVE { p.path.cubic_to(number(words[i]), number(words[i + 1]), number(words[i + 2]), number(words[i + 3]), number(words[i + 4]), number(words[i + 5])) }
+    else if op == scrawl.CLOSE { p.path.close() }
+    else if op == scrawl.FILL {
+        p.fill(tf, words[i], aside)
+        p.path.clear()
+    } else if op == scrawl.STROKE {
+        p.stroke(tf, words[i], number(words[i + 1]), number(words[i + 2]), number(words[i + 3]), aside)
+        p.path.clear()
+    } else if op == scrawl.PICTURE {
+        // The pictures on a board come from strangers, so they are never opened here.
+        let x = number(words[i])
+        let y = number(words[i + 1])
+        svg.build_rect_path(mut p.path, x, y, number(words[i + 2]), number(words[i + 3]), number(words[i + 4]), number(words[i + 4]))
+        p.fill(tf, 0x50808080, aside)
+        p.path.clear()
+    } else if op == scrawl.WRITE {
+        let long = words[i + 5].to_u64()
+        let text: Vec<u8> = []
+        for k in 0..long { text.push(((words[i + 6 + k / 4] >> (k % 4 * 8).to_u32()) & 255).to_u8()) }
+        p.write(fonts, tf, words[i].to_u8(), number(words[i + 1]), words[i + 2], number(words[i + 3]), number(words[i + 4]), text, aside)
+        return i + 6 + (long + 3) / 4
+    }
+    i + length_of(op)
+}
+
+priv fn Painter.write(mut p: Painter, fonts: Fonts, tf: svg.Transform, font: u8, size: f64, c: u32, x: f64, y: f64, text: [u8], aside: bool) {
+    let at: u64 = 0
+    let pen = x
+    p.path.clear()
+    while at < text.len() {
+        let letter = scrawl.letter(text, mut at)
+        let wide: Option<f64> = .None
+        for k in 0..fonts.files.len() {
+            if fonts.files[k].0 != font || wide.is_some() { continue }
+            wide = fonts.files[k].1.width_of(letter)
+            if wide.is_some() { fonts.files[k].1.trace(mut p.path, letter, pen, y, size) }
+        }
+        if wide.is_none() && letter > ' ' {
+            // A letter that no font here has, such as an emoji, is a box.
+            svg.build_rect_path(mut p.path, pen + size * 0.05, y - size * 0.6, size * 0.45, size * 0.6, size * 0.1, size * 0.1)
+        }
+        pen += (wide ?? 0.55) * size
+    }
+    p.fill(tf, c, aside)
+    p.path.clear()
+}
+
+/// Draws the path with a round pen.
+priv fn Painter.stroke(mut p: Painter, tf: svg.Transform, c: u32, wide: f64, dash: f64, gap: f64, aside: bool) {
+    let style = svg.StrokeStyle { width: wide, cap: .Round, join: .Round, miter_limit: 4.0 }
+    let slack = 0.2 / std.f64.max(tf.max_scale(), 0.01)
+    p.line.clear()
+    if dash > 0.0 && dash + gap > 0.01 {
+        p.broken.clear()
+        break_up(p.path, dash, gap, mut p.broken)
+        svg.expand_stroke(p.broken, style, slack, mut p.pen, mut p.line)
+    } else { svg.expand_stroke(p.path, style, slack, mut p.pen, mut p.line) }
+    if aside { svg.raster_fill_solid(mut p.layer, p.line, tf, .NonZero, colour(c), mut p.raster) } else { svg.raster_fill_solid(mut p.canvas, p.line, tf, .NonZero, colour(c), mut p.raster) }
+}
+
+/// The dashes of a path. Curves become short straight lines first.
+priv fn break_up(path: svg.PathBuf, dash: f64, gap: f64, mut out: svg.PathBuf) {
+    let from = scrawl.Point {}
+    let begin = scrawl.Point {}
+    let left = dash
+    let on = true
+    for k in 0..path.cmds.len() {
+        let points: Vec<scrawl.Point> = []
+        match path.cmds[k] {
+            .Move { x, y } => {
+                from = scrawl.pt(x, y)
+                begin = from
+                left = dash
+                on = true
+                out.move_to(x, y)
+            }
+            .Line { x, y } => points.push(scrawl.pt(x, y))
+            .Quad { cx: _, cy: _, x, y } => points.push(scrawl.pt(x, y))
+            .Cubic { c1x, c1y, c2x, c2y, x, y } => {
+                let bend = scrawl.Bend { a: from, b: scrawl.pt(c1x, c1y), c: scrawl.pt(c2x, c2y), d: scrawl.pt(x, y), straight: false }
+                for n in 1..=16 { points.push(bend.at(n.to_f64() / 16.0)) }
+            }
+            .Close => points.push(begin)
+        }
+        for to in points {
+            let long = scrawl.distance(from, to)
+            let gone = 0.0
+            // A line far longer than its dashes would never end.
+            if long / (dash + gap) > 4000.0 { gone = long }
+            while long - gone > left {
+                gone += left
+                let q = scrawl.mix(from, to, gone / long)
+                if on { out.line_to(q.x, q.y) } else { out.move_to(q.x, q.y) }
+                on = !on
+                left = if on { dash } else { gap }
+            }
+            left -= long - gone
+            if on { out.line_to(to.x, to.y) }
+            from = to
+        }
+    }
+}

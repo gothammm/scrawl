@@ -1,0 +1,132 @@
+namespace scrawl
+
+const FLOW: str = r##"{"direction":"right","shapes":[
+{"id":"start","type":"ellipse","text":"Start","background":"green"},
+{"id":"check","type":"diamond","text":"Is it paid?"},
+{"id":"ship","type":"rectangle","text":"Ship it","background":"#a5d8ff"},
+{"id":"ask","type":"rectangle","text":"Ask for the money again"},
+{"type":"arrow","from":"start","to":"check"},
+{"type":"arrow","from":"check","to":"ship","text":"yes"},
+{"type":"arrow","from":"check","to":"ask","text":"no"},
+{"type":"arrow","from":"ask","to":"check"}]}"##
+
+/// An empty board, with a block of ids.
+priv fn agent_board(mut w: World, whole: str, block: u32) {
+    if w.next_rev == 0 { begun(mut w) }
+    assert w.open_board(whole, block)
+}
+
+const EMPTY: str = "{\"all\":true,\"seq\":0,\"paper\":\"#ffffff\",\"put\":[]}"
+
+test "an agent draws a chart by saying what is connected" {
+    let one = someone()
+    draws_chart(mut one[0])
+}
+
+priv fn draws_chart(mut w: World) {
+    begun(mut w)
+    let d = desk()
+    agent_board(mut w, EMPTY, 3)
+    let done = w.draw_asked(FLOW)
+    assert done.wrong.is_empty()
+    assert done.messages.len() == 1
+    // Four shapes with words, four arrows, two of them with words.
+    assert w.count == 14
+    assert done.report.contains("\"start\":\"s49152\"") && done.report.contains("\"overlaps\":[]")
+    assert w.fault() == ""
+    let start = w.shapes[w.find(49152)]
+    let check = w.shapes[w.find(49153)]
+    let ship = w.shapes[w.find(49154)]
+    let ask = w.shapes[w.find(49155)]
+    // It goes to the right, and what follows on the same thing stands side by side.
+    assert start.x + start.w < check.x && check.x + check.w < ship.x && check.x + check.w < ask.x
+    assert ship.y + ship.h < ask.y || ask.y + ask.h < ship.y
+    // The board takes the messages, and gives the same drawing back.
+    for m in done.messages { d.post(m) }
+    let was = w.tell()
+    agent_board(mut w, d.whole(), 4)
+    assert w.tell() == was
+    assert was.contains("\"text\":\"Is it paid?\"") && was.contains("\"from\":\"s49153\"")
+}
+
+test "an agent changes and removes what is there, and only that" {
+    let one = someone()
+    changes_chart(mut one[0])
+}
+
+priv fn changes_chart(mut w: World) {
+    begun(mut w)
+    let d = desk()
+    agent_board(mut w, EMPTY, 3)
+    for m in w.draw_asked(FLOW).messages { d.post(m) }
+    agent_board(mut w, d.whole(), 4)
+    let count = w.count
+    let was = w.shapes[w.find(49154)]
+    let done = w.draw_asked("{\"shapes\":[{\"id\":\"s49154\",\"text\":\"Send it\",\"color\":\"red\"}]}")
+    assert done.wrong.is_empty() && done.messages.len() == 1 && w.count == count
+    // Its place and its look stay, and nothing else is sent.
+    let is = w.shapes[w.find(49154)]
+    assert is.x == was.x && is.w == was.w && is.back == was.back && is.stroke == 0xffe03131
+    assert done.messages[0].contains("Send it") && !done.messages[0].contains("s49152")
+    done = w.draw_asked("{\"remove\":[\"s49153\"]}")
+    // The arrows stay where they were, without an end, and its words are gone with it.
+    assert done.wrong.is_empty() && w.find(49153) == MANY && w.count == count - 2
+    assert w.fault() == ""
+}
+
+test "what an agent gets wrong changes nothing, and it is told what" {
+    let one = someone()
+    gets_it_wrong(mut one[0])
+}
+
+priv fn gets_it_wrong(mut w: World) {
+    begun(mut w)
+    let asked: [(str, str); 12] = [
+        ("{\"shapes\":[{\"type\":\"box\"}]}", "\"type\" has to be")
+        ("{\"shapes\":[{\"id\":\"s5\",\"x\":1}]}", "no such shape")
+        ("{\"shapes\":[{\"type\":\"arrow\",\"from\":\"a\",\"to\":\"b\"}]}", "which is no shape")
+        ("{\"shapes\":[{\"type\":\"arrow\"}]}", "needs \"from\" and \"to\"")
+        ("{\"shapes\":[{\"id\":\"a\",\"type\":\"text\"},{\"id\":\"a\",\"type\":\"text\"}]}", "named twice")
+        ("{\"shapes\":[{\"type\":\"rectangle\",\"color\":\"reddish\"}]}", "\"color\" has to be")
+        ("{\"shapes\":[{\"type\":\"rectangle\",\"fill\":\"dots\"}]}", "hachure, cross-hatch, solid, zigzag")
+        ("{\"shapes\":[{\"type\":\"rectangle\",\"frame\":\"none\"}]}", "there is no frame")
+        ("{\"shapes\":[{\"id\":\"a\",\"type\":\"rectangle\"},{\"type\":\"arrow\",\"from\":\"a\",\"to\":\"a\"}]}", "same shape")
+        ("{\"remove\":[\"s9\",7]}", "there is no \"s9\"")
+        ("{\"paper\":\"nice\"}", "is no colour")
+        ("nonsense", "not JSON")
+    ]
+    for one in asked {
+        agent_board(mut w, EMPTY, 3)
+        let done = w.draw_asked(one.0)
+        assert done.messages.is_empty() && done.wrong.len() > 0
+        assert done.wrong[0].contains(one.1)
+    }
+    for odd in ["{}", "[]", "7", "{\"shapes\":7,\"remove\":{}}", "{\"shapes\":[7,null,[]]}", "{\"shapes\":[{\"type\":\"rectangle\",\"x\":1e300,\"width\":-5,\"height\":\"wide\"}]}"] {
+        agent_board(mut w, EMPTY, 3)
+        let _ = w.draw_asked(odd)
+        let _ = w.arrange_asked(odd)
+        assert w.fault() == ""
+    }
+}
+
+test "a large chart is laid out without overlaps, rings and loners included" {
+    let one = someone()
+    lays_out_many(mut one[0])
+}
+
+priv fn lays_out_many(mut w: World) {
+    begun(mut w)
+    for way in ["right", "down"] {
+        agent_board(mut w, EMPTY, 3)
+        let list = ""
+        for k in 0..60 { list = "$list{\"id\":\"n$k\",\"type\":\"rectangle\",\"text\":\"Part number $k\"}," }
+        // The last ten have no arrows.
+        for k in 1..50 { list = "$list{\"type\":\"arrow\",\"from\":\"n${(k - 1) / 3}\",\"to\":\"n$k\"}," }
+        let done = w.draw_asked("{\"direction\":\"$way\",\"shapes\":[$list{\"type\":\"arrow\",\"from\":\"n40\",\"to\":\"n0\"},{\"id\":\"f\",\"type\":\"frame\",\"text\":\"All\"},{\"id\":\"in\",\"type\":\"text\",\"text\":\"Inside\",\"frame\":\"f\"}]}")
+        assert done.wrong.is_empty()
+        assert done.report.contains("\"overlaps\":[]")
+        assert w.fault() == ""
+        done = w.arrange_asked("{\"direction\":\"down\"}")
+        assert done.wrong.is_empty() && done.report.contains("\"overlaps\":[]")
+    }
+}

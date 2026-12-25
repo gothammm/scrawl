@@ -34,6 +34,8 @@ pub service Gate {
     /// Whether this visitor may ask for something now.
     fn may_ask(who: str) -> bool
     fn may_create(who: str) -> bool
+    /// Whether this visitor may ask for something that takes a while, such as a picture. It counts as many requests.
+    fn may_work(who: str) -> bool
     /// Notes what was sent to a visitor.
     fn sent(who: str, bytes: u64)
     /// Whether anything is left for this month.
@@ -43,8 +45,9 @@ pub service Gate {
 pub layer Gate.Disk(move dir: str): Gate needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
     let book: std.sync.Mutex<Book> = open_book(dir)?
 
-    fn may_ask(who: str) -> bool { book.with() { mut b => b.take(who, false) } }
-    fn may_create(who: str) -> bool { book.with() { mut b => b.take(who, true) } }
+    fn may_ask(who: str) -> bool { book.with() { mut b => b.take(who, 1.0, 0.0) } }
+    fn may_create(who: str) -> bool { book.with() { mut b => b.take(who, 0.0, 1.0) } }
+    fn may_work(who: str) -> bool { book.with() { mut b => b.take(who, 12.0, 0.0) } }
     fn sent(who: str, bytes: u64) { book.with() { mut b => b.count(dir, who, bytes) } }
     fn is_open() -> bool { book.with() { mut b => b.is_open() } }
 }
@@ -53,6 +56,7 @@ pub layer Gate.Disk(move dir: str): Gate needs { std.sys.Fs, std.sys.Clock, std.
 pub layer Gate.Open: Gate {
     fn may_ask(_who: str) -> bool { true }
     fn may_create(_who: str) -> bool { true }
+    fn may_work(_who: str) -> bool { true }
     fn sent(_who: str, _bytes: u64) {}
     fn is_open() -> bool { true }
 }
@@ -89,11 +93,14 @@ priv fn Book.put(mut b: Book, who: str, move v: Visitor) {
     b.visitors.insert(who.clone(), move v)
 }
 
-priv fn Book.take(mut b: Book, who: str, board: bool) -> bool needs { std.sys.Clock } {
+/// Takes this many requests and new boards from what the visitor has left, if there is enough.
+priv fn Book.take(mut b: Book, who: str, asks: f64, boards: f64) -> bool needs { std.sys.Clock } {
     let v = b.visitor(who)
-    let good = v.asks.left >= 1.0 && v.bytes.left > 0.0 && (!board || v.boards.left >= 1.0)
-    if good && !board { v.asks.left -= 1.0 }
-    if good && board { v.boards.left -= 1.0 }
+    let good = v.asks.left >= std.num.max(asks, 1.0) && v.bytes.left > 0.0 && v.boards.left >= boards
+    if good {
+        v.asks.left -= asks
+        v.boards.left -= boards
+    }
     b.put(who, move v)
     good
 }

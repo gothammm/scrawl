@@ -1,22 +1,57 @@
-/// The drawing tool itself, on the server. It reads what strangers send, and later draws for agents.
+/// The drawing tool itself, on the server. It reads what strangers send, and draws for agents.
 namespace server
 
 pub service Easel {
     /// Takes a message apart. `.None` when it is none.
     fn sort_out(text: str) -> Option<scrawl.Message> from {}
+    /// What is on a board, in words for an agent.
+    fn tell(whole: str) -> str from {}
+    /// Draws on a board what an agent asks for, or lays out what is there. `block` is a block of ids of its own.
+    fn draw(whole: str, block: u32, request: str, arrange: bool) -> scrawl.Drawn from {}
+    /// The board as a PNG, or the part of it that is asked for.
+    fn look(whole: str, part: Option<scrawl.Area>, most: f64) -> Vec<u8> from {} fails { bl.Fail }
 }
 
 /// One drawing in memory for all boards, because each takes 8 MB. Whoever uses it begins with an empty one.
-pub layer Easel.One: Easel {
-    let world: std.sync.Mutex<Vec<scrawl.World>> = new_world()
+/// `fonts` is the folder with the letters.
+pub layer Easel.One(fonts: str): Easel needs { std.sys.Fs } {
+    let letters: Fonts = read_fonts(fonts)
+    let world: std.sync.Mutex<Vec<scrawl.World>> = new_world(letters)
 
     fn sort_out(text: str) -> Option<scrawl.Message> { world.with() { mut w => w[0].sort_out(text) } }
+    fn tell(whole: str) -> str {
+        let out = ""
+        world.with() { mut w => out = tell_board(mut w[0], whole) }
+        out
+    }
+    fn draw(whole: str, block: u32, request: str, arrange: bool) -> scrawl.Drawn { world.with() { mut w => draw_board(mut w[0], whole, block, request, arrange) } }
+    fn look(whole: str, part: Option<scrawl.Area>, most: f64) -> Vec<u8> fails { bl.Fail } {
+        let r: Result<Vec<u8>, bl.Fail> = world.with() { mut w => try look_at(mut w[0], letters, whole, part, most) }
+        r?
+    }
+}
+
+priv fn tell_board(mut w: scrawl.World, whole: str) -> str from {} { if w.open_board(whole, 1) { w.tell() } else { "{}" } }
+
+priv fn draw_board(mut w: scrawl.World, whole: str, block: u32, request: str, arrange: bool) -> scrawl.Drawn {
+    if !w.open_board(whole, block) { return scrawl.Drawn { messages: [], report: "", wrong: ["the board could not be read"] } }
+    if arrange { w.arrange_asked(request) } else { w.draw_asked(request) }
+}
+
+priv fn look_at(mut w: scrawl.World, fonts: Fonts, whole: str, part: Option<scrawl.Area>, most: f64) -> Vec<u8> fails { bl.Fail } {
+    if !w.open_board(whole, 1) { fail .Internal }
+    paint(mut w, fonts, part, most)?
 }
 
 @cold
-priv fn new_world() -> std.sync.Mutex<Vec<scrawl.World>> {
+priv fn new_world(fonts: Fonts) -> std.sync.Mutex<Vec<scrawl.World>> {
     let one: Vec<scrawl.World> = Vec.with_capacity<scrawl.World>(1)
     one.push(scrawl.World {})
-    one[0].begin(1)
+    prepare(mut one[0], fonts)
     std.sync.Mutex.new(move one)
+}
+
+priv fn prepare(mut w: scrawl.World, fonts: Fonts) {
+    w.begin(1)
+    fonts.teach(mut w)
 }

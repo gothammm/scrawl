@@ -7,7 +7,21 @@ A whiteboard for hand-drawn sketches and diagrams: https://scrawl-board.fly.dev/
   <img src="docs/board.png" alt="A plan of an allotment drawn in Scrawl. The tomato bed is selected and its style panel is open.">
 </picture>
 
-Drawings are saved in your browser and never uploaded. After the first visit it works offline. Press `?` in the app for the keyboard shortcuts.
+Drawings are saved in your browser, and uploaded only when you share them. After the first visit it works offline. Press `?` in the app for the keyboard shortcuts.
+
+## Drawing together
+
+**Share** uploads the drawing to the server and gives you links: one to edit and one to only view. Whoever has a link can open the board, without an account, and sees changes as they happen. You can make new links at any time, which stops the old ones, or stop sharing, which deletes the board from the server. A shared board is also deleted when nobody has opened it for 90 days; everyone who edited it keeps a copy in their browser.
+
+## Agents
+
+Scrawl is also an [MCP](https://modelcontextprotocol.io) server, so an AI agent can draw with you. In Claude Code, for example:
+
+```sh
+claude mcp add --transport http scrawl https://scrawl-board.fly.dev/mcp
+```
+
+The agent can then make boards and open those whose link you give it. To let it use one board only, take the link for agents from the Share dialog instead. Agents say what connects to what, and Scrawl lays it out; they can also look at a picture of the board, move things and take them away.
 
 ## Files
 
@@ -23,7 +37,7 @@ The tools move to the bottom. Drag with one finger to draw and pinch to zoom.
 
 ## Building
 
-The drawing code in `app/` is written in Blood and compiles to WebAssembly. The page around it in `web/` is plain JavaScript.
+The drawing code in `app/` is written in Blood and compiles to WebAssembly. The page around it in `web/` is a thin layer of JavaScript, because browsers need one.
 
 ```sh
 ./test.sh                 # run the tests
@@ -38,7 +52,7 @@ You need the Blood compiler. `check.sh` and `deploy.sh` also need Chrome, and `c
 
 ## The server
 
-`server/` serves the built site with [Bloodline](https://github.com/gothammm/bloodline), a web framework for Blood. It runs on Fly.io at https://scrawl-board.fly.dev/.
+`server/` is written in Blood too, with the web framework [Bloodline](https://github.com/gothammm/bloodline). It serves the built site, keeps shared boards in files, passes changes on, and lets agents in at `/mcp`. It stores only hashes of the links. It runs on Fly.io at https://scrawl-board.fly.dev/.
 
 ```sh
 ./build.sh && blood run server.main    # http://127.0.0.1:8080
