@@ -26,7 +26,7 @@ pub fn letter(text: [u8], mut at: u64) -> u32 {
 
 /// Marks that sit on the letter before them.
 priv fn no_width(c: u32) -> bool {
-    (c >= 0x300 && c < 0x370) || c == 0x200d || c == 0xfe0e || c == 0xfe0f || (c >= 0x1f3fb && c <= 0x1f3ff) || c == '\r'
+    c == 0 || is_mark(c) || (c >= 0x300 && c < 0x370) || c == 0x200d || c == 0xfe0e || c == 0xfe0f || (c >= 0x1f3fb && c <= 0x1f3ff) || c == '\r'
 }
 
 priv fn slot_of(font: u8, c: u32) -> u64 {
@@ -54,7 +54,7 @@ pub fn World.learn(mut w: World, font: u8, text: [u8]) {
     w.want(font, ' ')
     let at: u64 = 0
     while at < text.len() {
-        let c = letter(text, mut at)
+        let c = letter_joined(text, mut at)
         if c >= ' ' && !no_width(c) { w.want(font, c) }
     }
 }
@@ -128,7 +128,7 @@ pub fn World.rows(w: World, text: [u8], font: u8, size: f64, room: f64) -> Vec<R
     let at: u64 = 0
     while at < text.len() {
         let here = at
-        let c = letter(text, mut at)
+        let c = letter_joined(text, mut at)
         if c == '\n' {
             out.push(Row { from, to: here, wide })
             from = at
@@ -220,6 +220,36 @@ pub fn World.fit_text(mut w: World, i: u64) {
     w.place(i, anchored(s, wide, high, s.align.to_f64() * 0.5, 0.0))
 }
 
+/// Whether a box lies across the edge of a frame.
+priv fn World.on_edge(w: World, box: Area) -> bool {
+    for i in 0..w.count {
+        if w.shapes[i].kind != FRAME { continue }
+        let f = bounds(w.shapes[i])
+        if f.meets(box.grown(3.0)) && !f.covers(box.grown(3.0)) { return true }
+    }
+    false
+}
+
+/// Where the words of the arrows are that come before this one.
+priv fn World.words_before(mut w: World, i: u64) -> Vec<Area> {
+    let out: Vec<Area> = []
+    for k in 0..i {
+        if w.shapes[k].label == 0 || (w.shapes[k].kind != ARROW && w.shapes[k].kind != LINE) { continue }
+        let t = w.find(w.shapes[k].label)
+        if t < MANY { out.push(bounds(w.shapes[t])) }
+    }
+    out
+}
+
+/// Whether a box lies on one of the shapes that an arrow connects.
+priv fn World.on_ends(w: World, arrow: Shape, box: Area) -> bool {
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if (s.id == arrow.start.to || s.id == arrow.end.to) && s.kind != FRAME && bounds(s).meets(box) { return true }
+    }
+    false
+}
+
 /// Puts the words that belong to a shape into it, and makes the shape higher when they need it.
 pub fn World.fit_label(mut w: World, i: u64) {
     let s = w.shapes[i]
@@ -234,12 +264,22 @@ pub fn World.fit_label(mut w: World, i: u64) {
         let path = flat(w.track(s))
         let long = length_of(path)
         let rows = w.rows(text, t.font, t.size, std.f64.max(long * 0.7, t.size * 11.0))
-        let middle = along(path, long * 0.5)
-        let at = turned(s.x + s.w * 0.5 + middle.x, s.y + s.h * 0.5 + middle.y, s.x + s.w * 0.5, s.y + s.h * 0.5, s.angle)
         t.w = widest(rows)
         t.h = rows.len().to_f64() * t.size * leading(t.font)
-        t.x = at.0 - t.w * 0.5
-        t.y = at.1 - t.h * 0.5
+        // In the middle, or as near to it as they lie neither on the edge of a frame nor on words of an arrow before this.
+        let others = w.words_before(i)
+        for k in 0..15 {
+            let share = 0.5 + ((k + 1) / 2).to_f64() * 0.05 * (if k % 2 == 1 { 1.0 } else { -1.0 })
+            let p = along(path, long * share)
+            let at = turned(s.x + s.w * 0.5 + p.x, s.y + s.h * 0.5 + p.y, s.x + s.w * 0.5, s.y + s.h * 0.5, s.angle)
+            let box = Area { x0: at.0 - t.w * 0.5, y0: at.1 - t.h * 0.5, x1: at.0 + t.w * 0.5, y1: at.1 + t.h * 0.5 }
+            let good = !w.on_edge(box) && (k == 0 || !w.on_ends(s, box))
+            for other in others { good = good && !other.meets(box) }
+            if k > 0 && !good { continue }
+            t.x = box.x0
+            t.y = box.y0
+            if good { break }
+        }
         t.angle = 0.0
         t.fit = false
         w.place(k, t)
@@ -289,4 +329,23 @@ pub fn World.ink_text(w: World, mut ink: Ink, s: Shape, colour: u32) {
 /// Tells how wide a letter is, for a size of 1, where no page can measure it.
 pub fn World.set_width(mut w: World, font: u8, c: u32, wide: f64) {
     w.widths[slot_of(font, c)] = (std.f64.clamp(wide, 0.0, 60.0) * 1000.0 + 0.5).to_u16() + 1
+}
+
+test "words on an arrow keep off the edges of frames" {
+    let w = World {}
+    w.begin(1)
+    assert w.open_named("{\"elements\":[]}")
+    let text = "{\"shapes\":[{\"id\":\"f\",\"type\":\"frame\",\"x\":-40,\"y\":-60,\"width\":310,\"height\":200},{\"id\":\"a\",\"type\":\"rectangle\",\"x\":0,\"y\":0,\"width\":100,\"height\":80,\"frame\":\"f\"},{\"id\":\"b\",\"type\":\"rectangle\",\"x\":440,\"y\":0,\"width\":100,\"height\":80},{\"type\":\"arrow\",\"from\":\"a\",\"to\":\"b\",\"text\":\"asks\"}]}"
+    assert w.draw_asked(text).wrong.is_empty()
+    let checked = false
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.kind != ARROW { continue }
+        let box = bounds(w.shapes[w.find(s.label)])
+        // The middle of the arrow is on the edge.
+        assert std.f64.abs(s.x + s.w * 0.5 - 270.0) < 10.0
+        assert !w.on_edge(box) && !w.on_ends(s, box) && std.f64.abs(box.mx() - 270.0) < 80.0
+        checked = true
+    }
+    assert checked
 }

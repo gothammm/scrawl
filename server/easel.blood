@@ -52,7 +52,7 @@ priv fn draw_board(mut w: scrawl.World, whole: str, block: u32, request: str, ar
     if arrange { w.arrange_asked(request) } else { w.draw_asked(request) }
 }
 
-priv fn look_at(mut w: scrawl.World, fonts: Fonts, whole: str, part: Option<scrawl.Area>, most: f64, dark: bool) -> Vec<u8> needs { std.sys.Clock } fails { bl.Fail } {
+priv fn look_at(mut w: scrawl.World, fonts: Fonts, whole: str, part: Option<scrawl.Area>, most: f64, dark: bool) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
     if !w.open_board(whole, 1) { fail .Internal }
     paint(mut w, fonts, Wish { part, most, dark })?
 }

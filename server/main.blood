@@ -145,7 +145,7 @@ test "who asks too much is turned away, and others are not" {
         std.sys.Fs.make_dir_all(SITE)?
         std.sys.write_text("site/index.html", "home")?
         let one = bl.Req.get("/").with_header("fly-client-ip", "1.2.3.4")
-        for _ in 0..200 { assert bl.Web.respond(one.clone()).status == 200 }
+        for _ in 0..900 { assert bl.Web.respond(one.clone()).status == 200 }
         let no = bl.Web.respond(one)
         assert no.status == 429 && (no.header("retry-after") ?? "") == "5"
         assert bl.Web.respond(bl.Req.get("/health").with_header("fly-client-ip", "1.2.3.4")).status == 200

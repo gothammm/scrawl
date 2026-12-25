@@ -115,7 +115,7 @@ pub fn tools_for_files() -> str {
     list_tools(true, tool("export", "Export to a file", "Writes a board into a file on this computer.", false, true, "$to,$DARK", "\"to\"")).replace(std.json.encode(BOARD_ABOUT), std.json.encode(FILE_ABOUT))
 }
 
-const THEME: str = r#""theme":{"description":"How all new shapes look, unless they say otherwise: a name, or an object with any of name, color, background, fill, dash, strokeWidth, roughness and font. Use the same one for everything on a board.","anyOf":[{"type":"string","enum":["sketch","simple","neat","blueprint","pastel","marker","chalk"]},{"type":"object"}]}"#
+const THEME: str = r#""theme":{"description":"How all new shapes look, unless they say otherwise: a name, or an object with any of name, color, background, fill, dash, strokeWidth, roughness and font. Without it, they look like most of the board.","anyOf":[{"type":"string","enum":["sketch","simple","neat","blueprint","pastel","marker","chalk"]},{"type":"object"}]}"#
 const DARK: str = r#""dark":{"type":"boolean","description":"As it looks in the dark theme, which each person can choose for themselves. The paper of the board is set with draw."}"#
 const EXPORT: str = r#""format":{"type":"string","enum":["png","svg","scrawl"],"description":"A picture, or with scrawl a drawing that can be edited in Scrawl and Excalidraw."},"size":{"type":"integer","description":"For a PNG: how many points it is wide or high at most, up to 2400."}"#
 

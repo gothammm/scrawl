@@ -4,11 +4,11 @@ namespace server
 
 /// The most that a request may hold: a picture, or one message.
 pub const MOST_BODY: u64 = 3_000_000
-/// How many people can have a board open.
-const MOST_LISTENERS: u64 = 60
-/// How many boards one visitor can have open, and how many are open for everybody. The rest of the connections stays
-/// free for requests, so that nobody can take them all.
-const MOST_OWN: u64 = 20
+/// How many people can have a board open. The page says so to the next one.
+const MOST_LISTENERS: u64 = 30
+/// How many boards one visitor can have open, which can be a whole class behind one address, and how many are open for
+/// everybody. The rest of the connections stays free for requests, so that nobody can take them all.
+const MOST_OWN: u64 = 60
 const MOST_OPEN: u64 = 300
 /// The topic that counts everybody. It comes last when a connection opens, so whoever is in it hears everything else.
 const EVERYBODY: str = "all"
@@ -92,7 +92,8 @@ priv fn answer_api(req: bl.Req, who: str) -> bl.Resp needs { Boards, Gate, bl.Li
         }
         ("GET", "/api/board/events") => {
             let own = "visitor $who"
-            if bl.Live.listeners(pass.topic) >= MOST_LISTENERS || bl.Live.listeners(own) >= MOST_OWN { fail .TooManyRequests }
+            if bl.Live.listeners(pass.topic) >= MOST_LISTENERS { fail .Conflict }
+            if bl.Live.listeners(own) >= MOST_OWN { fail .TooManyRequests }
             if bl.Live.listeners(EVERYBODY) >= MOST_OPEN { fail .ServiceUnavailable }
             bl.Resp.live(pass.topic).counted_in(own).counted_in(EVERYBODY)
         }

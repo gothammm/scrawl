@@ -21,7 +21,7 @@ test "a board becomes a picture with all its letters" {
     let one = one_world()
     provide { std.sys.Host } {
         let fonts = read_fonts("web/fonts")
-        assert fonts.files.len() == 9
+        assert fonts.files.len() == 10
         paint_sample(mut one[0], fonts)?
     }
 }
@@ -48,12 +48,12 @@ test "words with an emoji in them are drawn as a whole" {
 }
 
 /// How dark a part of a picture of some words is.
-priv fn ink_of(mut w: scrawl.World, fonts: Fonts, words: str, part: scrawl.Area) -> u64 needs { std.sys.Clock } fails { bl.Fail } {
+priv fn ink_of(mut w: scrawl.World, fonts: Fonts, words: str, part: scrawl.Area) -> u64 needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
     assert w.open("{\"elements\":[{\"id\":\"a\",\"type\":\"text\",\"x\":0,\"y\":0,\"width\":300,\"height\":25,\"strokeColor\":\"#1e1e1e\",\"fontSize\":20,\"fontFamily\":5,\"originalText\":\"$words\",\"autoResize\":true}]}")
     paint(mut w, fonts, Wish { part: .Some(part), most: 400.0 })?.len()
 }
 
-priv fn paint_emoji(mut w: scrawl.World, fonts: Fonts) needs { std.sys.Clock } fails { bl.Fail } {
+priv fn paint_emoji(mut w: scrawl.World, fonts: Fonts) needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
     w.begin(1)
     fonts.teach(mut w)
     let start = scrawl.Area { x1: 50.0, y1: 25.0 }
@@ -62,4 +62,25 @@ priv fn paint_emoji(mut w: scrawl.World, fonts: Fonts) needs { std.sys.Clock } f
     assert word > nothing + 200
     // What comes after a word does not change it.
     assert ink_of(mut w, fonts, "Hello   \u{1f680}", start)? == word
+}
+
+test "Chinese and Arabic words are drawn, and not boxes" {
+    let one = one_world()
+    provide { std.sys.Host } {
+        let fonts = read_fonts("web/fonts")
+        paint_others(mut one[0], fonts)?
+    }
+}
+
+priv fn paint_others(mut w: scrawl.World, fonts: Fonts) needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
+    w.begin(1)
+    fonts.teach(mut w)
+    let all = scrawl.Area { x1: 300.0, y1: 25.0 }
+    let boxes = ink_of(mut w, fonts, "가나다라", all)?
+    assert fonts.missing(w) == "가나다라"
+    // As it is written today, as before, and with Japanese.
+    for words in ["用户登录 → 数据库，", "繁體龜", "かなカナ", "السلام عليكم", "پژوهش گچ"] {
+        assert ink_of(mut w, fonts, words, all)? > boxes
+        assert fonts.missing(w) == "" && w.wanted_len == 0
+    }
 }

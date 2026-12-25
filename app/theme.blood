@@ -111,7 +111,7 @@ priv fn same_look(a: Shape, b: Shape) -> bool {
     a.stroke == b.stroke && a.back == b.back && a.fill == b.fill && a.thick == b.thick && a.rough == b.rough && a.dash == b.dash && a.round == b.round && a.font == b.font
 }
 
-priv fn looks_like(s: Shape, t: Theme, colours: bool) -> bool {
+fn looks_like(s: Shape, t: Theme, colours: bool) -> bool {
     let now = s
     wear(mut now, t, colours)
     same_look(now, s)
@@ -136,10 +136,40 @@ priv fn World.selected_look_like(w: World, t: Theme, colours: bool) -> bool {
     true
 }
 
+/// The theme that most of the drawing has, which new shapes of an agent take over. Colours that somebody chose do not
+/// count against it.
+priv fn World.theme_of_all(w: World) -> Theme {
+    let best = Theme {}
+    let most: u64 = 0
+    for t in THEMES {
+        let all: u64 = 0
+        let same: u64 = 0
+        let points: u64 = 0
+        for i in 0..w.count {
+            let s = w.shapes[i]
+            if s.kind > ELLIPSE { continue }
+            all += 1
+            if looks_like(s, t.1, false) { same += 1 }
+            if looks_like(s, t.1, true) { points += 1 }
+        }
+        if same * 2 > all && same + points > most {
+            most = same + points
+            best = t.1
+        }
+    }
+    best
+}
+
 /// Reads what an agent wants all new shapes to look like: the name of a theme, or fields, which can begin with one.
 fn World.pen_asked(mut w: World, root: std.json.DocNode, mut wrong: Vec<str>) {
     w.pen = Shape {}
-    let .Some(n) = root.get("theme") else { return }
+    let .Some(n) = root.get("theme") else {
+        let t = w.theme_of_all()
+        wear(mut w.pen, t, true)
+        w.pen.font = t.font
+        w.pen.elbow = t.elbow
+        return
+    }
     let name = if n.is_object() { text_in(n, "name") } else { n.as_str() ?? "" }
     let t = Theme {}
     if name != "" {

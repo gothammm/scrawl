@@ -1,0 +1,161 @@
+/// Arabic letters. They join, and look different at the beginning, in the middle and at the end of a word. Each of these
+/// looks has a number of its own, so that it can be measured and drawn by itself.
+namespace scrawl
+
+/// A letter, the number of how it looks alone, and how many looks it has: alone, at the end, at the beginning and in the
+/// middle. Those with two do not join the letter after them. Some are for Persian and Urdu.
+const LOOKS: [(u32, u32, u32); 48] = [
+    (0x621, 0xfe80, 1), (0x622, 0xfe81, 2), (0x623, 0xfe83, 2), (0x624, 0xfe85, 2), (0x625, 0xfe87, 2), (0x626, 0xfe89, 4), (0x627, 0xfe8d, 2), (0x628, 0xfe8f, 4),
+    (0x629, 0xfe93, 2), (0x62a, 0xfe95, 4), (0x62b, 0xfe99, 4), (0x62c, 0xfe9d, 4), (0x62d, 0xfea1, 4), (0x62e, 0xfea5, 4), (0x62f, 0xfea9, 2), (0x630, 0xfeab, 2),
+    (0x631, 0xfead, 2), (0x632, 0xfeaf, 2), (0x633, 0xfeb1, 4), (0x634, 0xfeb5, 4), (0x635, 0xfeb9, 4), (0x636, 0xfebd, 4), (0x637, 0xfec1, 4), (0x638, 0xfec5, 4),
+    (0x639, 0xfec9, 4), (0x63a, 0xfecd, 4), (0x641, 0xfed1, 4), (0x642, 0xfed5, 4), (0x643, 0xfed9, 4), (0x644, 0xfedd, 4), (0x645, 0xfee1, 4), (0x646, 0xfee5, 4),
+    (0x647, 0xfee9, 4), (0x648, 0xfeed, 2), (0x649, 0xfeef, 2), (0x64a, 0xfef1, 4), (0x679, 0xfb66, 4), (0x67e, 0xfb56, 4), (0x686, 0xfb7a, 4), (0x688, 0xfb88, 2),
+    (0x691, 0xfb8c, 2), (0x698, 0xfb8a, 2), (0x6a9, 0xfb8e, 4), (0x6af, 0xfb92, 4), (0x6ba, 0xfb9e, 2), (0x6be, 0xfbaa, 4), (0x6c1, 0xfba6, 4), (0x6cc, 0xfbfc, 4),
+]
+const LAM: u32 = 0x644
+/// A line that makes words longer. It joins both sides.
+const LONGER: u32 = 0x640
+
+/// Marks above and below letters. They take no room.
+pub fn is_mark(c: u32) -> bool { (c >= 0x64b && c <= 0x65f) || c == 0x670 || (c >= 0x6d6 && c <= 0x6ed && c != 0x6dd && c != 0x6de && c != 0x6e5 && c != 0x6e6 && c != 0x6e9) }
+
+priv fn looks_of(c: u32) -> (u32, u32) {
+    for one in LOOKS { if one.0 == c { return (one.1, one.2) } }
+    (c, 0)
+}
+
+/// Lam and alef are written as one.
+priv fn lam_alef(alef: u32) -> u32 { if alef == 0x622 { 0xfef5 } else if alef == 0x623 { 0xfef7 } else if alef == 0x625 { 0xfef9 } else if alef == 0x627 { 0xfefb } else { 0 } }
+
+/// The letter before a place, or 0. Marks do not count.
+priv fn before(text: [u8], at: u64) -> (u32, u64) {
+    let k = at
+    while k > 0 {
+        k -= 1
+        while k > 0 && text[k] & 0xc0 == 0x80 { k -= 1 }
+        let from = k
+        let c = letter(text, mut from)
+        if !is_mark(c) { return (c, k) }
+    }
+    (0, 0)
+}
+
+priv fn after(text: [u8], at: u64) -> u32 {
+    let k = at
+    while k < text.len() {
+        let c = letter(text, mut k)
+        if !is_mark(c) { return c }
+    }
+    0
+}
+
+/// The letter at a place as it looks there, and moves on to the next one. It is 0 for one that is part of the one before.
+pub fn letter_joined(text: [u8], mut at: u64) -> u32 {
+    let here = at
+    let c = letter(text, mut at)
+    if c < 0x621 || c > 0x6cc || is_mark(c) { return c }
+    let looks = looks_of(c)
+    if looks.1 == 0 { return c }
+    let last = before(text, here)
+    if lam_alef(c) != 0 && last.0 == LAM { return 0 }
+    let joins = looks.1 > 1 && (last.0 == LONGER || looks_of(last.0).1 == 4)
+    let next = after(text, at)
+    if c == LAM && lam_alef(next) != 0 { return lam_alef(next) + (if joins { 1u32 } else { 0u32 }) }
+    let leads = looks.1 == 4 && (next == LONGER || looks_of(next).1 > 1)
+    looks.0 + (if joins && leads { 3u32 } else if leads { 2u32 } else if joins { 1u32 } else { 0u32 })
+}
+
+/// Hebrew and Arabic, which are read from the right.
+priv fn from_right(c: u32) -> bool { (c >= 0x590 && c < 0x660) || (c >= 0x66a && c < 0x6f0) || (c >= 0x6fa && c < 0x900) || (c >= 0xfb1d && c < 0xfe00) || (c >= 0xfe70 && c < 0xff00) }
+
+/// Digits, also those of Arabic and Persian.
+priv fn is_digit(c: u32) -> bool { (c >= '0' && c <= '9') || (c >= 0x660 && c < 0x66a) || (c >= 0x6f0 && c < 0x6fa) }
+
+priv fn is_other_letter(c: u32) -> bool { !from_right(c) && !is_digit(c) && ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c >= 0xc0 && !(c >= 0x2000 && c < 0x2c00)) }
+
+priv fn mirrored(c: u32) -> u32 {
+    let pairs: [(u32, u32); 4] = [('(', ')'), ('[', ']'), ('{', '}'), ('<', '>')]
+    for p in pairs {
+        if p.0 == c { return p.1 }
+        if p.1 == c { return p.0 }
+    }
+    c
+}
+
+/// Whether this is a bracket that was opened since `from`.
+priv fn closes(all: Vec<u32>, from: u64, n: u64) -> bool {
+    if mirrored(all[n]) >= all[n] { return false }
+    for k in from..n { if all[k] == mirrored(all[n]) { return true } }
+    false
+}
+
+/// The letters of a line as they stand from left to right. The line as a whole begins on the left, as in the page.
+/// This is the simple part of what Unicode asks for: words from the right, with the numbers in and after them.
+pub fn in_line(text: [u8]) -> Vec<u32> {
+    let all: Vec<u32> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let c = letter_joined(text, mut at)
+        if c != 0 { all.push(c) }
+    }
+    let out: Vec<u32> = []
+    let k: u64 = 0
+    while k < all.len() {
+        if !from_right(all[k]) {
+            out.push(all[k])
+            k += 1
+            continue
+        }
+        let end = k + 1
+        let n = k + 1
+        while n < all.len() && !is_other_letter(all[n]) {
+            if from_right(all[n]) || is_digit(all[n]) || closes(all, k, n) { end = n + 1 }
+            n += 1
+        }
+        let from = end
+        while from > k {
+            let to = from
+            from -= 1
+            // A number is read from the left, with its points, and a mark comes after its letter.
+            if is_digit(all[from]) {
+                while from > k && (is_digit(all[from - 1]) || (from > k + 1 && is_digit(all[from - 2]) && (all[from - 1] == '.' || all[from - 1] == ',' || all[from - 1] == ':'))) { from -= 1 }
+            } else { while from > k && is_mark(all[from]) { from -= 1 } }
+            if to - from == 1 { out.push(mirrored(all[from])) } else { for i in from..to { out.push(all[i]) } }
+        }
+        k = end
+    }
+    out
+}
+
+fn line_of(text: str) -> str {
+    let out = ""
+    for c in in_line(std.bytes.of_str(text)) { out = "$out${std.text.from_scalar(c)}" }
+    out
+}
+
+test "Arabic letters join" {
+    // Beginning, middle and end, and one that does not join what follows.
+    assert line_of("بيت") == "\u{fe96}\u{fef4}\u{fe91}"
+    assert line_of("دار") == "\u{fead}\u{fe8d}\u{fea9}"
+    // Lam and alef are one, alone and at the end.
+    assert line_of("لا") == "\u{fefb}" && line_of("بلا") == "\u{fefc}\u{fe91}"
+    // A mark does not come between them, and stays with its letter.
+    assert line_of("بَت") == "\u{fe96}\u{fe91}\u{64e}"
+}
+
+test "words from the right stand in their order, and numbers in theirs" {
+    assert line_of("Hello, world 12") == "Hello, world 12"
+    assert line_of("אב 12.5 ג") == "ג 12.5 בא"
+    assert line_of("a אב (ג) b") == "a (ג) בא b"
+    assert line_of("你好 → 12") == "你好 → 12"
+}
+
+test "what is measured is what is drawn" {
+    let w = World {}
+    w.begin(1)
+    w.set_width(PLAIN_FONT, 0xfefb, 0.5)
+    w.set_width(PLAIN_FONT, 0xfe8f, 0.9)
+    let text = std.bytes.of_str("لا ب")
+    w.set_width(PLAIN_FONT, ' ', 0.25)
+    assert std.f64.abs(w.rows(text, PLAIN_FONT, 10.0, 0.0)[0].wide - 16.5) < 0.01
+}

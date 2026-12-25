@@ -13,7 +13,7 @@ Drawings are saved in your browser, and uploaded only when you share them. After
 
 ## Drawing together
 
-**Share** uploads the drawing to the server and gives you links: one to edit and one to only view. A board has an address of its own, such as `/b/…`, which stays in the address bar: it is the link that you opened, and allows whoever gets it the same as you. Whoever has a link can open the board, without an account, and sees changes as they happen. You can make new links at any time, which stops the old ones, or stop sharing, which deletes the board from the server. A shared board is also deleted when nobody has opened it for 90 days; everyone who edited it keeps a copy in their browser.
+**Share** uploads the drawing to the server and gives you links: one to edit and one to only view. A board has an address of its own, such as `/b/…`, which stays in the address bar: it is the link that you opened, and allows whoever gets it the same as you. Whoever has a link can open the board, without an account, and sees changes as they happen. Up to 30 people can have a board open at the same time. You can make new links at any time, which stops the old ones, or stop sharing, which deletes the board from the server. A shared board is also deleted when nobody has opened it for 90 days; everyone who edited it keeps a copy in their browser.
 
 The first time you open a shared board, it asks for your name. Everyone who has the board open sees who else is there, where they point, and what they draw while they are still drawing it. Click a face at the top to go to that person, and your own name beside them to change it. Agents and the command line show up under their names too. The server passes names and pointers on and keeps none of it.
 
@@ -102,4 +102,4 @@ Fork the repository, or make a branch if you can push here, and open a pull requ
 
 ## Licence
 
-Scrawl is under the [MIT licence](LICENSE). The icons, mostly from [Lucide](https://lucide.dev), and the fonts Shantell Sans, Nunito and JetBrains Mono have licences of their own, which are in `web/`.
+Scrawl is under the [MIT licence](LICENSE). The icons, mostly from [Lucide](https://lucide.dev), and the fonts Shantell Sans, Nunito, JetBrains Mono and Noto Sans have licences of their own, which are in `web/`.

@@ -146,6 +146,7 @@ export function buildLive(app) {
         if (b !== now) return;
         // A board that this link does not open, or not any more.
         if (e.status === 404) return over(b);
+        if (e.status === 409 && !b.full) { b.full = true; ui.note("This board is full: 30 people have it open. It opens for you when somebody leaves.", 15000); }
       }
       b.line.abort(); clearTimeout(b.later);
       // Its links are being changed from here.

@@ -237,7 +237,7 @@ pub fn share_drawing(mut w: scrawl.World, name: str, pictures: Map<str, str>) ->
     ("$at/b/$edit", "$at/b/${server.word_in(doc.root(), "view")}")
 }
 
-pub fn picture(p: Place, mut w: scrawl.World, fonts: server.Fonts, part: Option<scrawl.Area>, size: f64, scale: f64, dark: bool) -> Vec<u8> needs { std.sys.Clock } fails { Oops } {
+pub fn picture(p: Place, mut w: scrawl.World, fonts: server.Fonts, part: Option<scrawl.Area>, size: f64, scale: f64, dark: bool) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs } fails { Oops } {
     let wish = server.Wish { part, most: size, scale, ns: 120_000_000_000, dark, pictures: opened(w.image_names(), p.pictures) }
     server.paint(mut w, fonts, move wish) catch { _ => fail oops("This picture is too large. Try a smaller size.") }
 }

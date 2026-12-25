@@ -92,7 +92,8 @@ test "an agent draws in one look, and leaves no trace on the pen" {
     assert w.draw_asked("{\"theme\":{\"name\":\"neat\",\"color\":\"teal\",\"roughness\":2},\"shapes\":[{\"type\":\"rectangle\"}]}").wrong.is_empty()
     assert w.shapes[n].stroke == 0xff099268 && w.shapes[n].rough == 2 && w.shapes[n].fill == 2
     assert w.draw_asked("{\"shapes\":[{\"type\":\"rectangle\"}]}").wrong.is_empty()
-    assert w.shapes[n + 1].stroke == 0xff1e1e1e && w.shapes[n + 1].back == 0
+    // Most of the drawing is a blueprint, and the pen of whoever draws by hand stays as it was.
+    assert w.shapes[n + 1].stroke == 0xff1971c2 && !w.shapes[n + 1].round && w.pen.stroke == 0xff1e1e1e && w.pen.round
     assert w.draw_asked("{\"theme\":\"nice\"}").wrong.len() == 1 && w.draw_asked("{\"theme\":{\"font\":\"nice\"}}").wrong.len() == 1
 }
 
@@ -116,4 +117,23 @@ test "the simple theme ends arrows in filled heads" {
     assert w.pen.head1 == TRIANGLE && w.theme_now() == "simple"
     w.act("theme:sketch")
     assert w.pen.head1 == POINTED && w.theme_now() == "sketch"
+}
+
+test "what an agent adds takes over the theme of the drawing" {
+    let w = World {}
+    w.begin(1)
+    assert w.open_named("{\"elements\":[]}")
+    for t in THEMES {
+        assert w.open_named("{\"elements\":[]}")
+        assert w.draw_asked("{\"theme\":\"${t.0}\",\"shapes\":[{\"id\":\"a\",\"type\":\"rectangle\",\"text\":\"A\"},{\"id\":\"b\",\"type\":\"ellipse\"},{\"type\":\"diamond\",\"background\":\"red\"},{\"type\":\"arrow\",\"from\":\"a\",\"to\":\"b\"}]}").wrong.is_empty()
+        let n = w.count
+        assert w.draw_asked("{\"shapes\":[{\"id\":\"c\",\"type\":\"rectangle\",\"text\":\"C\"}]}").wrong.is_empty()
+        for i in n..w.count {
+            if w.shapes[i].kind == RECT { assert looks_like(w.shapes[i], t.1, true) }
+            if w.shapes[i].kind == TEXT { assert w.shapes[i].font == t.1.font }
+        }
+        // One that is asked for comes first.
+        assert w.draw_asked("{\"theme\":\"chalk\",\"shapes\":[{\"id\":\"d\",\"type\":\"rectangle\"}]}").wrong.is_empty()
+        assert looks_like(w.shapes[w.count - 1], theme_named("chalk") ?? Theme {}, true)
+    }
 }

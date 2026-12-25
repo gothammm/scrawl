@@ -10,7 +10,7 @@ const DAY_BOARDS: u64 = 1000
 /// How often the count is written down: after so many bytes.
 const NOTE_BYTES: u64 = 20_000_000
 /// How many requests a second of work counts as. With this, one visitor gets an eighth of the server's time.
-const SECOND_ASKS: f64 = 120.0
+const SECOND_ASKS: f64 = 480.0
 /// How many visitors are remembered.
 const MOST_KNOWN: u64 = 20_000
 
@@ -22,10 +22,12 @@ priv fn Pail.fill(mut p: Pail, seconds: f64) { p.left = std.f64.min(p.most, p.le
 
 priv struct Visitor {
     seen: u64
-    /// Requests, new boards and loaded bytes.
-    asks: Pail = Pail { left: 200.0, most: 200.0, per_second: 15.0 }
-    /// Where they point, which comes many times a second. An office can be one visitor.
-    shows: Pail = Pail { left: 400.0, most: 400.0, per_second: 120.0 }
+    /// Requests, new boards and loaded bytes. Many people can have one address, such as a school class.
+    asks: Pail = Pail { left: 900.0, most: 900.0, per_second: 60.0 }
+    /// Where they point, which comes many times a second.
+    shows: Pail = Pail { left: 1200.0, most: 1200.0, per_second: 360.0 }
+    /// The same for one board, whoever draws on it.
+    stirs: Pail = Pail { left: 400.0, most: 400.0, per_second: 120.0 }
     boards: Pail = Pail { left: 30.0, most: 30.0, per_second: 0.01 }
     bytes: Pail = Pail { left: 80_000_000.0, most: 80_000_000.0, per_second: 500_000.0 }
 }
@@ -63,7 +65,7 @@ pub layer Gate.Disk(move dir: str): Gate needs { std.sys.Fs, std.sys.Clock, std.
 
     fn may_ask(who: str) -> bool { book.with() { mut b => b.take(who, 1.0, 0.0) } }
     fn may_create(who: str) -> bool { book.with() { mut b => b.begin(who) } }
-    fn may_stir(what: str, board: str) -> bool { book.with() { mut b => b.show("$what $board") } }
+    fn may_stir(what: str, board: str) -> bool { book.with() { mut b => b.stir("$what $board") } }
     fn may_show(who: str) -> bool { book.with() { mut b => b.show(who) } }
     fn sent(who: str, bytes: u64, ns: u64) { book.with() { mut b => b.count(dir, who, bytes, ns) } }
     fn is_open() -> bool { book.with() { mut b => b.is_open() } }
@@ -103,6 +105,7 @@ priv fn Book.visitor(mut b: Book, who: str) -> Visitor needs { std.sys.Clock } {
     v.asks.fill(seconds)
     v.boards.fill(seconds)
     v.shows.fill(seconds)
+    v.stirs.fill(seconds)
     v.bytes.fill(seconds)
     v.seen = now
     v
@@ -131,6 +134,14 @@ priv fn Book.show(mut b: Book, who: str) -> bool needs { std.sys.Clock } {
     let good = v.shows.left >= 1.0 && v.bytes.left > 0.0
     if good { v.shows.left -= 1.0 }
     b.put(who, move v)
+    good
+}
+
+priv fn Book.stir(mut b: Book, board: str) -> bool needs { std.sys.Clock } {
+    let v = b.visitor(board)
+    let good = v.stirs.left >= 1.0
+    if good { v.stirs.left -= 1.0 }
+    b.put(board, move v)
     good
 }
 
@@ -189,11 +200,11 @@ pub fn visitor_of(req: bl.Req) -> str {
 test "whoever asks too much has to wait" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
         provide { Gate.Disk("data") } {
-            for _ in 0..200 { assert Gate.may_ask("a") }
+            for _ in 0..900 { assert Gate.may_ask("a") }
             assert !Gate.may_ask("a") && Gate.may_ask("b")
             for _ in 0..30 { assert Gate.may_create("b") }
             assert !Gate.may_create("b") && Gate.may_ask("b")
-            for _ in 0..400 { assert Gate.may_show("b") }
+            for _ in 0..1200 { assert Gate.may_show("b") }
             assert !Gate.may_show("b") && Gate.may_ask("b")
             Gate.sent("c", 90_000_000, 0)
             assert !Gate.may_ask("c")
@@ -248,4 +259,14 @@ test "an address counts as one visitor" {
     assert visitor_of(bl.Req.get("/")) == "here"
     assert visitor_of(bl.Req.get("/").with_header("fly-client-ip", "1.2.3.4")) == "1.2.3.4"
     assert visitor_of(bl.Req.get("/").with_header("fly-client-ip", "2a01:1:2:3:4:5:6:7")) == visitor_of(bl.Req.get("/").with_header("fly-client-ip", "2a01:1:2:3:9:9:9:9"))
+}
+
+test "a whole class behind one address can draw at the same time" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+        provide { Gate.Disk("data") } {
+            // Each of 30 opens the page, which takes about 25 requests, and then points on one of three boards.
+            for _ in 0..750 { assert Gate.may_ask("school") }
+            for k in 0..900 { assert Gate.may_show("school") && Gate.may_stir("point", "board ${k % 3}") }
+        }
+    }
 }

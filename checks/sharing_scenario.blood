@@ -523,4 +523,14 @@ priv fn whole_again(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     a.has("a has all of it", 4)?
     alike(mut a, mut b, "the same after the break")?
     unheard(mut a, mut b)?
+    full(mut b)?
+}
+
+/// Whoever finds a board full is told, and gets in when there is room.
+priv fn full(mut b: Page) needs { Room } fails { Broken } {
+    let _ = b.cmd("Page.addScriptToEvaluateOnNewDocument", "{\"source\":${quote("(()=>{const f=window.fetch;window.isFull=true;window.fetch=(u,o)=>window.isFull&&String(u).endsWith('/events')?Promise.resolve(new Response('',{status:409})):f(u,o)})()")}}")?
+    b.run("location.reload()")?
+    b.until("b is told that the board is full", "document.getElementById('note').textContent.includes('This board is full')")?
+    b.run("window.isFull=false;dispatchEvent(new Event('online'))")?
+    b.state_is("b gets in after that", "Shared")?
 }

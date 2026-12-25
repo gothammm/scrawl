@@ -254,6 +254,18 @@ pub fn Font.width_of(f: Font, c: u32) -> Option<f64> {
     .Some(f.glyphs[g.to_u64()].wide.to_f64() / f.em)
 }
 
+/// How far to the right the middle of a letter's outline is, for a size of 1.
+pub fn Font.middle_of(f: Font, c: u32) -> f64 {
+    let g = f.letters.lookup(c) ?? return 0.0
+    let low = 1.0e9
+    let high = -1.0e9
+    for k in f.glyphs[g.to_u64()].spots.0..f.glyphs[g.to_u64()].spots.1 {
+        low = std.f64.min(low, f.spots[k].x.to_f64())
+        high = std.f64.max(high, f.spots[k].x.to_f64())
+    }
+    if low > high { 0.0 } else { (low + high) * 0.5 / f.em }
+}
+
 /// How far below the middle of a line its letters stand, for a size of 1.
 pub fn Font.standing(f: Font) -> f64 { (f.ascent - f.descent) * 0.5 / f.em }
 

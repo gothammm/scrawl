@@ -2,54 +2,91 @@
 /// `web/paint.js`; what they mean is written in `app/ink.blood`.
 namespace server
 
-/// All fonts, those of the page in its order: handwriting, plain, code. Each comes in several files.
-pub struct Fonts { files: Vec<(u8, Font)> }
+/// All fonts, those of the page in its order: handwriting, plain, code. Each comes in several files. The last one is for
+/// all three. `folder` has more, which are large and only read when a drawing needs them.
+pub struct Fonts { files: Vec<(u8, Font)>, folder: str }
+
+/// A font that stands in for each of the others.
+const ANY: u8 = 255
 
 pub fn read_fonts(dir: str) -> Fonts needs { std.sys.Fs } {
-    let out = Fonts { files: [] }
+    let out = Fonts { files: [], folder: dir.clone() }
     let names = ["script", "plain", "code"]
-    for k in 0..names.len() {
-        for part in ["latin", "latin-ext", "cyrillic"] {
-            if (try std.sys.Fs.read("$dir/${names[k]}-$part.woff2")) is .Ok(file) {
-                if read_font(file) is .Some(font) { out.files.push((k.to_u8(), font)) }
-            }
+    for k in 0..names.len() { for part in ["latin", "latin-ext", "cyrillic"] { out.add(k.to_u8(), "${names[k]}-$part") } }
+    out.add(ANY, "more-arabic")
+    out
+}
+
+priv fn Fonts.add(mut f: Fonts, number: u8, name: str) needs { std.sys.Fs } {
+    if (try std.sys.Fs.read("${f.folder}/$name.woff2")) is .Ok(file) {
+        if read_font(file) is .Some(font) { f.files.push((number, font)) }
+    }
+}
+
+/// The file that a letter comes from: one of this font, or else the first that has it.
+priv fn Fonts.with(f: Fonts, font: u8, c: u32) -> Option<u64> {
+    for k in 0..f.files.len() { if f.files[k].0 == font && f.files[k].1.letters.contains(c) { return .Some(k) } }
+    for k in 0..f.files.len() { if f.files[k].0 != font && f.files[k].1.letters.contains(c) { return .Some(k) } }
+    .None
+}
+
+/// Whether the letter needs no font. Arrows are drawn here.
+priv fn is_bare(c: u32) -> bool { c <= 32 || (c >= 0x2190 && c < 0x2194) || c == 0x200d || c == 0xfe0f || (c >= 0x300 && c < 0x370) || scrawl.is_mark(c) }
+
+/// The large fonts, as far as a drawing has letters that only they have: Chinese as it is written today, with the
+/// Japanese syllables, and as it was before and still is in Taiwan and Hong Kong.
+priv fn Fonts.more_for(f: Fonts, w: scrawl.World) -> Fonts needs { std.sys.Fs } {
+    let out = Fonts { files: [], folder: f.folder.clone() }
+    for name in ["more-chinese", "more-chinese-traditional"] {
+        let need = false
+        for c in f.lacking(out, w) { need = need || (c >= 0x2e80 && c < 0xac00) || (c >= 0xf900 && c < 0xfb00) || (c >= 0xff00 && c < 0xfff0) }
+        if need { out.add(ANY, name) }
+    }
+    out
+}
+
+/// The letters of a drawing that neither these fonts nor `more` have.
+priv fn Fonts.lacking(f: Fonts, more: Fonts, w: scrawl.World) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..w.count {
+        let s = w.shapes[i]
+        if s.kind != scrawl.TEXT { continue }
+        let text = w.text_of(s.text)
+        let at: u64 = 0
+        while at < text.len() {
+            let c = scrawl.letter(text, mut at)
+            if !is_bare(c) && f.with(s.font, c).is_none() && more.with(ANY, c).is_none() { out.push(c) }
         }
     }
     out
 }
 
 /// Letters of the drawing that none of the fonts has, so that a picture shows boxes for them.
-pub fn Fonts.missing(f: Fonts, w: scrawl.World) -> str {
+pub fn Fonts.missing(f: Fonts, w: scrawl.World) -> str needs { std.sys.Fs } {
     let out = ""
-    for i in 0..w.count {
-        let s = w.shapes[i]
-        if s.kind != scrawl.TEXT { continue }
-        let text = std.bytes.to_str(w.text_of(s.text)) ?? ""
-        for c in text.chars() {
-            if c <= 32 || c == 0x200d || c == 0xfe0f || (c >= 0x300 && c < 0x370) { continue }
-            let there = false
-            for k in 0..f.files.len() { if f.files[k].0 == s.font && f.files[k].1.letters.contains(c) { there = true } }
-            let one = std.text.from_scalar(c)
-            if !there && !out.contains(one) && out.len() < 40 { out = "$out$one" }
-        }
+    for c in f.lacking(f.more_for(w), w) {
+        let one = std.text.from_scalar(c)
+        if !out.contains(one) && out.len() < 40 { out = "$out$one" }
     }
     out
 }
 
 /// Tells the drawing tool how wide all letters are, which the page's browser would measure.
 pub fn Fonts.teach(f: Fonts, mut w: scrawl.World) {
+    for part in WIDE { for c in part.0..part.1 { for font in 0..3 { w.set_width(font.to_u8(), c, part.2) } } }
     for k in 0..f.files.len() {
         let font: view Font = f.files[k].1
-        for c in font.letters.keys() { w.set_width(f.files[k].0, c, font.width_of(c) ?? 0.55) }
+        for c in font.letters.keys() {
+            for n in 0..3 { if f.with(n.to_u8(), c) is .Some(from) { if from == k { w.set_width(n.to_u8(), c, font.width_of(c) ?? 0.55) } } }
+        }
         // In place of letter 0, which some fonts have.
-        w.set_width(f.files[k].0, 0, font.standing())
+        if f.files[k].0 != ANY { w.set_width(f.files[k].0, 0, font.standing()) }
     }
-    for part in WIDE { for c in part.0..part.1 { for font in 0..3 { w.set_width(font.to_u8(), c, part.2) } } }
 }
 
 /// Letters that the fonts here do not have, but the visitor's computer does, and about how wide they are there:
-/// Chinese, Japanese and Korean, and pictures.
-const WIDE: [(u32, u32, f64); 7] = [(0x1100, 0x1160, 1.0), (0x2600, 0x27c0, 1.25), (0x2e80, 0xa4d0, 1.0), (0xac00, 0xd7a4, 1.0), (0xf900, 0xfb00, 1.0), (0xff00, 0xff61, 1.0), (0x1f000, 0x1fb00, 1.25)]
+/// Chinese, Japanese and Korean, arrows, and pictures.
+const WIDE: [(u32, u32, f64); 8] = [(0x1100, 0x1160, 1.0), (0x2190, 0x2194, 0.9), (0x2600, 0x27c0, 1.25), (0x2e80, 0xa4d0, 1.0), (0xac00, 0xd7a4, 1.0), (0xf900, 0xfb00, 1.0), (0xff00, 0xff61, 1.0), (0x1f000, 0x1fb00, 1.25)]
 
 priv fn width_elsewhere(c: u32) -> f64 {
     // This only joins pictures.
@@ -85,6 +122,8 @@ priv struct Painter {
     /// When it has to be done.
     until: u64
     pictures: Vec<(u64, image.Image)>
+    /// Fonts that only this drawing needs.
+    more: Fonts
 }
 
 /// What a part of the canvas can be drawn on, in its own points: left, top, right and bottom.
@@ -95,7 +134,7 @@ priv struct Within { x0: f64, y0: f64, x1: f64, y1: f64 }
 const MOST_NS: u64 = 1_500_000_000
 
 /// The drawing as a PNG. One that takes too long to draw is `PayloadTooLarge`.
-pub fn paint(mut w: scrawl.World, fonts: Fonts, move wish: Wish) -> Vec<u8> needs { std.sys.Clock } fails { bl.Fail } {
+pub fn paint(mut w: scrawl.World, fonts: Fonts, move wish: Wish) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
     let what = w.for_picture(false)
     let area = wish.part ?? what.1
     let scale = std.f64.min(wish.most / std.f64.max(std.f64.max(area.w(), area.h()), 1.0), wish.scale)
@@ -116,6 +155,7 @@ pub fn paint(mut w: scrawl.World, fonts: Fonts, move wish: Wish) -> Vec<u8> need
         pen: svg.stroke_scratch_new()
         until: std.sys.Clock.now() + wish.ns
         pictures: wish.pictures.clone()
+        more: fonts.more_for(w)
     }
     if !p.follow(mut w, fonts, ink.words) { fail .PayloadTooLarge }
     let pixels: Vec<u8> = []
@@ -323,19 +363,24 @@ priv fn Painter.place(mut p: Painter, k: u64, tf: svg.Transform, box: scrawl.Are
 }
 
 priv fn Painter.write(mut p: Painter, fonts: Fonts, tf: svg.Transform, font: u8, size: f64, c: u32, x: f64, y: f64, text: [u8], aside: bool) {
-    let at: u64 = 0
     let pen = x
+    let last = 0.0
     p.path.clear()
-    while at < text.len() {
-        let letter = scrawl.letter(text, mut at)
+    for letter in scrawl.in_line(text) {
+        let long = width_elsewhere(letter) * size
         let wide: Option<f64> = .None
-        for k in 0..fonts.files.len() {
-            if fonts.files[k].0 != font || wide.is_some() { continue }
+        if fonts.with(font, letter) is .Some(k) {
             wide = fonts.files[k].1.width_of(letter)
-            if wide.is_some() { fonts.files[k].1.trace(mut p.path, letter, pen, y, size) }
+            long = (wide ?? 0.0) * size
+            // A mark stands over the letter before it and takes no room.
+            let mark = scrawl.is_mark(letter)
+            if mark { long = 0.0 } else { last = long }
+            fonts.files[k].1.trace(mut p.path, letter, if mark { pen - last * 0.5 - fonts.files[k].1.middle_of(letter) * size } else { pen }, y, size)
+        } else if p.more.with(ANY, letter) is .Some(k) {
+            wide = p.more.files[k].1.width_of(letter)
+            p.more.files[k].1.trace(mut p.path, letter, pen + (long - (wide ?? 0.0) * size) * 0.5, y, size)
         }
-        let long = (wide ?? width_elsewhere(letter)) * size
-        if wide.is_none() && letter > ' ' && long > 0.0 {
+        if wide.is_none() && letter >= 0x2190 && letter < 0x2194 { p.arrow(letter - 0x2190, pen + long * 0.5, y - size * 0.3, size) } else if wide.is_none() && letter > ' ' && long > 0.0 {
             // A letter that no font here has, such as an emoji, is an empty box.
             let line = size * 0.06
             p.frame(pen + line, y - size * 0.7, pen + long - line, y + size * 0.05, line)
@@ -344,6 +389,18 @@ priv fn Painter.write(mut p: Painter, fonts: Fonts, tf: svg.Transform, font: u8,
     }
     p.fill(tf, c, aside)
     p.path.clear()
+}
+
+/// Adds a small arrow to the path, about its middle: to the left, up, to the right or down.
+priv fn Painter.arrow(mut p: Painter, way: u32, x: f64, y: f64, size: f64) {
+    let corners: [(f64, f64); 10] = [(-0.36, -0.035), (0.24, -0.035), (0.1, -0.175), (0.15, -0.225), (0.375, 0.0), (0.15, 0.225), (0.1, 0.175), (0.24, 0.035), (-0.36, 0.035), (-0.36, -0.035)]
+    for k in 0..corners.len() {
+        let a = corners[k].0 * size
+        let b = corners[k].1 * size
+        let q = if way == 0 { (x - a, y - b) } else if way == 1 { (x + b, y - a) } else if way == 2 { (x + a, y + b) } else { (x - b, y + a) }
+        if k == 0 { p.path.move_to(q.0, q.1) } else { p.path.line_to(q.0, q.1) }
+    }
+    p.path.close()
 }
 
 /// Adds the outline of a box to the path: one way around outside, and the other way inside.
