@@ -25,7 +25,7 @@ priv fn Page.tap(mut p: Page, at: (i64, i64)) needs { Web } fails { Broken } {
 priv fn Page.tap_on(mut p: Page, query: str) needs { Web } fails { Broken } {
     let at = p.get<Vec<f64>>("(r=>[r.x+r.width/2,r.y+r.height/2])(document.querySelector(${quote(query)}).getBoundingClientRect())")?
     p.tap((at[0].to_i64(), at[1].to_i64()))?
-    wait(120)
+    p.calm()?
 }
 
 pub fn touch(mut p: Page, small: bool) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broken } {
@@ -33,7 +33,7 @@ pub fn touch(mut p: Page, small: bool) needs { Web, std.sys.Fs, std.sys.Stdio } 
     let high: i64 = if small { 844 } else { 820 }
     let on = if small { "phone" } else { "pad" }
     let o: i64 = if small { 0 } else { 350 }
-    wait(200)
+    p.calm()?
     p.shot("${on}_welcome")?
     p.tap_on("#tools [data-do=rectangle]")?
     p.swipe((60 + o, 200), (200 + o, 300))?
@@ -51,7 +51,7 @@ pub fn touch(mut p: Page, small: bool) needs { Web, std.sys.Fs, std.sys.Stdio } 
     p.fingers("touchStart", [(150 + o, 500), (250 + o, 500)])?
     for i in 1i64..=8 { p.fingers("touchMove", [(150 + o - i * 6, 500), (250 + o + i * 6, 500)])? }
     p.fingers("touchEnd", [])?
-    wait(100)
+    p.calm()?
     let zoom = p.get<u64>("parseInt(document.getElementById('zoom').textContent)")?
     p.ok("pinch zooms", zoom > 150)
     e = p.shapes()?
@@ -64,22 +64,24 @@ pub fn touch(mut p: Page, small: bool) needs { Web, std.sys.Fs, std.sys.Stdio } 
 
     let middle = (wide / 2, high / 2)
     p.act("select-all")?
-    wait(500)
+    p.calm()?
     if small {
         p.tap_on("#style-button")?
-        wait(150)
+        p.calm()?
         p.shot("${on}_style")?
         p.tap_on("#style-button")?
     }
+    p.hold(true)?
     p.tap(middle)?
     p.tap(middle)?
-    wait(300)
+    p.hold(false)?
+    p.calm()?
     hidden = p.hidden("#words")?
     p.ok("double tap writes", !hidden)
     p.write("Hi there")?
     p.shot("${on}_write")?
     p.tap((wide - 30, high - 190))?
-    wait(200)
+    p.calm()?
     hidden = p.hidden("#words")?
     p.ok("tap outside ends", hidden)
     e = p.shapes()?
@@ -87,31 +89,31 @@ pub fn touch(mut p: Page, small: bool) needs { Web, std.sys.Fs, std.sys.Stdio } 
 
     p.tap_on("#tools [data-do=select]")?
     p.fingers("touchStart", [middle])?
-    wait(700)
+    p.calm()?
     p.fingers("touchEnd", [])?
-    wait(200)
+    p.calm()?
     hidden = p.hidden("#context")?
     p.ok("long press", !hidden)
     p.shot("${on}_context")?
     p.tap((wide - 20, 120))?
-    wait(150)
+    p.calm()?
     p.tap_on("#menu-button")?
     p.shot("${on}_menu")?
     p.tap((wide - 10, high / 2 + 100))?
-    wait(100)
+    p.calm()?
     p.press("[data-page=export]")?
-    wait(400)
+    p.calm()?
     p.shot("${on}_export")?
     p.press("dialog[open] [data-close]")?
     p.tap_on("#side-button")?
-    wait(400)
+    p.calm()?
     p.shot("${on}_list")?
     p.tap_on("#sidebar .drawing .open")?
-    wait(300)
+    p.calm()?
     hidden = p.hidden("#sidebar")?
     p.ok("the list goes when it covers the drawing", hidden == small)
     if !hidden { p.press("#sidebar [data-page=drawings]")? }
     p.size(high.to_f64(), wide.to_f64(), 2.0, true)?
-    wait(300)
+    p.calm()?
     p.shot("${on}_turned")?
 }

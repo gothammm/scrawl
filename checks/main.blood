@@ -2,7 +2,7 @@
 namespace checks
 
 /// No group may take longer than this, start and end included.
-priv const LIMIT_NS: u64 = 55_000_000_000
+priv const LIMIT_NS: u64 = 150_000_000_000
 
 priv bundle Machine = { Web, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.tasks.Tasks }
 
@@ -65,13 +65,16 @@ priv fn visit(name: str, view: View, dir: str, switch: Switch) -> bool needs { M
     wrong == 0 && !threw
 }
 
-pub fn Page.begin(mut p: Page, view: View) needs { Web } fails { Broken } {
+pub fn Page.begin(mut p: Page, view: View) needs { Web, std.sys.Env } fails { Broken } {
     let _ = p.cmd("Page.enable", "{}")?
     let _ = p.cmd("Runtime.enable", "{}")?
     let _ = p.cmd("Log.enable", "{}")?
+    p.count_all()?
     p.size(view.wide, view.high, view.scale, view.mobile)?
     let scheme = if view.light { "light" } else { "dark" }
     let _ = p.cmd("Emulation.setEmulatedMedia", "{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"$scheme\"}]}")?
+    // SLOW=6 makes the page six times slower. Whatever is right only on a fast computer shows then.
+    if std.sys.Env.var("SLOW") is .Some(rate) { let _ = p.cmd("Emulation.setCPUThrottlingRate", "{\"rate\":$rate}")? }
     p.go()?
 }
 

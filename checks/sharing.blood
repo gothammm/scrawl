@@ -24,7 +24,7 @@ pub fn start_server(port: u64, data: str) -> std.sys.IoChild needs { Room } fail
 }
 
 /// A browser window that shares nothing with the others, such as what is kept on the device.
-priv fn Page.someone_else(p: Page, url: str) -> Page needs { Web } fails { Broken } {
+priv fn Page.someone_else(p: Page, url: str) -> Page needs { Web, std.sys.Env } fails { Broken } {
     let until = p.line.until
     let made = p.chrome.tell("Target.createBrowserContext", "{}", until)?
     let c = std.json.Doc.parse(made) ?? fail Broken { why: "no other profile" }
@@ -46,27 +46,29 @@ priv fn Page.leave(move p: Page) needs { Web } {
 }
 
 /// Waits until JavaScript says true. While the page loads, it cannot always answer.
-pub fn Page.until(mut p: Page, name: str, code: str, most: u64) needs { Web, std.sys.Stdio } fails { Broken } {
+pub fn Page.until(mut p: Page, name: str, code: str) needs { Web, std.sys.Stdio } fails { Broken } {
     let good = false
-    for _i in 0..most / 50 {
+    let end = std.sys.Clock.now() + PATIENCE * 1_000_000
+    while !good && std.sys.Clock.now() < end {
         good = p.get<bool>(code) ?? false
-        if good { break }
-        wait(50)
+        if !good { wait(20) }
     }
     if !good { p.seen = p.line.ask("document.getElementById('state').textContent+' | '+document.getElementById('note').textContent+' | '+document.visibilityState")? }
     p.ok(name, good)
 }
 
 priv fn Page.state_is(mut p: Page, who: str, state: str) needs { Web, std.sys.Stdio } fails { Broken } {
-    p.until("$who: $state", "document.getElementById('state').textContent===${quote(state)}", 9000)?
+    p.until("$who: $state", "document.getElementById('state').textContent===${quote(state)}")?
 }
 
 /// Waits until this many shapes are kept here.
 priv fn Page.has(mut p: Page, name: str, n: u64) needs { Web, std.sys.Stdio } fails { Broken } {
     let got: u64 = 0
-    for _i in 0..8 {
+    let end = std.sys.Clock.now() + PATIENCE * 1_000_000
+    loop {
         got = p.shapes()?.len()
-        if got == n { break }
+        if got == n || std.sys.Clock.now() > end { break }
+        wait(20)
     }
     if got != n { p.seen = p.line.ask("new Promise(r=>{const t=setTimeout(()=>r('no frames, '+document.visibilityState),1500);requestAnimationFrame(()=>{clearTimeout(t);r('frames, '+document.visibilityState+' '+document.getElementById('state').textContent)})})")? }
     let all = if got == n { "" } else { p.board()? }
@@ -86,10 +88,12 @@ priv fn Page.board(mut p: Page) -> str needs { Web } fails { Broken } {
 priv fn alike(mut a: Page, mut b: Page, name: str) needs { Web, std.sys.Stdio } fails { Broken } {
     let x = ""
     let y = "-"
-    for _i in 0..6 {
+    let end = std.sys.Clock.now() + PATIENCE * 1_000_000
+    loop {
         x = a.board()?
         y = b.board()?
-        if x == y { break }
+        if x == y || std.sys.Clock.now() > end { break }
+        wait(20)
     }
     a.seen = "$x  <->  $y"
     a.ok(name, x == y && x != "")
@@ -99,7 +103,7 @@ priv fn alike(mut a: Page, mut b: Page, name: str) needs { Web, std.sys.Stdio } 
 priv fn Page.share(mut p: Page) -> (str, str) needs { Web, std.sys.Stdio } fails { Broken } {
     p.press("[data-page=share]")?
     p.press("#share-begin")?
-    p.until("links are there", "document.getElementById('share-view').value!==''", 5000)?
+    p.until("links are there", "document.getElementById('share-view').value!==''")?
     (p.get<str>("document.getElementById('share-edit').value")?, p.get<str>("document.getElementById('share-view').value")?)
 }
 
@@ -113,7 +117,6 @@ pub fn sharing(mut p: Page) needs { Room } fails { Broken } {
     defer std.test.TempDir.close_quiet(move data)
     let server = start_server(port, data.path())?
     defer server.abort()
-    wait(500)
     p.url = "http://127.0.0.1:$port/"
     p.go()?
     p.box("r", 500, 300)?
@@ -132,7 +135,6 @@ pub fn sharing(mut p: Page) needs { Room } fails { Broken } {
     p.ok("a theme says that everyone sees it", everyone)
     p.shot("t10_theme")?
     p.press("[data-do='theme-for:new']")?
-    wait(200)
     everyone = p.shows(".everyone")?
     p.ok("not when it is for new shapes", !everyone)
     p.press("[data-do='theme-for:all']")?
@@ -159,7 +161,7 @@ priv fn third(mut a: Page, mut b: Page, view: str) needs { Room } fails { Broken
 
 priv fn two(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     b.state_is("b", "Shared")?
-    b.until("b is told that others see it", "document.getElementById('note').textContent.includes('shared board')", 3000)?
+    b.until("b is told that others see it", "document.getElementById('note').textContent.includes('shared board')")?
     b.has("b sees what was there", 2)?
     b.key("o")?
     b.drag([(500, 550), (600, 620)])?
@@ -172,7 +174,8 @@ priv fn two(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     a.move_to((380, 660))?
     b.move_to((980, 660))?
     b.up((980, 660))?
-    wait(300)
+    // It arrives while a is still drawing.
+    b.calm()?
     a.up((380, 660))?
     a.has("a has both", 5)?
     alike(mut a, mut b, "the same after drawing at once")?
@@ -189,18 +192,18 @@ priv fn two(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     a.click((300, 200))?
     a.write("Hello from A")?
     a.key("Escape")?
-    b.until("words arrive", "!document.getElementById('welcome').offsetParent", 1000)?
+    b.until("words arrive", "!document.getElementById('welcome').offsetParent")?
     b.has("b sees the words", 4)?
     alike(mut a, mut b, "the same words")?
     a.drop_file("Uint8Array.from(atob('$DATA_URL'),c=>c.charCodeAt(0))", "a.png", "image/png")?
     b.has("b sees the picture", 5)?
     let pictures = "new Promise(r=>{const q=indexedDB.open('scrawl',1);q.onsuccess=()=>{const g=q.result.transaction('images').objectStore('images').getAll();g.onsuccess=()=>{q.result.close();r(g.result.length===1&&g.result[0].dataURL.startsWith('data:image/'))}}})"
-    b.until("the picture itself came along", pictures, 4000)?
+    b.until("the picture itself came along", pictures)?
     a.press("#name")?
     a.chord("a", META)?
     a.write("Plan")?
     a.key("Enter")?
-    b.until("the name arrives", "document.getElementById('name').textContent==='Plan'", 3000)?
+    b.until("the name arrives", "document.getElementById('name').textContent==='Plan'")?
 }
 
 /// Uses a tool of the server as an agent does, with the link of the board.
@@ -212,13 +215,12 @@ priv fn Page.tool(mut p: Page, name: str, args: str) -> str needs { Web } fails 
 /// Everything an agent needs is in one message, and in the dialog for setting it up.
 priv fn connecting(mut a: Page) needs { Room } fails { Broken } {
     a.press("[data-page=agent]")?
-    a.until("the dialog for agents", "document.getElementById('agent-dialog').open", 3000)?
+    a.until("the dialog for agents", "document.getElementById('agent-dialog').open")?
     let whole = a.get<bool>("(m=>m.includes(location.href)&&m.includes(location.origin+'/agents.md'))(document.getElementById('agent-message').value)")?
     a.ok("the message has the link and the instructions", whole)
     let lines = a.get<bool>("(s=>[...s.options].every(o=>{s.value=o.value;s.dispatchEvent(new Event('change'));return document.getElementById('agent-line').value.includes(location.origin+'/mcp')&&document.getElementById('agent-how').textContent!==''}))(document.getElementById('agent-app'))")?
     a.ok("each app has its own way", lines)
     a.run("(s=>{s.value='0';s.dispatchEvent(new Event('change'))})(document.getElementById('agent-app'))")?
-    wait(200)
     a.shot("t14_agent")?
     let guide = a.get<bool>("fetch('/agents.md').then(r=>r.text()).then(t=>t.includes(location.origin+'/mcp')&&t.includes('create_board'))")?
     a.ok("the instructions are there", guide)
@@ -249,7 +251,7 @@ priv fn agent(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
 
 priv fn onlooker(mut a: Page, mut b: Page, mut c: Page) needs { Room } fails { Broken } {
     c.state_is("c", "View only")?
-    c.until("c is told that it can only look", "document.getElementById('note').textContent.includes('not change it')&&!!document.querySelector('#note button')", 3000)?
+    c.until("c is told that it can only look", "document.getElementById('note').textContent.includes('not change it')&&!!document.querySelector('#note button')")?
     alike(mut a, mut c, "c sees the board")?
     c.shot("t10_view")?
     c.key("r")?
@@ -261,17 +263,17 @@ priv fn onlooker(mut a: Page, mut b: Page, mut c: Page) needs { Room } fails { B
     c.run("(()=>{const d=new DataTransfer();d.setData('text/plain','pasted');document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true}))})()")?
     c.has("c can change nothing", 5)?
     c.press("[data-page=share]")?
-    c.until("c sees its link", "document.getElementById('share-dialog').open", 3000)?
+    c.until("c sees its link", "document.getElementById('share-dialog').open")?
     let only = c.hidden("#share-edit-row")? && c.hidden("#share-more .owner")?
     c.ok("c gets no link for editing", only)
     c.press("#share-dialog [data-page=agent]")?
-    c.until("an agent may only look too", "document.getElementById('agent-dialog').open&&!document.getElementById('share-dialog').open&&document.getElementById('agent-message').value.includes('only for viewing')", 3000)?
+    c.until("an agent may only look too", "document.getElementById('agent-dialog').open&&!document.getElementById('share-dialog').open&&document.getElementById('agent-message').value.includes('only for viewing')")?
     c.press("#agent-dialog [data-close]")?
     c.press("[data-page=share]")?
-    c.until("the dialog again", "document.getElementById('share-dialog').open", 3000)?
+    c.until("the dialog again", "document.getElementById('share-dialog').open")?
     c.press("#share-copy")?
-    c.until("c has a copy", "document.getElementById('name').textContent==='Plan (copy)'&&document.getElementById('state').textContent===''", 3000)?
-    c.until("c is told what the copy is", "document.getElementById('note').textContent.includes('Only you see it')&&location.pathname==='/'", 3000)?
+    c.until("c has a copy", "document.getElementById('name').textContent==='Plan (copy)'&&document.getElementById('state').textContent===''")?
+    c.until("c is told what the copy is", "document.getElementById('note').textContent.includes('Only you see it')&&location.pathname==='/'")?
     c.box("r", 300, 600)?
     c.has("c draws on the copy", 6)?
     c.shot("t12_copy")?
@@ -280,11 +282,11 @@ priv fn onlooker(mut a: Page, mut b: Page, mut c: Page) needs { Room } fails { B
     c.state_is("c went back", "View only")?
     c.has("c sees the board again", 5)?
     c.run("history.forward()")?
-    c.until("c went forward", "document.getElementById('name').textContent==='Plan (copy)'&&location.pathname==='/'", 4000)?
+    c.until("c went forward", "document.getElementById('name').textContent==='Plan (copy)'&&location.pathname==='/'")?
     c.box("d", 500, 600)?
     c.has("the copy is as it was, and goes on", 7)?
     c.run("location.reload()")?
-    c.until("a reload opens the same", "document.documentElement.dataset.ready==='true'&&document.getElementById('name').textContent==='Plan (copy)'", 6000)?
+    c.until("a reload opens the same", "document.documentElement.dataset.ready==='true'&&document.getElementById('name').textContent==='Plan (copy)'")?
     a.has("a has nothing of that", 5)?
 
     // Opened again, it is still there.
@@ -296,20 +298,20 @@ priv fn onlooker(mut a: Page, mut b: Page, mut c: Page) needs { Room } fails { B
 
     // New links.
     a.press("[data-page=share]")?
-    a.until("dialog", "document.getElementById('share-dialog').open", 3000)?
+    a.until("dialog", "document.getElementById('share-dialog').open")?
     let old = a.get<str>("document.getElementById('share-edit').value")?
     // The browser here never answers a page that asks for the clipboard, as some do.
     a.run("navigator.clipboard.writeText=()=>new Promise(()=>{});document.addEventListener('copy',()=>{window.copied=getSelection().toString()||document.activeElement.value})")?
     let at = a.get<Vec<f64>>("(r=>[r.x+r.width/2,r.y+r.height/2])(document.querySelector('#share-edit-copy').getBoundingClientRect())")?
     a.click((at[0].to_i64(), at[1].to_i64()))?
-    a.until("copying says so", "document.getElementById('share-edit-copy').textContent.includes('Copied')&&document.getElementById('note').matches(':popover-open')", 1000)?
+    a.until("copying says so", "document.getElementById('share-edit-copy').textContent.includes('Copied')&&document.getElementById('note').matches(':popover-open')")?
     let copied = a.get<bool>("window.copied===${quote(old)}")?
     a.ok("the link is copied", copied)
     a.shot("t10_copied")?
     a.press("#share-reset")?
     a.shot("t10_sure")?
     a.press("#share-sure-yes")?
-    a.until("links are new", "document.getElementById('share-edit').value!==${quote(old)}", 4000)?
+    a.until("links are new", "document.getElementById('share-edit').value!==${quote(old)}")?
     a.press("#share-dialog [data-close]")?
     b.state_is("b lost it", "")?
     b.has("b has a copy", 5)?
@@ -322,7 +324,7 @@ priv fn onlooker(mut a: Page, mut b: Page, mut c: Page) needs { Room } fails { B
     a.has("a goes on", 6)?
     // The first form of links is still understood.
     b.run("location.hash='#board='+${quote(old)}.split('/b/')[1]")?
-    b.until("the old link says why it does not open", "document.getElementById('question').open&&document.getElementById('question-title').textContent.includes('does not open')", 3000)?
+    b.until("the old link says why it does not open", "document.getElementById('question').open&&document.getElementById('question-title').textContent.includes('does not open')")?
     b.shot("t13_gone")?
     b.press("#question-yes")?
     b.has("b still has its own", 6)?
@@ -330,19 +332,19 @@ priv fn onlooker(mut a: Page, mut b: Page, mut c: Page) needs { Room } fails { B
     b.ok("the address is right again", own)
 
     a.press("[data-page=share]")?
-    a.until("dialog", "document.getElementById('share-dialog').open", 3000)?
+    a.until("dialog", "document.getElementById('share-dialog').open")?
     a.press("#share-end")?
     a.press("#share-sure-yes")?
     a.state_is("a stopped", "")?
-    a.until("a is told what became of it", "document.getElementById('note').textContent.includes('only on this device')&&location.pathname==='/'", 2000)?
+    a.until("a is told what became of it", "document.getElementById('note').textContent.includes('only on this device')&&location.pathname==='/'")?
     a.has("a keeps its drawing", 6)?
 
     // An agent can be let in without the dialog for sharing.
     a.press("[data-page=agent]")?
-    a.until("nothing is shared yet", "document.getElementById('agent-dialog').open&&!document.getElementById('agent-before').hidden", 2000)?
+    a.until("nothing is shared yet", "document.getElementById('agent-dialog').open&&!document.getElementById('agent-before').hidden")?
     a.shot("t15_agent_before")?
     a.press("#agent-begin")?
-    a.until("the message is there", "document.getElementById('agent-message').value.includes(location.href)&&location.pathname.startsWith('/b/')&&!document.getElementById('agent-after').hidden", 5000)?
+    a.until("the message is there", "document.getElementById('agent-message').value.includes(location.href)&&location.pathname.startsWith('/b/')&&!document.getElementById('agent-after').hidden")?
     a.press("#agent-dialog [data-close]")?
     a.state_is("a shared for an agent", "Shared")?
     let read = a.tool("read_board", "{}")?
@@ -355,7 +357,6 @@ pub fn breaks(mut p: Page) needs { Room } fails { Broken } {
     let data = make_folder()?
     defer std.test.TempDir.close_quiet(move data)
     let server = start_server(port, data.path())?
-    wait(500)
     p.url = "http://127.0.0.1:$port/"
     let r = try { p.go()?; p.box("r", 500, 300)?; p.share()? }
     let edit: str = match move r {
@@ -403,6 +404,9 @@ priv fn apart(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
 }
 
 priv fn whole_again(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
+    // As when the network comes back, so that nobody waits for the next try.
+    a.run("dispatchEvent(new Event('online'))")?
+    b.run("dispatchEvent(new Event('online'))")?
     a.state_is("a", "Shared")?
     b.state_is("b", "Shared")?
     a.has("a has all of it", 4)?

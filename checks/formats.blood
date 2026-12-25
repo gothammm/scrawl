@@ -33,9 +33,19 @@ priv fn there(chrome: Chrome, id: str, until: u64, code: str) -> str needs { Web
     match move r { .Ok(v) => v, .Err(e) => fail e }
 }
 
+/// Whether JavaScript comes to say true there.
+priv fn there_until(chrome: Chrome, id: str, until: u64, code: str) -> bool needs { Web } fails { Broken } {
+    let end = std.sys.Clock.now() + PATIENCE * 1_000_000
+    while std.sys.Clock.now() < end {
+        if (there(chrome, id, until, code) ?? "") == "true" { return true }
+        wait(30)
+    }
+    false
+}
+
 pub fn formats(mut p: Page, switch: Switch) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broken } {
     p.drop_file(FILE, "real.excalidraw", "")?
-    wait(700)
+    p.calm()?
     let text = p.file()?
     // A number that is not finite would be null in the file.
     p.ok("numbers all good", !text.contains(r#""x":null"#) && !text.contains(r#""width":null"#))
@@ -51,29 +61,26 @@ pub fn formats(mut p: Page, switch: Switch) needs { Web, std.sys.Fs, std.sys.Std
 
     let until = p.line.until
     let id = p.chrome.new_page(p.url, until)?
-    wait(1500)
-    let name = there(p.chrome, id, until, "document.getElementById('name').textContent")?
-    p.ok("second window opens it", name == "\"real\"")
+    let opens = there_until(p.chrome, id, until, "document.getElementById('name')?.textContent==='real'")?
+    p.ok("second window opens it", opens)
     let _ = p.cmd("Page.bringToFront", "{}")?
-    wait(200)
     p.act("clear")?
-    wait(1200)
+    p.calm()?
     let _ = p.chrome.tell("Target.activateTarget", "{\"targetId\":\"$id\"}", until)?
-    wait(500)
-    let empty = there(p.chrome, id, until, "!document.getElementById('welcome').hidden")?
-    p.ok("second window follows", empty == "true")
+    let empty = there_until(p.chrome, id, until, "!document.getElementById('welcome').hidden")?
+    p.ok("second window follows", empty)
     let _ = p.chrome.tell("Target.closeTarget", "{\"targetId\":\"$id\"}", until)?
     let _ = p.cmd("Page.bringToFront", "{}")?
-    wait(200)
+    p.calm()?
 
     p.key("t")?
     p.click((500, 300))?
-    wait(100)
+    p.calm()?
     p.write("Kept offline")?
     p.key("Escape")?
-    wait(700)
+    p.calm()?
     p.run("navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>1)")?
-    wait(1200)
+    p.calm()?
     let _ = p.cmd("Network.enable", "{}")?
     switch.off()
     let reached = p.get<bool>("fetch('/none-'+Date.now(),{cache:'no-store'}).then(()=>true,()=>false)")?

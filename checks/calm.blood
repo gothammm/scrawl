@@ -1,0 +1,46 @@
+/// Knowing when the page is done, so that no check depends on how fast the computer is.
+///
+/// A script in the page counts all that is still to come: timers, frames, requests, what is written to the database, and
+/// files and letters that are read. Checks go on when nothing of that is left, and not after a time that somebody guessed.
+/// It also keeps the page's clock. That can be held, so that two taps are as close together on a slow computer.
+namespace checks
+
+/// Timers that take longer than this only tidy up, such as those that hide a note.
+const COUNTING: str = r#"(()=>{
+const LONG=1490,timer=setTimeout.bind(window),stop=clearTimeout.bind(window),frame=requestAnimationFrame.bind(window),clock=performance.now.bind(performance);
+const timers=new Set(),frames=new Map();let busy=0,held=null,more=0,number=1;
+const now=()=>held??clock()+more;
+performance.now=now;
+window.setTimeout=(f,ms=0,...a)=>{const id=timer(()=>{timers.delete(id);f(...a)},ms);if(ms<=LONG)timers.add(id);return id};
+window.clearTimeout=id=>{timers.delete(id);stop(id)};
+window.requestAnimationFrame=f=>{const id=number++;frames.set(id,1);frame(()=>{if(frames.delete(id))f(now())});return id};
+window.cancelAnimationFrame=id=>{frames.delete(id)};
+const during=p=>{busy++;const end=()=>{busy--};p.then(end,end);return p};
+const counts=(o,name)=>{const was=o?.[name];if(was)o[name]=function(...a){return during(was.apply(this,a))}};
+counts(window,'fetch');counts(document.fonts,'load');counts(HTMLImageElement.prototype,'decode');counts(window,'createImageBitmap');
+for(const o of [Response.prototype,Blob.prototype])for(const name of ['text','json','arrayBuffer','blob'])counts(o,name);
+const until=(o,ends)=>during(new Promise(r=>{for(const e of ends)o.addEventListener(e,r,{once:true})}));
+const open=IDBFactory.prototype.open;IDBFactory.prototype.open=function(...a){const q=open.apply(this,a);until(q,['success','error','blocked']);return q};
+const begin=IDBDatabase.prototype.transaction;IDBDatabase.prototype.transaction=function(...a){const t=begin.apply(this,a);until(t,['complete','abort','error']);return t};
+for(const name of ['readAsText','readAsDataURL','readAsArrayBuffer']){const was=FileReader.prototype[name];FileReader.prototype[name]=function(...a){until(this,['loadend']);return was.apply(this,a)}}
+const blob=HTMLCanvasElement.prototype.toBlob;HTMLCanvasElement.prototype.toBlob=function(f,...a){during(new Promise(r=>blob.call(this,b=>{try{f(b)}finally{r()}},...a)))};
+window.CALM={
+ hold(yes){held=yes?now():null},
+ // A page in the background gets no frames, so nothing waits for them there.
+ left:()=>`${timers.size} timers, ${document.hidden?0:frames.size} frames, ${busy} others`,
+ async wait(most){const end=clock()+most;for(let quiet=0;quiet<3&&clock()<end;){await new Promise(r=>timer(r,4));quiet=timers.size||busy||(!document.hidden&&frames.size)?0:quiet+1}more+=600;return clock()<end}
+}})()"#
+
+/// The longest that anything here may take. Only a page that is stuck gets there.
+pub const PATIENCE: u64 = 20_000
+
+/// Counts from the beginning, in each page that is loaded from now on.
+pub fn Page.count_all(mut p: Page) needs { Web } fails { Broken } {
+    let _ = p.cmd("Page.addScriptToEvaluateOnNewDocument", "{\"source\":${quote(COUNTING)}}")?
+}
+
+/// Goes on when the page has nothing left to do. After that, its clock is somewhat later, so that the next tap is a new one.
+pub fn Page.calm(mut p: Page) needs { Web } fails { Broken } { let _ = p.line.ask("window.CALM?.wait(6000)")? }
+
+/// Stops the page's clock, or lets it go on. What is done while it stands is done at once for the page.
+pub fn Page.hold(mut p: Page, yes: bool) needs { Web } fails { Broken } { p.run("CALM.hold($yes)")? }

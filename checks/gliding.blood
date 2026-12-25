@@ -15,7 +15,7 @@ at(16);at(500);at(500)})()"#
 
 pub fn gliding(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broken } {
     p.drop_file("(()=>{const el=[];for(let i=0;i<400;i++){const t=['rectangle','ellipse','diamond','text','arrow'][i%5],o={id:'e'+i,type:t,x:(i%25)*130,y:Math.floor(i/25)*110,width:100,height:80,angle:i%7?0:0.4,strokeColor:'#1e1e1e',backgroundColor:i%2?'#a5d8ff':'#ffc9c9',fillStyle:i%3?'solid':'hachure',strokeWidth:2,strokeStyle:'solid',roughness:1,opacity:i%11?100:50,seed:i+1,groupIds:[],frameId:null,isDeleted:false};if(t==='text')Object.assign(o,{text:'Word '+i,originalText:'Word '+i,fontSize:20,fontFamily:5,height:25,lineHeight:1.25});if(t==='arrow')o.points=[[0,0],[100,80]];el.push(o)}return JSON.stringify({type:'excalidraw',version:2,elements:el,appState:{}})})()", "many.excalidraw", "")?
-    wait(1500)
+    p.calm()?
     p.run(BY_HAND)?
     let moved = p.get<u64>("(()=>{SLID=0;for(let k=0;k<30;k++)at(16,k%3?13:-4,k%5?9:-6);window.A=look();return SLID})()")?
     p.ok("the picture is moved and not drawn again", moved == 30)

@@ -113,15 +113,19 @@ pub fn Page.size(mut p: Page, wide: f64, high: f64, scale: f64, mobile: bool) ne
 
 /// Loads the page and waits until it can be used, or says that it cannot.
 pub fn Page.go(mut p: Page) needs { Web } fails { Broken } {
+    let end = std.sys.Clock.now() + PATIENCE * 1_000_000
     let _ = p.cmd("Page.navigate", "{\"url\":${quote(p.url)}}")?
-    let ready = false
-    for _i in 0..50 {
-        wait(100)
-        let r = try p.line.ask("document.documentElement.dataset.ready==='true'||document.getElementById('problem')?.hidden===false")
-        if r is .Ok(v) && v == "true" { ready = true; break }
+    let r: Result<str, Broken> = .Ok("")
+    while std.sys.Clock.now() < end {
+        r = try p.line.ask("location.protocol==='chrome-error:'?'no':document.documentElement.dataset.ready==='true'||document.getElementById('problem')?.hidden===false?'yes':''")
+        if r is .Ok(v) {
+            if v == "\"yes\"" { return p.calm()? }
+            // The server is not there yet.
+            if v == "\"no\"" { let _ = p.cmd("Page.navigate", "{\"url\":${quote(p.url)}}")? }
+        }
+        wait(20)
     }
-    if !ready { fail Broken { why: "the page did not get ready" } }
-    wait(150)
+    fail Broken { why: "the page did not get ready" }
 }
 
 priv fn exact(at: (i64, i64)) -> (f64, f64) { (at.0.to_f64(), at.1.to_f64()) }
@@ -170,10 +174,12 @@ pub fn Page.click(mut p: Page, at: (i64, i64)) needs { Web } fails { Broken } {
 }
 
 pub fn Page.double(mut p: Page, at: (i64, i64)) needs { Web } fails { Broken } {
+    p.hold(true)?
     p.click(at)?
     p.move_to(at)?
     p.down_with(at, NONE, 2)?
     p.up_with(at, NONE, 2)?
+    p.hold(false)?
 }
 
 pub fn Page.drag(mut p: Page, points: [(i64, i64)]) needs { Web } fails { Broken } { p.drag_with(points, NONE, 6)? }
@@ -236,14 +242,15 @@ pub fn Page.act(mut p: Page, name: str) needs { Web } fails { Broken } {
 /// Clicks the first thing that `query` finds.
 pub fn Page.press(mut p: Page, query: str) needs { Web } fails { Broken } { p.run("document.querySelector(${quote(query)}).click()")? }
 
-pub fn Page.words(mut p: Page, query: str) -> str needs { Web } fails { Broken } { p.get<str>("document.querySelector(${quote(query)}).textContent")? }
+pub fn Page.words(mut p: Page, query: str) -> str needs { Web } fails { Broken } { p.calm()?; p.get<str>("document.querySelector(${quote(query)}).textContent")? }
 
-pub fn Page.count(mut p: Page, query: str) -> u64 needs { Web } fails { Broken } { p.get<u64>("document.querySelectorAll(${quote(query)}).length")? }
+pub fn Page.count(mut p: Page, query: str) -> u64 needs { Web } fails { Broken } { p.calm()?; p.get<u64>("document.querySelectorAll(${quote(query)}).length")? }
 
-pub fn Page.hidden(mut p: Page, query: str) -> bool needs { Web } fails { Broken } { p.get<bool>("document.querySelector(${quote(query)}).hidden")? }
+pub fn Page.hidden(mut p: Page, query: str) -> bool needs { Web } fails { Broken } { p.calm()?; p.get<bool>("document.querySelector(${quote(query)}).hidden")? }
 
 /// Whether it is there, not hidden, and takes up room.
 pub fn Page.shows(mut p: Page, query: str) -> bool needs { Web } fails { Broken } {
+    p.calm()?
     p.get<bool>("(e=>!!e&&!e.hidden&&e.getClientRects().length>0)(document.querySelector(${quote(query)}))")?
 }
 
@@ -259,7 +266,7 @@ pub fn Page.picture(mut p: Page, path: str, clip: str) needs { Web, std.sys.Fs }
     save_base64(path, read<Picture>(r)?.data)?
 }
 
-pub fn Page.shot(mut p: Page, name: str) needs { Web, std.sys.Fs } fails { Broken } { p.picture("checks/out/$name.png", "")? }
+pub fn Page.shot(mut p: Page, name: str) needs { Web, std.sys.Fs } fails { Broken } { p.calm()?; p.picture("checks/out/$name.png", "")? }
 
 pub fn save_base64(path: str, data: str) needs { std.sys.Fs } fails { Broken } {
     let bytes = try { std.enc.base64_decode_vec(data, .Standard)? } catch { std.Malformed { .. } => fail Broken { why: "not base64: $path" } }
@@ -270,9 +277,9 @@ pub fn save(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Broken } {
     try { std.sys.Fs.write(path, bytes)? } catch { std.sys.IoError { .. } => fail Broken { why: "cannot write $path" } }
 }
 
-/// The text of the drawing that the page kept last, once it has had time to keep it.
+/// The text of the drawing that the page kept last, once it has kept it.
 pub fn Page.file(mut p: Page) -> str needs { Web } fails { Broken } {
-    wait(640)
+    p.calm()?
     p.get<str>("new Promise(r=>{const q=indexedDB.open('scrawl',1);q.onsuccess=()=>{const g=q.result.transaction('drawings').objectStore('drawings').getAll();g.onsuccess=()=>{q.result.close();r(g.result.sort((a,b)=>b.time-a.time)[0]?.text??'{}')}}})")?
 }
 

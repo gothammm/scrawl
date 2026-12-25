@@ -5,11 +5,11 @@ pub fn drawings(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Br
     p.box("r", 500, 300)?
     let _ = p.shapes()?
     p.press("[data-page=new]")?
-    wait(300)
+    p.calm()?
     p.box("o", 500, 300)?
     let _ = p.shapes()?
     p.press("[data-page=drawings]")?
-    wait(300)
+    p.calm()?
     let n = p.count(".drawing")?
     p.ok("two", n == 2)
 
@@ -20,14 +20,14 @@ pub fn drawings(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Br
     p.chord("a", META)?
     p.write("Plan")?
     p.key("Enter")?
-    wait(300)
+    p.calm()?
     let listed = p.words(".drawing b")?
     let name = p.words("#name")?
     p.ok("renamed", listed == "Plan" && name == "Plan")
     p.press(".drawing [title=Rename]")?
     p.write("zzz")?
     p.key("Escape")?
-    wait(300)
+    p.calm()?
     listed = p.words(".drawing b")?
     open = p.count("dialog[open]")?
     p.ok("escape keeps name and list", listed == "Plan" && open == 0)
@@ -42,30 +42,30 @@ pub fn drawings(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Br
     p.ok("cancel", n == 2 && asked == 0)
     p.press(".drawing [title=Delete]")?
     p.press(".drawing .danger")?
-    wait(400)
+    p.calm()?
     n = p.count(".drawing")?
     name = p.words("#name")?
     p.ok("deleted", n == 1 && name == "New drawing")
     p.press("#sidebar [data-page=new]")?
     p.box("d", 700, 300)?
-    wait(1900)
+    p.calm()?
     n = p.count(".drawing")?
     p.ok("a new one gets into the list", n == 2)
     p.shot("t9_side")?
 
     // Archived, a drawing is out of the way, and can be brought back.
     p.press(".drawing.current [title=Archive]")?
-    wait(500)
+    p.calm()?
     n = p.count("[data-group=own] .drawing")?
     let away = p.count("[data-group=archived] .drawing")?
     let folded = p.get<bool>("!document.querySelector('[data-group=archived]').open&&document.querySelector('[data-group=archived] small').textContent.length>0")?
     p.ok("archived", n == 1 && away == 1 && folded)
     p.press("#note button")?
-    wait(300)
+    p.calm()?
     away = p.count("[data-group=archived] .drawing")?
     p.ok("undone", away == 0)
     p.press(".drawing:not(.current) [title=Archive]")?
-    wait(400)
+    p.calm()?
     // Long ago, it is gone the next time.
     p.run("new Promise(r=>{const q=indexedDB.open('scrawl',1);q.onsuccess=()=>{const s=q.result.transaction('drawings','readwrite').objectStore('drawings'),g=s.getAll();g.onsuccess=()=>{const d=g.result.find(d=>d.archived);d.archived-=29*864e5;s.put(d).onsuccess=()=>{q.result.close();r()}}}})")?
     p.go()?
@@ -74,11 +74,11 @@ pub fn drawings(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Br
     p.ok("nearly over: $said", away == 1 && said == "Deleted in 1 day")
     p.shot("t9_archive")?
     p.run("document.querySelector('[data-group=archived] .open').click()")?
-    wait(900)
+    p.calm()?
     away = p.count("[data-group=archived] .drawing")?
     p.ok("opening brings it back", away == 0)
     p.press(".drawing:not(.current) [title=Archive]")?
-    wait(400)
+    p.calm()?
     p.run("new Promise(r=>{const q=indexedDB.open('scrawl',1);q.onsuccess=()=>{const s=q.result.transaction('drawings','readwrite').objectStore('drawings'),g=s.getAll();g.onsuccess=()=>{const d=g.result.find(d=>d.archived);d.archived-=31*864e5;s.put(d).onsuccess=()=>{q.result.close();r()}}}})")?
     p.go()?
     n = p.count(".drawing")?
@@ -89,15 +89,15 @@ pub fn drawings(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Br
     p.chord("a", META)?
     p.write("Kitchen")?
     p.key("Enter")?
-    wait(300)
+    p.calm()?
     p.run("(i=>{i.value='kit';i.dispatchEvent(new Event('input'))})(document.getElementById('side-text'))")?
-    wait(200)
+    p.calm()?
     n = p.count(".drawing")?
     p.ok("search finds one", n == 1)
     p.run("(i=>{i.value='';i.dispatchEvent(new Event('input'))})(document.getElementById('side-text'))")?
-    wait(200)
+    p.calm()?
     p.press("#drawing-list summary")?
-    wait(200)
+    p.calm()?
     p.go()?
     let there = p.get<bool>("!document.getElementById('sidebar').hidden&&!document.querySelector('#drawing-list details').open&&document.getElementById('top').getBoundingClientRect().left>270")?
     p.ok("it stays open and folded after a reload", there)
@@ -119,11 +119,11 @@ pub fn drawings(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Br
     p.chord("b", CTRL)?
 
     p.press("[data-page=library]")?
-    wait(200)
+    p.calm()?
     let hidden = p.hidden("#library")?
     p.ok("library opens", !hidden)
     p.press("[data-page=library]")?
-    wait(100)
+    p.calm()?
     hidden = p.hidden("#library")?
     p.ok("library closes", hidden)
 }

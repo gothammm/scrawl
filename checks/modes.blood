@@ -2,7 +2,7 @@
 namespace checks
 
 pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broken } {
-    wait(300)
+    p.calm()?
     p.shot("t3_welcome")?
     p.clear()?
     p.box("r", 300, 200)?
@@ -10,21 +10,21 @@ pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
     p.key("Escape")?
     p.press_button((360, 245), "right", 2)?
     p.release_button((360, 245), "right", 0)?
-    wait(200)
+    p.calm()?
     let shown = p.shows("#context")?
     p.ok("context menu", shown)
     p.shot("t3_context")?
     p.key("Escape")?
-    wait(100)
+    p.calm()?
 
     p.click((360, 245))?
     p.chord("k", CTRL)?
-    wait(250)
+    p.calm()?
     shown = p.shows("#question")?
     p.ok("link asks", shown)
     p.write("example.org/page")?
     p.key("Enter")?
-    wait(200)
+    p.calm()?
     let e = p.shapes()?
     p.ok("link kept", (first(e, "rectangle")?.link.clone() ?? "").contains("example.org/page"))
     p.shot("t3_link")?
@@ -38,12 +38,12 @@ pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
     p.down((660, 247))?
     p.move_to((655, 300))?
     p.move_to((650, 340))?
-    wait(60)
+    p.calm()?
     p.shot("t3_snap")?
     p.up((650, 340))?
 
     p.chord("'", CTRL)?
-    wait(100)
+    p.calm()?
     p.box_of("r", 905, 405, 93, 87)?
     e = p.shapes()?
     p.ok("grid", last(e)?.x % 20.0 == 0.0 && last(e)?.width % 20.0 == 0.0)
@@ -53,13 +53,13 @@ pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
     p.key("Escape")?
     p.key("t")?
     p.click((1000, 700))?
-    wait(100)
+    p.calm()?
     p.write("needle in hay")?
     p.key("Escape")?
     p.chord("f", CTRL)?
-    wait(150)
+    p.calm()?
     p.write("NEEDLE")?
-    wait(500)
+    p.calm()?
     p.shot("t3_find")?
     let found = p.words("#find-count")?
     p.ok("find", found.contains("1"))
@@ -68,36 +68,36 @@ pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
     p.ok("find closes", !shown)
 
     p.chord("/", CTRL)?
-    wait(150)
+    p.calm()?
     shown = p.shows("#palette-dialog")?
     p.ok("palette", shown)
     p.write("dark")?
-    wait(100)
+    p.calm()?
     p.shot("t3_palette")?
     p.key("Enter")?
-    wait(300)
+    p.calm()?
     let dark = p.get<bool>("document.documentElement.classList.contains('dark')||document.body.classList.contains('dark')")?
     p.ok("dark by palette", dark)
     p.shot("t3_dark")?
     p.act("dark")?
     p.chord("?", SHIFT)?
-    wait(200)
+    p.calm()?
     shown = p.shows("#help-dialog")?
     p.ok("help", shown)
     p.shot("t3_help")?
     p.press("#help-topics [data-page=agent]")?
-    wait(200)
+    p.calm()?
     let one = p.get<bool>("[...document.querySelectorAll('dialog[open]')].map(d=>d.id).join()==='agent-dialog'")?
     p.ok("help leads to the dialog for agents", one)
     p.key("Escape")?
-    wait(100)
+    p.calm()?
 
     p.act("zen")?
-    wait(150)
+    p.calm()?
     p.shot("t3_zen")?
     p.act("zen")?
     p.act("view")?
-    wait(150)
+    p.calm()?
     p.shot("t3_view")?
     let n = p.shapes()?.len()
     p.key("r")?
@@ -110,9 +110,9 @@ pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
     p.chord("a", CTRL)?
     p.act("group")?
     p.press("#library-button")?
-    wait(200)
+    p.calm()?
     p.press("#library-add")?
-    wait(500)
+    p.calm()?
     let items = p.count("#library-items img")?
     p.ok("library item", items == 1)
     p.shot("t3_library")?
@@ -154,9 +154,9 @@ pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
     p.ok("laser leaves nothing", e.len() == 1)
     p.key("Escape")?
     p.click((460, 345))?
-    wait(400)
+    p.calm()?
     p.press("[data-colour=stroke]")?
-    wait(150)
+    p.calm()?
     p.shot("t3_colours")?
     p.key("Escape")?
     p.key("Escape")?
@@ -168,7 +168,7 @@ pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
     p.key("Escape")?
     p.press("#menu-button")?
     p.press("[data-do='theme:marker']")?
-    wait(200)
+    p.calm()?
     e = p.shapes()?
     p.ok("a theme changes the whole drawing", first(e, "rectangle")?.stroke_width == .Some(4.0) && (first(e, "rectangle")?.stroke_color.clone() ?? "") == "#e03131")
     let kept_open = p.hidden("#main-menu")?
@@ -176,23 +176,23 @@ pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
     p.shot("t3_whole")?
     p.press("[data-do='theme-keep']")?
     p.press("[data-do='theme:marker']")?
-    wait(200)
+    p.calm()?
     e = p.shapes()?
     p.ok("with its colours", (first(e, "rectangle")?.stroke_color.clone() ?? "") == "#1e1e1e")
     p.press("[data-do='theme-keep']")?
     p.press("[data-do='theme-for:new']")?
     p.press("[data-do='theme:pastel']")?
-    wait(200)
+    p.calm()?
     e = p.shapes()?
     p.ok("only for new shapes", first(e, "rectangle")?.stroke_width == .Some(4.0))
     p.press("[data-do='theme-for:all']")?
     p.act("theme:sketch")?
     p.press("[data-do='theme:pastel']")?
-    wait(200)
+    p.calm()?
     let said = p.words("#note")?
     p.ok("it says when only colours differ", said.contains("Only the colours"))
     p.press("#note button")?
-    wait(200)
+    p.calm()?
     e = p.shapes()?
     p.ok("and changes them then", (first(e, "rectangle")?.stroke_color.clone() ?? "") == "#6741d9")
     p.press("[data-do='theme-keep']")?
@@ -202,16 +202,16 @@ pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
     // A theme is for all that comes, also in other drawings and after the page was closed.
     p.clear()?
     p.press("#menu-button")?
-    p.until("the menu has every theme", "document.querySelectorAll('.themes button').length===7", 1000)?
+    p.until("the menu has every theme", "document.querySelectorAll('.themes button').length===7")?
     p.shot("t3_themes")?
     p.press("[data-do='theme:simple']")?
     p.key("Escape")?
     p.box("r", 300, 300)?
     p.key("Escape")?
-    wait(600)
+    p.calm()?
     p.go()?
     p.press("[data-page=new]")?
-    wait(400)
+    p.calm()?
     p.box("r", 300, 300)?
     p.key("a")?
     p.drag([(440, 345), (600, 345)])?
@@ -220,7 +220,7 @@ pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
     p.key("Escape")?
     p.act("dark")?
     p.press("#menu-button")?
-    wait(200)
+    p.calm()?
     let picked = p.get<bool>("document.querySelector(\"[data-do='theme:simple']\").getAttribute('aria-pressed')==='true'")?
     p.ok("the chosen theme is marked", picked)
     p.shot("t3_themes_dark")?
@@ -229,14 +229,14 @@ pub fn modes(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
     p.key("Escape")?
     p.act("view")?
     p.press("#menu-button")?
-    wait(200)
+    p.calm()?
     let off = p.get<bool>("[...document.querySelectorAll('.looks button,[data-do^=\"paper:\"],[data-do=clear],[data-colour=paper]')].every(b=>b.disabled)&&!document.querySelector('[data-do=dark]').disabled")?
     p.ok("themes and background are off when viewing", off)
     p.shot("t3_viewing")?
     p.key("Escape")?
     p.act("view")?
     p.press("#menu-button")?
-    wait(200)
+    p.calm()?
     let back = p.get<bool>("[...document.querySelectorAll('.looks button,[data-do^=\"paper:\"]')].every(b=>!b.disabled)")?
     p.ok("and come back", back)
 }

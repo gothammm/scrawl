@@ -21,7 +21,7 @@ priv fn Page.refuse(mut p: Page, store: str, when: str) needs { Web } fails { Br
 
 priv fn Page.feed(mut p: Page, data: str, name: str) needs { Web } fails { Broken } {
     p.drop_file("JSON.stringify($data)", name, "")?
-    wait(700)
+    p.calm()?
 }
 
 /// Reads one store of the page's database: `pick` is JavaScript for what to take from the list `l`.
@@ -33,10 +33,10 @@ pub fn keeping(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Bro
     // Words that are written slowly, so that their letters are measured in between.
     p.key("t")?
     p.click((700, 400))?
-    wait(150)
+    p.calm()?
     let words = "hey quick fox"
-    for i in 0..words.len() { p.write(words[i..i + 1])?; wait(120) }
-    wait(450)
+    for i in 0..words.len() { p.write(words[i..i + 1])?; p.calm()? }
+    p.calm()?
     p.key("Escape")?
     let e = p.contents()?
     p.ok("words are kept", e.len() > 0 && e[0] == words)
@@ -51,9 +51,9 @@ pub fn keeping(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Bro
     let still = "l.find(d=>d.id==='bad').text"
     p.run("new Promise(r=>{const q=indexedDB.open('scrawl',1);q.onsuccess=()=>{const t=q.result.transaction('drawings','readwrite');t.objectStore('drawings').put({id:'bad',name:'Cut',time:1,text:${quote(CUT)},picture:''});t.oncomplete=()=>{q.result.close();r()}}})")?
     p.press("[data-page=drawings]")?
-    wait(400)
+    p.calm()?
     p.run("[...document.querySelectorAll('.drawing')].find(d=>d.textContent.includes('Cut')).querySelector('.open').click()")?
-    wait(300)
+    p.calm()?
     let note = p.words("#note")?
     p.ok("tells that it cannot be read", note.contains("could not be read"))
     p.box("o", 700, 500)?
@@ -72,20 +72,19 @@ pub fn keeping(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Bro
     // No room on the device.
     p.refuse("drawings", "true")?
     p.box("d", 900, 300)?
-    wait(700)
+    p.calm()?
     let state = p.words("#state")?
     p.ok("tells that it is not saved", state == "Not saved")
     p.press("[data-page=new]")?
-    wait(300)
+    p.calm()?
     let asks = p.get<bool>("document.getElementById('question').open")?
     p.ok("asks before it is lost", asks)
     p.press("#question-no")?
-    wait(100)
+    p.calm()?
     p.refuse("drawings", "0")?
-    wait(5300)
+    p.until("tries again by itself", "document.getElementById('state').textContent===''")?
     e = p.contents()?
-    state = p.words("#state")?
-    p.ok("tries again by itself", e.len() == 2 && state == "")
+    p.ok("and keeps all of it", e.len() == 2)
 
     // A library that does not fit.
     p.refuse("library", "2")?

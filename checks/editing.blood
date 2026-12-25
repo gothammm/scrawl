@@ -55,7 +55,7 @@ pub fn arranging(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { B
     // A double click goes into the group.
     p.key("Escape")?
     p.double((360, 345))?
-    wait(400)
+    p.calm()?
     p.key("Escape")?
     p.shot("t1_group")?
     p.chord("a", CTRL)?
@@ -97,7 +97,7 @@ pub fn arranging(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { B
     p.clear()?
     p.box("r", 400, 300)?
     p.press("[data-colour=stroke]")?
-    wait(150)
+    p.calm()?
     p.run("(()=>{const i=document.querySelector('#colours input');i.value='ff8800';i.dispatchEvent(new Event('change'))})()")?
     e = p.shapes()?
     p.ok("typed colour", (nth(e, 0)?.stroke_color.clone() ?? "") == "#ff8800")
@@ -164,20 +164,20 @@ pub fn tying(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
 
     p.key("t")?
     p.click((400, 300))?
-    wait(150)
+    p.calm()?
     p.write("Hello there")?
     p.key("Enter")?
     p.write("second row")?
     p.shot("t1_writing")?
     p.key("Escape")?
-    wait(100)
+    p.calm()?
     p.shot("t1_written")?
     e = p.shapes()?
     p.ok("text", e.len() == 1 && (e[0].text.clone() ?? "") == "Hello there\nsecond row")
     p.clear()?
     p.box_of("r", 400, 300, 200, 100)?
     p.key("Enter")?
-    wait(150)
+    p.calm()?
     p.write("A label that has to wrap over rows")?
     p.key("Escape")?
     e = p.shapes()?
