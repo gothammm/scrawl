@@ -1,6 +1,6 @@
 # Scrawl
 
-A whiteboard for hand-drawn sketches and diagrams: https://gothammm.github.io/scrawl/
+A whiteboard for hand-drawn sketches and diagrams: https://scrawl-board.fly.dev/
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/dark.png">
@@ -29,7 +29,7 @@ The drawing code in `app/` is written in Blood and compiles to WebAssembly. The 
 ./test.sh                 # run the tests
 ./build.sh                # build the static site into site/
 ./check.sh                # try the built site in headless Chrome
-./deploy.sh               # all of the above, then publish to gh-pages
+./deploy.sh               # all of the above, then publish to Fly.io
 ./coverage.sh             # show which lines the tests run
 ./check.sh pictures       # retake the pictures above
 ```
@@ -42,7 +42,6 @@ You need the Blood compiler. `check.sh` and `deploy.sh` also need Chrome, and `c
 
 ```sh
 ./build.sh && blood run server.main    # http://127.0.0.1:8080
-fly deploy --ha=false                  # publish it, with the app name in fly.toml
 ```
 
 ## Licence
