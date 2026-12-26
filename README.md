@@ -1,4 +1,9 @@
-# Blooddraw
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo.svg" height="84" alt="Blooddraw">
+  </picture>
+</h1>
 
 A whiteboard for hand-drawn sketches and diagrams: https://blooddraw.fly.dev/
 
