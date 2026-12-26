@@ -3,21 +3,23 @@ Lock {
     LockedDep {
       name: "bl"
       url: "https://github.com/gothammm/bloodline.git"
-      version: "0.2.0"
-      commit: "64cc369f5c1cbed3f75f651a89e9aad82b8e7b44"
-      hash: "blake3:cdd898ab2fe0a174a5cfd394e35134237e7ea17b04b31c3ecd735e5a0e15030a"
-      path: "core"
+      version: "0.3.0"
+      ref: "refs/tags/v0.3.0"
+      commit: "6a1daa736bbb39e4c1c1e2ebb965aeaa7584a94f"
+      hash: "blake3:e7663d5937a9c5f077493988667ae1cf0ec7b5ab8d3c6fa8729b93e0e15813fd"
+      path: "packages/core"
       caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
     }
     LockedDep {
       name: "bl.server"
       url: "https://github.com/gothammm/bloodline.git"
-      version: "0.2.0"
-      commit: "64cc369f5c1cbed3f75f651a89e9aad82b8e7b44"
-      hash: "blake3:f7624fcda1e266269e8a6462117f7a07e1dce62defaa5754ef6268de4bb088ce"
-      path: "server"
+      version: "0.3.0"
+      ref: "refs/tags/v0.3.0"
+      commit: "6a1daa736bbb39e4c1c1e2ebb965aeaa7584a94f"
+      hash: "blake3:e7f4a8a15fca6f3643355d7c2e6e2f544f77688c1496dc512ee48f9db97e2ca3"
+      path: "packages/server"
       deps: ["bl", "http"]
-      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+      caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     }
     LockedDep {
       name: "brotli"
