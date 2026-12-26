@@ -9,16 +9,17 @@
 @font-face { font-family: "JetBrains Mono"; src: url("fonts/code-latin-ext.woff2") format("woff2"); unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0, U+2C60-2C7F, U+A720-A7FF; }
 @font-face { font-family: "JetBrains Mono"; src: url("fonts/code-cyrillic.woff2") format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
 
+/* The colours of Blooddesign: warm greys and one red. accent() in app/scene.blood is the red of the canvas. */
 :root {
   color-scheme: light;
-  --card: #ffffff; --ink: #22282b; --soft: #646e72; --line: #e3e7e6; --hover: #eef3f2; --on: #d3efeb; --on-ink: #075a52; --main: #0b7a6f; --main-ink: #ffffff; --danger: #c92a2a;
-  --shadow: 0 1px 2px rgb(20 40 40 / 0.10), 0 4px 14px rgb(20 40 40 / 0.08);
+  --card: #ffffff; --ink: #1a1918; --soft: #676665; --line: #e3e2e1; --hover: #f3f2f1; --on: #fde7ea; --on-ink: #9c0f25; --main: #b8122c; --main-ink: #ffffff; --danger: #934600;
+  --shadow: 0 1px 2px rgb(24 18 16 / 0.10), 0 4px 14px rgb(24 18 16 / 0.08);
   --gap: max(12px, env(safe-area-inset-left));
   --side: 264px;
 }
 :root.dark {
   color-scheme: dark;
-  --card: #212627; --ink: #e6eae9; --soft: #9aa5a4; --line: #343b3c; --hover: #2d3435; --on: #17504a; --on-ink: #b5f3ea; --main: #5fd6c8; --main-ink: #08302c; --danger: #ff8787;
+  --card: #201f1e; --ink: #f1f0ef; --soft: #a4a3a2; --line: #323130; --hover: #2d2c2b; --on: #43161d; --on-ink: #ff98a4; --main: #ff4a5e; --main-ink: #140306; --danger: #ffb066;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 4px 14px rgb(0 0 0 / 0.3);
 }
 * { box-sizing: border-box; }
@@ -139,7 +140,7 @@ html:not([data-ready]) .chrome { visibility: hidden; }
 
 dialog { border: 0; border-radius: 16px; padding: 18px; background: var(--card); color: var(--ink); box-shadow: 0 20px 60px rgb(0 0 0 / 0.3); max-width: min(880px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; }
 dialog h2:focus { outline: none; }
-dialog::backdrop { background: rgb(20 30 30 / 0.35); }
+dialog::backdrop { background: rgb(24 18 16 / 0.35); }
 dialog .row { display: flex; gap: 8px; }
 dialog .row.end { justify-content: flex-end; }
 #export-body { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 20px; margin-top: 14px; width: min(800px, calc(100vw - 60px)); }
@@ -279,7 +280,7 @@ dialog .row.end { justify-content: flex-end; }
   #panel .row button { width: 38px; min-height: 38px; }
   .swatch { width: 32px !important; min-height: 32px !important; }
   #sidebar { left: 0; top: 0; bottom: 0; width: min(330px, 86vw); z-index: 6; border-radius: 0 14px 14px 0; padding: max(10px, env(safe-area-inset-top)) 10px max(10px, env(safe-area-inset-bottom)); }
-  #side-shade:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 5; background: rgb(20 30 30 / 0.35); }
+  #side-shade:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 5; background: rgb(24 18 16 / 0.35); }
   #library { left: 8px; right: 8px; width: auto; top: auto; height: 50dvh; }
   #export-body { grid-template-columns: 1fr; }
   #export-view { height: 30dvh; }

@@ -2,7 +2,11 @@
 namespace blooddraw
 
 /// The colour of handles and everything else that is not part of the drawing.
-priv fn accent(dark: bool) -> u32 { if dark { 0xff5fd6c8 } else { 0xff0b8a7d } }
+/// The red for what is selected. The page around it has its own in web/style.css, --main.
+priv fn accent(dark: bool) -> u32 { if dark { 0xffff4a5e } else { 0xffd01734 } }
+
+/// Lines that show what lines up. They are blue, to be told apart from what is selected.
+priv fn guide(dark: bool) -> u32 { if dark { 0xff7ab5ff } else { 0xff1f6bd0 } }
 
 /// The drawing itself, as far as the window shows it. Gives how many shapes that are.
 pub fn World.ink_scene(mut w: World, mut ink: Ink) -> u64 {
@@ -146,7 +150,7 @@ pub fn World.ink_over(mut w: World, mut ink: Ink) {
         let by = (g.y1 - c.y) * c.zoom
         ink.move_to(ax, ay)
         ink.line_to(bx, by)
-        ink.stroke(0xffff6b6b, 1.0, 0.0, 0.0)
+        ink.stroke(guide(w.dark), 1.0, 0.0, 0.0)
     }
     if w.tool == ERASER {
         ink.round(w.hand.sx, w.hand.sy, 8.0, 8.0)
