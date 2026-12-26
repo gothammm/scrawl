@@ -94,7 +94,7 @@ Fork the repository, or make a branch if you can push here, and open a pull requ
 
 ## The server
 
-`server/` is written in Blood too, with the web framework [Bloodline](https://github.com/gothammm/bloodline). It serves the built site, keeps shared boards in files, passes changes on, and lets agents in at `/mcp`. It stores only hashes of the links. So that nobody can wear it out, it limits how much one visitor and one board may ask for, and what everybody together may load and store in a day. The limits are in `server/gate.blood` and `server/boards.blood`. It runs on Fly.io at https://scrawl-board.fly.dev/.
+`server/` is written in Blood too, with the web framework [Bloodline](https://github.com/anything-that-has-blood/bloodline). It serves the built site, keeps shared boards in files, passes changes on, and lets agents in at `/mcp`. It stores only hashes of the links. So that nobody can wear it out, it limits how much one visitor and one board may ask for, and what everybody together may load and store in a day. The limits are in `server/gate.blood` and `server/boards.blood`. It runs on Fly.io at https://scrawl-board.fly.dev/.
 
 ```sh
 ./build.sh && blood run server.main    # http://127.0.0.1:8080

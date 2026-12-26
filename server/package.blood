@@ -6,12 +6,12 @@ Package {
         Dep { name: "scrawl", source: .Path { path: "../app" } }
         Dep {
             name: "bl"
-            source: .Git { url: "https://github.com/gothammm/bloodline.git", tag: "v0.3.0", path: "packages/core" }
+            source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", tag: "v0.3.0", path: "packages/core" }
             caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
         }
         Dep {
             name: "bl.server"
-            source: .Git { url: "https://github.com/gothammm/bloodline.git", tag: "v0.3.0", path: "packages/server" }
+            source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", tag: "v0.3.0", path: "packages/server" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "brotli", source: .Blood }
