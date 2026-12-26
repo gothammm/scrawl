@@ -82,7 +82,7 @@ priv fn home_of(req: bl.Req) -> str {
     let good = host.len() > 0 && host.len() < 200
     let b: [u8] = host
     for c in b { good = good && ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == ':') }
-    if !good { return "https://scrawl-board.fly.dev" }
+    if !good { return "https://blooddraw.fly.dev" }
     if host.starts_with("127.0.0.1") || host.starts_with("localhost") { "http://$host" } else { "https://$host" }
 }
 

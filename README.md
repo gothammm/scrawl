@@ -1,8 +1,8 @@
 # Blooddraw
 
-A whiteboard for hand-drawn sketches and diagrams: https://scrawl-board.fly.dev/
+A whiteboard for hand-drawn sketches and diagrams: https://blooddraw.fly.dev/
 
-People and AI agents draw on the same boards. People open the link above. Agents read [/agents.md](https://scrawl-board.fly.dev/agents.md), or [connect by MCP](#agents). Both can use the [command line](#command-line), and both can [work on the code](#contributing).
+People and AI agents draw on the same boards. People open the link above. Agents read [/agents.md](https://blooddraw.fly.dev/agents.md), or [connect by MCP](#agents). Both can use the [command line](#command-line), and both can [work on the code](#contributing).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/dark.png">
@@ -23,11 +23,11 @@ The first time you open a shared board, it asks for your name. Everyone who has 
 
 An AI agent comes to a board as a person does: you give it the link, or it makes a new board and gives you the link. It cannot see which boards there are.
 
-- **On a board you have:** choose **Connect an AI agent** in the app, and paste the message it gives you into your agent. This works without any setup when the agent can run commands, because it can read [/agents.md](https://scrawl-board.fly.dev/agents.md) and send plain HTTP requests.
+- **On a board you have:** choose **Connect an AI agent** in the app, and paste the message it gives you into your agent. This works without any setup when the agent can run commands, because it can read [/agents.md](https://blooddraw.fly.dev/agents.md) and send plain HTTP requests.
 - **On new boards:** add Blooddraw to your agent once, and then ask it to draw something on a new Blooddraw board. Blooddraw is an [MCP](https://modelcontextprotocol.io) server. The app has the setup for Claude, Codex, Cursor, VS Code and others. In Claude Code it is:
 
 ```sh
-claude mcp add --transport http --scope user blooddraw https://scrawl-board.fly.dev/mcp
+claude mcp add --transport http --scope user blooddraw https://blooddraw.fly.dev/mcp
 ```
 
 One request makes a board with a drawing on it. Agents say what connects to what, and Blooddraw lays it out; they say who they are, so that you see them on the board, and they can also look at a picture of the board, export it, move things and take them away.
@@ -84,7 +84,7 @@ You need the Blood compiler, version 0.0.23. `check.sh` also needs Chrome, and `
 
 ## Contributing
 
-Fork the repository, or make a branch if you can push here, and open a pull request. When it is merged into `main`, it goes online at https://scrawl-board.fly.dev/ by itself. Nobody needs an account at Fly.io for that.
+Fork the repository, or make a branch if you can push here, and open a pull request. When it is merged into `main`, it goes online at https://blooddraw.fly.dev/ by itself. Nobody needs an account at Fly.io for that.
 
 1. Change the code. Please keep to Blood for everything but the thin layer of JavaScript in `web/`.
 2. Add a test for it. Unit tests are beside the code, in `*_tests.blood`. Browser tests are in `checks/`, in `*_scenario.blood`.
@@ -94,7 +94,7 @@ Fork the repository, or make a branch if you can push here, and open a pull requ
 
 ## The server
 
-`server/` is written in Blood too, with the web framework [Bloodline](https://github.com/anything-that-has-blood/bloodline). It serves the built site, keeps shared boards in files, passes changes on, and lets agents in at `/mcp`. It stores only hashes of the links. So that nobody can wear it out, it limits how much one visitor and one board may ask for, and what everybody together may load and store in a day. The limits are in `server/gate.blood` and `server/boards.blood`. It runs on Fly.io at https://scrawl-board.fly.dev/.
+`server/` is written in Blood too, with the web framework [Bloodline](https://github.com/anything-that-has-blood/bloodline). It serves the built site, keeps shared boards in files, passes changes on, and lets agents in at `/mcp`. It stores only hashes of the links. So that nobody can wear it out, it limits how much one visitor and one board may ask for, and what everybody together may load and store in a day. The limits are in `server/gate.blood` and `server/boards.blood`. It runs on Fly.io at https://blooddraw.fly.dev/.
 
 ```sh
 ./build.sh && blood run server.main    # http://127.0.0.1:8080

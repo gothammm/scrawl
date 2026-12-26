@@ -57,7 +57,7 @@ jobs:
     timeout-minutes: 20
     environment:
       name: production
-      url: https://scrawl-board.fly.dev/
+      url: https://blooddraw.fly.dev/
     env:
       FLY_VERSION: 0.5.42
       FLY_SHA256: d6f84b79fc986403c0f569b55164e59348d80d2a6645ca618a507b7e3c658493
@@ -81,5 +81,5 @@ jobs:
 
       - name: See that it answers
         run: |
-          test "$(curl -fsS --retry 5 --retry-all-errors --max-time 20 https://scrawl-board.fly.dev/health)" = ok
-          curl -fsS --max-time 20 -o /dev/null https://scrawl-board.fly.dev/
+          test "$(curl -fsS --retry 5 --retry-all-errors --max-time 20 https://blooddraw.fly.dev/health)" = ok
+          curl -fsS --max-time 20 -o /dev/null https://blooddraw.fly.dev/

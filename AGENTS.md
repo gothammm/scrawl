@@ -1,6 +1,6 @@
 # Working on Blooddraw
 
-For AI agents that change this repository, and useful to people too. To draw on a board instead, read https://scrawl-board.fly.dev/agents.md.
+For AI agents that change this repository, and useful to people too. To draw on a board instead, read https://blooddraw.fly.dev/agents.md.
 
 ## What is where
 

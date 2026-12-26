@@ -122,7 +122,7 @@ pub fn sharing(mut p: Page) needs { Room } fails { Broken } {
 
 /// The same with the real server: ./check.sh live. It makes one board there, and deletes it.
 pub fn live_site(mut p: Page) needs { Room } fails { Broken } {
-    let r = try share_at(mut p, "https://scrawl-board.fly.dev/")
+    let r = try share_at(mut p, "https://blooddraw.fly.dev/")
     // Nothing is left there, also when something went wrong.
     p.run("location.pathname.startsWith('/b/')&&fetch('/api/board',{method:'DELETE',headers:{authorization:'Bearer '+location.pathname.slice(3)}}).then(r=>r.status)") ?? ()
     if r is .Err(e) { fail e }

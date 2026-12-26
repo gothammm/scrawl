@@ -65,7 +65,7 @@ jobs:
             /blooddraw/blooddraw read a.blooddraw | grep Browser
             /blooddraw/blooddraw export a.blooddraw -o a.png
             test "$(wc -c < a.png)" -gt 5000
-            if /blooddraw/blooddraw read "https://scrawl-board.fly.dev/b/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" 2> said; then exit 1; fi
+            if /blooddraw/blooddraw read "https://blooddraw.fly.dev/b/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" 2> said; then exit 1; fi
             cat said
             grep "opens no board" said'
 

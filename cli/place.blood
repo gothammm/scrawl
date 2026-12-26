@@ -2,7 +2,7 @@
 namespace tool
 
 /// The server for boards that are shared with others.
-const HOME: str = "https://scrawl-board.fly.dev"
+const HOME: str = "https://blooddraw.fly.dev"
 
 pub bundle Here = { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, http.Client }
 

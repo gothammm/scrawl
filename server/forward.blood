@@ -1,0 +1,49 @@
+/// Keeps an address from before working: every request goes on to the app that has the boards now. Fly.io does it when an
+/// answer names that app. The page stays at its address, so drawings that a browser keeps there are not lost.
+namespace server
+
+/// Fly.io hands on requests up to 1 MB. Larger ones, which are pictures, are sent on from here.
+const MOST_HANDED_ON: u64 = 900_000
+
+/// `to` is the name of the app at Fly.io.
+pub layer Forward(to: str): bl.Web needs { Onward } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        if req.path == "/health" { return bl.Resp.text(200, "ok") }
+        if req.body.len() > MOST_HANDED_ON {
+            // Only pictures for a board are this large.
+            if req.method != "POST" || !req.path.starts_with("/api/board/images/") { return bl.Resp.text(413, "Too large.") }
+            return Onward.send(req, "https://$to.fly.dev${req.path}")
+        }
+        bl.Resp.text(200, "").with_header("fly-replay", "app=$to").with_header("cache-control", "no-store")
+    }
+}
+
+/// Sends a request to another address, with its body and its secret.
+pub service Onward {
+    fn send(req: bl.Req, address: str) -> bl.Resp
+}
+
+pub layer Onward.Net: Onward needs { std.sys.Host } {
+    fn send(req: bl.Req, address: str) -> bl.Resp {
+        let secret = (req.header("authorization") ?? "").replace("Bearer ", "")
+        let ask = http.ClientRequest.new(.Post, address).with_bearer(secret) catch { _ => return bl.Resp.text(404, "") }
+        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+            let r = http.Client.execute(ask.with_text_body(req.body)) catch { _ => return bl.Resp.text(502, "") }
+            bl.Resp.text(r.status, std.text.from_utf8(r.body.clone()) ?? "")
+        }
+    }
+}
+
+priv layer Echo: Onward { fn send(_req: bl.Req, address: str) -> bl.Resp { bl.Resp.text(200, address.clone()) } }
+
+test "requests are handed on to the new app, and only the health check is answered here" {
+    provide { Echo } { provide { Forward("blooddraw") } {
+        assert bl.Web.respond(bl.Req.get("/health")).body == "ok"
+        for path in ["/", "/b/abc", "/mcp", "/api/board"] {
+            assert (bl.Web.respond(bl.Req.get(path)).header("fly-replay") ?? "") == "app=blooddraw"
+        }
+        let large = "x".repeat(MOST_HANDED_ON + 1)
+        assert bl.Web.respond(bl.Req.post("/mcp", large.clone())).status == 413
+        assert bl.Web.respond(bl.Req.post("/api/board/images/a", large).with_header("authorization", "Bearer a")).body == "https://blooddraw.fly.dev/api/board/images/a"
+    } }
+}

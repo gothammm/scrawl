@@ -6,6 +6,7 @@ checks/out
 docs
 Dockerfile
 fly.toml
+fly.old.toml
 .env*
 *.pem
 *.key

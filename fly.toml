@@ -1,4 +1,4 @@
-app = "scrawl-board"
+app = "blooddraw"
 primary_region = "fra"
 # Room for a rush, on the disk that comes with the machine.
 swap_size_mb = 512
