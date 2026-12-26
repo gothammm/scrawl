@@ -11,7 +11,7 @@ pub layer Forward(to: str): bl.Web needs { Onward } {
         if req.path == "/health" { return bl.Resp.text(200, "ok") }
         if req.body.len() > MOST_HANDED_ON {
             // Only pictures for a board are this large.
-            if req.method != "POST" || !req.path.starts_with("/api/board/images/") { return bl.Resp.text(413, "Too large.") }
+            if req.method != "PUT" || !req.path.starts_with("/api/board/images/") { return bl.Resp.text(413, "Too large.") }
             return Onward.send(req, "https://$to.fly.dev${req.path}")
         }
         bl.Resp.text(200, "").with_header("fly-replay", "app=$to").with_header("cache-control", "no-store")
@@ -26,7 +26,7 @@ pub service Onward {
 pub layer Onward.Net: Onward needs { std.sys.Host } {
     fn send(req: bl.Req, address: str) -> bl.Resp {
         let secret = (req.header("authorization") ?? "").replace("Bearer ", "")
-        let ask = http.ClientRequest.new(.Post, address).with_bearer(secret) catch { _ => return bl.Resp.text(404, "") }
+        let ask = http.ClientRequest.new(.Put, address).with_bearer(secret) catch { _ => return bl.Resp.text(404, "") }
         provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
             let r = http.Client.execute(ask.with_text_body(req.body)) catch { _ => return bl.Resp.text(502, "") }
             bl.Resp.text(r.status, std.text.from_utf8(r.body.clone()) ?? "")
@@ -44,6 +44,6 @@ test "requests are handed on to the new app, and only the health check is answer
         }
         let large = "x".repeat(MOST_HANDED_ON + 1)
         assert bl.Web.respond(bl.Req.post("/mcp", large.clone())).status == 413
-        assert bl.Web.respond(bl.Req.post("/api/board/images/a", large).with_header("authorization", "Bearer a")).body == "https://blooddraw.fly.dev/api/board/images/a"
+        assert bl.Web.respond(bl.Req { method: "PUT", ..bl.Req.post("/api/board/images/a", large) }.with_header("authorization", "Bearer a")).body == "https://blooddraw.fly.dev/api/board/images/a"
     } }
 }
