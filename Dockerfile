@@ -19,8 +19,6 @@ RUN blood pkg fetch && ./build.sh && blood build server.main --release -o /serve
 FROM debian:trixie-slim
 RUN useradd --system app && mkdir /data
 WORKDIR /app
-# For sending large pictures on, from the address from before.
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /server ./
 COPY --from=build /src/site ./site
 EXPOSE 8080
