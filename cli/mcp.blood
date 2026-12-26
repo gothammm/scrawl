@@ -2,7 +2,7 @@
 /// A board can be a file here too.
 namespace tool
 
-pub fn serve_agents(site: str, mut w: scrawl.World, fonts: server.Fonts) needs { Here, std.sys.Stdio } {
+pub fn serve_agents(site: str, mut w: blooddraw.World, fonts: server.Fonts) needs { Here, std.sys.Stdio } {
     let lines = std.io.StdinLineReader.new(std.io.Options { max_line_bytes: 80_000_000 })
     loop {
         let line = (lines.next_line() catch { _ => return }) ?? return
@@ -13,7 +13,7 @@ pub fn serve_agents(site: str, mut w: scrawl.World, fonts: server.Fonts) needs {
     }
 }
 
-priv fn answer_agent(site: str, mut w: scrawl.World, fonts: server.Fonts, line: str) -> str needs { Here, std.sys.Stdio } {
+priv fn answer_agent(site: str, mut w: blooddraw.World, fonts: server.Fonts, line: str) -> str needs { Here, std.sys.Stdio } {
     let parsed = try jsonrpc.parse_message(line)
     let .Ok(message) = parsed else { return encoded(jsonrpc.Response.err(jsonrpc.Id.null(), jsonrpc.RpcError.invalid_request())) }
     let .Request { request } = message else { return "" }
@@ -36,7 +36,7 @@ priv fn answer_agent(site: str, mut w: scrawl.World, fonts: server.Fonts, line: 
 
 priv fn encoded(r: jsonrpc.Response) -> str { jsonrpc.encode_response(r) ?? "" }
 
-priv fn use_tool(site: str, mut w: scrawl.World, fonts: server.Fonts, params: std.json.DocNode) -> str needs { Here, std.sys.Stdio } fails { Oops } {
+priv fn use_tool(site: str, mut w: blooddraw.World, fonts: server.Fonts, params: std.json.DocNode) -> str needs { Here, std.sys.Stdio } fails { Oops } {
     let name = server.word_in(params, "name")
     let none = std.json.Doc.parse("{}") ?? fail oops("")
     let given = params.get("arguments")
@@ -50,7 +50,7 @@ priv fn use_tool(site: str, mut w: scrawl.World, fonts: server.Fonts, params: st
     }
     let target = server.word_in(args, "board")
     if !is_one_of(name, ["draw", "arrange", "read_board", "look", "export"]) { fail oops("There is no tool \"$name\".") }
-    if target == "" { fail oops("\"board\" is missing: give a file, such as plan.scrawl, or a board's link.") }
+    if target == "" { fail oops("\"board\" is missing: give a file, such as plan.blooddraw, or a board's link.") }
     match name {
         "draw" | "arrange" => {
             let lock = lock_of(target)?
@@ -65,12 +65,12 @@ priv fn use_tool(site: str, mut w: scrawl.World, fonts: server.Fonts, params: st
             server.text_part("{\"name\":${std.json.encode(p.name)},\"board\":${w.tell()}}")
         }
         "look" => {
-            let part: Option<scrawl.Area> = .None
+            let part: Option<blooddraw.Area> = .None
             let wide = server.number_in(args, "width")
             let high = server.number_in(args, "height")
             let x = server.number_in(args, "x")
             let y = server.number_in(args, "y")
-            if wide > 0.0 && high > 0.0 { part = .Some(scrawl.Area { x0: x, y0: y, x1: x + wide, y1: y + high }) }
+            if wide > 0.0 && high > 0.0 { part = .Some(blooddraw.Area { x0: x, y0: y, x1: x + wide, y1: y + high }) }
             let p = find(mut w, target, false)?
             p.load_pictures(mut w)?
             let png = picture(p, mut w, fonts, part, server.LOOK_SIZE, 2.0, server.yes_in(args, "dark"))?
@@ -87,7 +87,7 @@ priv fn use_tool(site: str, mut w: scrawl.World, fonts: server.Fonts, params: st
     }
 }
 
-priv fn change(mut w: scrawl.World, name: str, target: str, args: std.json.DocNode) -> str needs { Here } fails { Oops } {
+priv fn change(mut w: blooddraw.World, name: str, target: str, args: std.json.DocNode) -> str needs { Here } fails { Oops } {
     let p = find(mut w, target, true)?
     let done = if name == "draw" { w.draw_asked(themed(args.encode(), "")?) } else { w.arrange_asked(args.encode()) }
     let messages = done.messages.clone()

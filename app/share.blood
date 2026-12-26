@@ -5,7 +5,7 @@
 /// So all who see the same messages end up with the same drawing.
 ///
 /// A message is JSON: shapes that were added or changed in `put`, and the names of those taken away in `gone`.
-namespace scrawl
+namespace blooddraw
 
 /// How many ids each person gets at a time. Nobody else uses them, so two new shapes never have the same.
 pub const BLOCK: u32 = 16384

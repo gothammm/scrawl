@@ -1,6 +1,7 @@
 /// Drawings inside of pictures: a PNG or an SVG can carry the drawing that it shows, in the same place as the app puts it.
 namespace tool
 
+/// From when this was called Scrawl. It stays, so that old and new pictures open everywhere.
 const MARK: str = "tEXtscrawl\0"
 
 priv fn put32(mut out: Vec<u8>, n: u32) { for k in 0..4 { out.push(((n >> (24 - k.to_u32() * 8)) & 255).to_u8()) } }
@@ -99,5 +100,5 @@ test "a drawing goes into a picture and comes out again" {
     let _ = image.png_decode(png_with(canvas, "{}"), image.Caps.default(), .Libpng) ?? image.Image { w: 0, h: 0, pixels: [] }
     assert drawing_in(svg_with("<svg>\n</svg>", "{}")) == .Some("{}")
     assert drawing_in("<svg></svg>").is_none() && drawing_in("{}") == .Some("{}")
-    assert title_of("a/b/My plan.v2.scrawl") == "My plan.v2" && ending("X.PNG") == "png" && title_of("plan") == "plan"
+    assert title_of("a/b/My plan.v2.blooddraw") == "My plan.v2" && ending("X.PNG") == "png" && title_of("plan") == "plan"
 }

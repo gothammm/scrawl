@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 mkdir -p checks/out
 blood build checks --release -o checks/out/checks & one=$!
 blood --db .blood/server build server --release -o checks/out/server & two=$!
-blood --db .blood/cli build tool.main --release -o checks/out/scrawl & three=$!
+blood --db .blood/cli build tool.main --release -o checks/out/blooddraw & three=$!
 wait $one
 wait $two
 wait $three

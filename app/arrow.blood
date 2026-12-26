@@ -1,5 +1,5 @@
 /// Arrows that hold on to shapes, and the way that arrows with square corners take.
-namespace scrawl
+namespace blooddraw
 
 /// How far an arrow stays from what it points at.
 const SPACE: f64 = 5.0

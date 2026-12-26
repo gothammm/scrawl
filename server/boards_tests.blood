@@ -73,7 +73,7 @@ test "who is there is told to the others, and nothing else gets through" {
             // Whoever knows somebody's number cannot speak for them.
             let key = "0123456789abcdef0123456789abcdef"
             let one = Easel.sort_here("{\"key\":\"$key\",\"name\":\"Ada\"}", true) ?? ""
-            let number = "\"id\":${scrawl.number_of(key)},"
+            let number = "\"id\":${blooddraw.number_of(key)},"
             assert one.contains(number) && !one.contains(key)
             assert !(Easel.sort_here("{${number}\"gone\":true}", true) ?? number).contains(number)
             assert Easel.sort_here("{\"key\":\"short\"}", true).is_none()
@@ -198,4 +198,9 @@ test "the log never holds a secret" {
     assert loggable("/b/abcdefghijklmnopqrstuvwxyz012345") == "/b/-"
     assert loggable("/api/board/images/x") == "/api/board/images/-"
     assert loggable("/index.html") == "/index.html"
+}
+
+test "links from before the new name still open their boards" {
+    // These come from the first version. If one changes, no shared link works any more.
+    assert view_of("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") == "JAxYH1Lx6zxYvYOoT0KLsoLleCcCamTI"
 }

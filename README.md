@@ -1,4 +1,4 @@
-# Scrawl
+# Blooddraw
 
 A whiteboard for hand-drawn sketches and diagrams: https://scrawl-board.fly.dev/
 
@@ -6,7 +6,7 @@ People and AI agents draw on the same boards. People open the link above. Agents
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/dark.png">
-  <img src="docs/board.png" alt="A plan of an allotment drawn in Scrawl. The tomato bed is selected and its style panel is open.">
+  <img src="docs/board.png" alt="A plan of an allotment drawn in Blooddraw. The tomato bed is selected and its style panel is open.">
 </picture>
 
 Drawings are saved in your browser, and uploaded only when you share them. After the first visit it works offline. The sidebar lists them: shared boards, those only on this device, and archived ones, which can be brought back for 30 days before they are deleted. Press `?` in the app for help and the keyboard shortcuts.
@@ -24,40 +24,40 @@ The first time you open a shared board, it asks for your name. Everyone who has 
 An AI agent comes to a board as a person does: you give it the link, or it makes a new board and gives you the link. It cannot see which boards there are.
 
 - **On a board you have:** choose **Connect an AI agent** in the app, and paste the message it gives you into your agent. This works without any setup when the agent can run commands, because it can read [/agents.md](https://scrawl-board.fly.dev/agents.md) and send plain HTTP requests.
-- **On new boards:** add Scrawl to your agent once, and then ask it to draw something on a new Scrawl board. Scrawl is an [MCP](https://modelcontextprotocol.io) server. The app has the setup for Claude, Codex, Cursor, VS Code and others. In Claude Code it is:
+- **On new boards:** add Blooddraw to your agent once, and then ask it to draw something on a new Blooddraw board. Blooddraw is an [MCP](https://modelcontextprotocol.io) server. The app has the setup for Claude, Codex, Cursor, VS Code and others. In Claude Code it is:
 
 ```sh
-claude mcp add --transport http --scope user scrawl https://scrawl-board.fly.dev/mcp
+claude mcp add --transport http --scope user blooddraw https://scrawl-board.fly.dev/mcp
 ```
 
-One request makes a board with a drawing on it. Agents say what connects to what, and Scrawl lays it out; they say who they are, so that you see them on the board, and they can also look at a picture of the board, export it, move things and take them away.
+One request makes a board with a drawing on it. Agents say what connects to what, and Blooddraw lays it out; they say who they are, so that you see them on the board, and they can also look at a picture of the board, export it, move things and take them away.
 
 ## Command line
 
-`scrawl` draws, exports, opens and shares boards from a terminal, on Macs with Apple silicon and on Linux:
+`blooddraw` draws, exports, opens and shares boards from a terminal, on Macs with Apple silicon and on Linux:
 
 ```sh
 curl -fsSL https://github.com/anything-that-has-blood/blooddraw/releases/latest/download/install.sh | sh
 ```
 
 ```sh
-scrawl draw plan.scrawl 'Browser -> Server: asks' 'Server -> (Accounts), Mail'
-scrawl export plan.scrawl -o plan.png     # or .svg, with --dark and --size
-scrawl open plan.scrawl                   # the whole app, on this computer
-scrawl share plan.scrawl                  # puts it online and prints its links
+blooddraw draw plan.blooddraw 'Browser -> Server: asks' 'Server -> (Accounts), Mail'
+blooddraw export plan.blooddraw -o plan.png     # or .svg, with --dark and --size
+blooddraw open plan.blooddraw                   # the whole app, on this computer
+blooddraw share plan.blooddraw                  # puts it online and prints its links
 ```
 
-A board is a file or the link of a shared board, and every command takes both. Files need no internet. While a file is open in the browser it is saved as you draw, and what commands draw on it shows up at once. `scrawl mcp` gives agents on your computer the same: `claude mcp add --scope user scrawl -- scrawl mcp`. `scrawl help` lists everything. On shared boards the tool shows up as “Command line”, or as what you set in `SCRAWL_NAME`.
+A board is a file or the link of a shared board, and every command takes both. Files need no internet. While a file is open in the browser it is saved as you draw, and what commands draw on it shows up at once. `blooddraw mcp` gives agents on your computer the same: `claude mcp add --scope user blooddraw -- blooddraw mcp`. `blooddraw help` lists everything. On shared boards the tool shows up as “Command line”, or as what you set in `BLOODDRAW_NAME`.
 
 The connection to shared boards is encrypted by Blood's own TLS, which its authors call unaudited.
 
 ## Themes
 
-A theme sets how shapes look: sketch, simple, neat, blueprint, pastel, marker or chalk. In the menu it changes the whole drawing, or only what is selected, and what you draw from then on, in all drawings. It keeps the colours that are there unless you say otherwise, and can also be only for new shapes. For new shapes you can choose it as well with `scrawl theme NAME`, or let an agent name it. Each looks right in light and in dark mode.
+A theme sets how shapes look: sketch, simple, neat, blueprint, pastel, marker or chalk. In the menu it changes the whole drawing, or only what is selected, and what you draw from then on, in all drawings. It keeps the colours that are there unless you say otherwise, and can also be only for new shapes. For new shapes you can choose it as well with `blooddraw theme NAME`, or let an agent name it. Each looks right in light and in dark mode.
 
 ## Files
 
-Save a drawing as a file, or export it as PNG or SVG. An exported image can hold the drawing itself, so you can open the image in Scrawl later and keep editing.
+Save a drawing as a file, or export it as PNG or SVG. An exported image can hold the drawing itself, so you can open the image in Blooddraw later and keep editing.
 
 <img src="docs/export.png" width="640" alt="The export dialog">
 
@@ -102,4 +102,4 @@ Fork the repository, or make a branch if you can push here, and open a pull requ
 
 ## Licence
 
-Scrawl is under the [MIT licence](LICENSE). The icons, mostly from [Lucide](https://lucide.dev), and the fonts Shantell Sans, Nunito, JetBrains Mono and Noto Sans have licences of their own, which are in `web/`.
+Blooddraw is under the [MIT licence](LICENSE). The icons, mostly from [Lucide](https://lucide.dev), and the fonts Shantell Sans, Nunito, JetBrains Mono and Noto Sans have licences of their own, which are in `web/`.

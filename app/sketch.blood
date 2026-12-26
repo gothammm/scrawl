@@ -2,7 +2,7 @@
 ///
 /// The hand aims a little wrong, drifts off the way, notices, and steers back. So each line is the true way plus how far
 /// the hand is to its side, and both that distance and the lean of the hand carry on from one piece to the next.
-namespace scrawl
+namespace blooddraw
 
 /// How far a hand goes before it looks where it is.
 const GLANCE: f64 = 140.0

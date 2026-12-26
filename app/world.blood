@@ -3,7 +3,7 @@
 /// Everything lives in one `World` in the page's memory. Points and text are only ever added to
 /// their pools, never changed in place once a step is finished. So a shape is a small value that can
 /// be copied freely, and an undo step can keep the old one without copying what it points to.
-namespace scrawl
+namespace blooddraw
 
 /// The most shapes in a drawing.
 pub const MANY: u64 = 5000

@@ -11,9 +11,9 @@ const SAMPLE: str = r##"{"elements":[
 ]}"##
 
 @cold
-priv fn one_world() -> Vec<scrawl.World> {
-    let one: Vec<scrawl.World> = Vec.with_capacity<scrawl.World>(1)
-    one.push(scrawl.World {})
+priv fn one_world() -> Vec<blooddraw.World> {
+    let one: Vec<blooddraw.World> = Vec.with_capacity<blooddraw.World>(1)
+    one.push(blooddraw.World {})
     one
 }
 
@@ -26,7 +26,7 @@ test "a board becomes a picture with all its letters" {
     }
 }
 
-priv fn paint_sample(mut w: scrawl.World, fonts: Fonts) needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail, std.sys.IoError } {
+priv fn paint_sample(mut w: blooddraw.World, fonts: Fonts) needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail, std.sys.IoError } {
     w.begin(1)
     fonts.teach(mut w)
     assert w.open(SAMPLE)
@@ -50,15 +50,15 @@ test "words with an emoji in them are drawn as a whole" {
 }
 
 /// How dark a part of a picture of some words is.
-priv fn ink_of(mut w: scrawl.World, fonts: Fonts, words: str, part: scrawl.Area) -> u64 needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
+priv fn ink_of(mut w: blooddraw.World, fonts: Fonts, words: str, part: blooddraw.Area) -> u64 needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
     assert w.open("{\"elements\":[{\"id\":\"a\",\"type\":\"text\",\"x\":0,\"y\":0,\"width\":300,\"height\":25,\"strokeColor\":\"#1e1e1e\",\"fontSize\":20,\"fontFamily\":5,\"originalText\":\"$words\",\"autoResize\":true}]}")
     paint(mut w, fonts, Wish { part: .Some(part), most: 400.0 })?.len()
 }
 
-priv fn paint_emoji(mut w: scrawl.World, fonts: Fonts) needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
+priv fn paint_emoji(mut w: blooddraw.World, fonts: Fonts) needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
     w.begin(1)
     fonts.teach(mut w)
-    let start = scrawl.Area { x1: 50.0, y1: 25.0 }
+    let start = blooddraw.Area { x1: 50.0, y1: 25.0 }
     let nothing = ink_of(mut w, fonts, " ", start)?
     let word = ink_of(mut w, fonts, "Hello", start)?
     assert word > nothing + 200
@@ -74,10 +74,10 @@ test "Chinese and Arabic words are drawn, and not boxes" {
     }
 }
 
-priv fn paint_others(mut w: scrawl.World, fonts: Fonts) needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
+priv fn paint_others(mut w: blooddraw.World, fonts: Fonts) needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
     w.begin(1)
     fonts.teach(mut w)
-    let all = scrawl.Area { x1: 300.0, y1: 25.0 }
+    let all = blooddraw.Area { x1: 300.0, y1: 25.0 }
     let boxes = ink_of(mut w, fonts, "가나다라", all)?
     assert fonts.missing(w) == "가나다라"
     // As it is written today, as before, and with Japanese.

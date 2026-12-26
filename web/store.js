@@ -1,4 +1,5 @@
 // Keeps drawings, images and the library on this device, in the browser's own database.
+// It was called Scrawl before. The names in here stay as they were, because drawings are kept under them.
 let opened;
 function base() {
   return opened ??= new Promise((done, failed) => {

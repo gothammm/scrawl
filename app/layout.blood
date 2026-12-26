@@ -1,5 +1,5 @@
 /// Puts connected shapes in rows, so that arrows lead one way and cross as little as is easy to get.
-namespace scrawl
+namespace blooddraw
 
 /// How far apart shapes are along the arrows, and beside each other.
 const ALONG: f64 = 90.0

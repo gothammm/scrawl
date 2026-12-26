@@ -11,7 +11,7 @@ const PARTS: [(str, u32, u32, str); 3] = [("latin", 0, 0xff, "U+0000-00FF,U+2000
 
 /// The drawing as an SVG with the fonts that it uses, and its pictures. `folder` has the fonts, and `pictures` are data
 /// URLs by name.
-pub fn svg_file(mut w: scrawl.World, folder: str, pictures: Map<str, str>, dark: bool) -> str needs { std.sys.Fs } {
+pub fn svg_file(mut w: blooddraw.World, folder: str, pictures: Map<str, str>, dark: bool) -> str needs { std.sys.Fs } {
     let was = w.dark
     w.dark = dark
     let drawn = w.svg(false, true)
@@ -30,7 +30,7 @@ pub fn svg_file(mut w: scrawl.World, folder: str, pictures: Map<str, str>, dark:
     }
     text = text.replace("<!-- fonts -->", if faces == "" { "" } else { "<style>$faces</style>" })
     let names = w.image_names()
-    for k in 0..names.len() { text = text.replace("scrawl-image:$k\"", "${pictures.lookup(names[k]) ?? ""}\"") }
+    for k in 0..names.len() { text = text.replace("blooddraw-image:$k\"", "${pictures.lookup(names[k]) ?? ""}\"") }
     text
 }
 
@@ -60,12 +60,12 @@ pub fn pictures_in(whole: str) -> Vec<str> {
     let each = list.elems()
     while each.next(list) is .Some(n) {
         let name = word_in(n, "fileId")
-        if word_in(n, "type") == "image" && scrawl.is_image_name(name) && !out.contains(name) { out.push(name) }
+        if word_in(n, "type") == "image" && blooddraw.is_image_name(name) && !out.contains(name) { out.push(name) }
     }
     out
 }
 
-/// `/b/SECRET/drawing.png`, `.svg` or `.scrawl`: the board as a file.
+/// `/b/SECRET/drawing.png`, `.svg` or `.blooddraw`: the board as a file.
 priv fn download(req: bl.Req) -> bl.Resp needs { Boards, Easel } fails { bl.Fail } {
     let parts = req.path.split("/")
     if parts.len() != 4 { fail .NotFound }
@@ -75,7 +75,7 @@ priv fn download(req: bl.Req) -> bl.Resp needs { Boards, Easel } fails { bl.Fail
     let resp = if parts[3] == "drawing.png" {
         let size = std.num.parse_u64(req.query("size") ?? "") ?? LOOK_SIZE.to_u64()
         bl.Resp.bytes(200, Easel.look(whole, .None, std.f64.clamp(size.to_f64(), 16.0, MOST_SIZE), dark)?, "image/png")
-    } else if parts[3] == "drawing.svg" || parts[3] == "drawing.scrawl" {
+    } else if parts[3] == "drawing.svg" || parts[3] == "drawing.blooddraw" || parts[3] == "drawing.scrawl" {
         let pictures: Map<str, str> = Map.new<str, str>()
         for name in pictures_in(whole) { pictures.insert(name.clone(), Boards.image(pass, name) ?? continue) }
         let svg = parts[3] == "drawing.svg"

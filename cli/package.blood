@@ -1,9 +1,9 @@
-/// The program `scrawl`: drawings on the command line, for people and agents. It works without the internet, and with shared boards.
+/// The program `blooddraw`: drawings on the command line, for people and agents. It works without the internet, and with shared boards.
 Package {
     name: "tool"
     entry: "tool.main"
     deps: [
-        Dep { name: "scrawl", source: .Path { path: "../app" } }
+        Dep { name: "blooddraw", source: .Path { path: "../app" } }
         Dep { name: "server", source: .Path { path: "../server" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep {
             name: "bl"

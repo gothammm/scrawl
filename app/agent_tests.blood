@@ -1,4 +1,4 @@
-namespace scrawl
+namespace blooddraw
 
 const FLOW: str = r##"{"direction":"right","shapes":[
 {"id":"start","type":"ellipse","text":"Start","background":"green"},

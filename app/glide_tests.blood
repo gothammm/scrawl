@@ -1,4 +1,4 @@
-namespace scrawl
+namespace blooddraw
 
 /// A drawing with many small boxes in rows, seen at the time `now`.
 priv fn full_of_boxes(mut w: World) {

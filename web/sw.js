@@ -1,6 +1,6 @@
 // Keeps the page on the device, so that it opens without a connection. Each build has its own store.
-const STORE = "scrawl-BUILD_ID";
-const FILES = ["./", "style.css", "page.js", "bridge.js", "paint.js", "store.js", "ui.js", "files.js", "live.js", "scrawl.wasm", "icons.svg", "icon.svg", "manifest.webmanifest",
+const STORE = "blooddraw-BUILD_ID";
+const FILES = ["./", "style.css", "page.js", "bridge.js", "paint.js", "store.js", "ui.js", "files.js", "live.js", "blooddraw.wasm", "icons.svg", "icon.svg", "manifest.webmanifest",
   "fonts/code-cyrillic.woff2", "fonts/code-latin-ext.woff2", "fonts/code-latin.woff2", "fonts/plain-bold.woff2", "fonts/plain-cyrillic.woff2", "fonts/plain-latin-ext.woff2", "fonts/plain-latin.woff2", "fonts/script-cyrillic.woff2", "fonts/script-latin-ext.woff2", "fonts/script-latin.woff2"];
 
 addEventListener("install", (e) => {
@@ -8,7 +8,7 @@ addEventListener("install", (e) => {
 });
 addEventListener("activate", (e) => {
   e.waitUntil((async () => {
-    for (const name of await caches.keys()) if (name.startsWith("scrawl-") && name !== STORE) await caches.delete(name);
+    for (const name of await caches.keys()) if (/^(blooddraw|scrawl)-/.test(name) && name !== STORE) await caches.delete(name);
     await clients.claim();
   })());
 });

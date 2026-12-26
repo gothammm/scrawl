@@ -31,11 +31,11 @@ priv fn Fonts.with(f: Fonts, font: u8, c: u32) -> Option<u64> {
 }
 
 /// Whether the letter needs no font. Arrows are drawn here.
-priv fn is_bare(c: u32) -> bool { c <= 32 || (c >= 0x2190 && c < 0x2194) || c == 0x200d || c == 0xfe0f || (c >= 0x300 && c < 0x370) || scrawl.is_mark(c) }
+priv fn is_bare(c: u32) -> bool { c <= 32 || (c >= 0x2190 && c < 0x2194) || c == 0x200d || c == 0xfe0f || (c >= 0x300 && c < 0x370) || blooddraw.is_mark(c) }
 
 /// The large fonts, as far as a drawing has letters that only they have: Chinese as it is written today, with the
 /// Japanese syllables, and as it was before and still is in Taiwan and Hong Kong.
-priv fn Fonts.more_for(f: Fonts, w: scrawl.World) -> Fonts needs { std.sys.Fs } {
+priv fn Fonts.more_for(f: Fonts, w: blooddraw.World) -> Fonts needs { std.sys.Fs } {
     let out = Fonts { files: [], folder: f.folder.clone() }
     for name in ["more-chinese", "more-chinese-traditional"] {
         let need = false
@@ -46,15 +46,15 @@ priv fn Fonts.more_for(f: Fonts, w: scrawl.World) -> Fonts needs { std.sys.Fs } 
 }
 
 /// The letters of a drawing that neither these fonts nor `more` have.
-priv fn Fonts.lacking(f: Fonts, more: Fonts, w: scrawl.World) -> Vec<u32> {
+priv fn Fonts.lacking(f: Fonts, more: Fonts, w: blooddraw.World) -> Vec<u32> {
     let out: Vec<u32> = []
     for i in 0..w.count {
         let s = w.shapes[i]
-        if s.kind != scrawl.TEXT { continue }
+        if s.kind != blooddraw.TEXT { continue }
         let text = w.text_of(s.text)
         let at: u64 = 0
         while at < text.len() {
-            let c = scrawl.letter(text, mut at)
+            let c = blooddraw.letter(text, mut at)
             if !is_bare(c) && f.with(s.font, c).is_none() && more.with(ANY, c).is_none() { out.push(c) }
         }
     }
@@ -62,7 +62,7 @@ priv fn Fonts.lacking(f: Fonts, more: Fonts, w: scrawl.World) -> Vec<u32> {
 }
 
 /// Letters of the drawing that none of the fonts has, so that a picture shows boxes for them.
-pub fn Fonts.missing(f: Fonts, w: scrawl.World) -> str needs { std.sys.Fs } {
+pub fn Fonts.missing(f: Fonts, w: blooddraw.World) -> str needs { std.sys.Fs } {
     let out = ""
     for c in f.lacking(f.more_for(w), w) {
         let one = std.text.from_scalar(c)
@@ -72,7 +72,7 @@ pub fn Fonts.missing(f: Fonts, w: scrawl.World) -> str needs { std.sys.Fs } {
 }
 
 /// Tells the drawing tool how wide all letters are, which the page's browser would measure.
-pub fn Fonts.teach(f: Fonts, mut w: scrawl.World) {
+pub fn Fonts.teach(f: Fonts, mut w: blooddraw.World) {
     for part in WIDE { for c in part.0..part.1 { for font in 0..3 { w.set_width(font.to_u8(), c, part.2) } } }
     for k in 0..f.files.len() {
         let font: view Font = f.files[k].1
@@ -99,7 +99,7 @@ priv fn width_elsewhere(c: u32) -> f64 {
 /// What kind of picture is wanted.
 pub struct Wish {
     /// Everything, or only this part.
-    pub part: Option<scrawl.Area> = .None
+    pub part: Option<blooddraw.Area> = .None
     /// No wider or higher than this, in points.
     pub most: f64 = 1200.0
     /// How many points at most stand for one of the drawing. A small drawing does not become huge.
@@ -135,13 +135,13 @@ priv struct Within { x0: f64, y0: f64, x1: f64, y1: f64 }
 const MOST_NS: u64 = 1_500_000_000
 
 /// The drawing as a PNG. One that takes too long to draw is `PayloadTooLarge`.
-pub fn paint(mut w: scrawl.World, fonts: Fonts, move wish: Wish) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
+pub fn paint(mut w: blooddraw.World, fonts: Fonts, move wish: Wish) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
     let what = w.for_picture(false)
     let area = wish.part ?? what.1
     let scale = std.f64.min(wish.most / std.f64.max(std.f64.max(area.w(), area.h()), 1.0), wish.scale)
     let wide = std.f64.max(std.f64.ceil(area.w() * scale), 1.0).to_u64()
     let high = std.f64.max(std.f64.ceil(area.h() * scale), 1.0).to_u64()
-    let ink = scrawl.Ink {}
+    let ink = blooddraw.Ink {}
     let was = w.dark
     w.dark = wish.dark
     defer w.dark = was
@@ -172,27 +172,27 @@ priv fn colour(c: u32) -> u32 {
 
 /// How many numbers follow an order. Words are counted on their own.
 priv fn length_of(op: u32) -> u64 {
-    if op == scrawl.MOVE || op == scrawl.LINE_TO { 2 } else if op == scrawl.CURVE { 6 } else if op == scrawl.FILL { 1 } else if op == scrawl.STROKE { 4 }
-    else if op == scrawl.PICTURE || op == scrawl.PLAY { 7 } else if op == scrawl.HOLE || op == scrawl.CLIP { 4 } else if op == scrawl.CAMERA { 3 } else { 0 }
+    if op == blooddraw.MOVE || op == blooddraw.LINE_TO { 2 } else if op == blooddraw.CURVE { 6 } else if op == blooddraw.FILL { 1 } else if op == blooddraw.STROKE { 4 }
+    else if op == blooddraw.PICTURE || op == blooddraw.PLAY { 7 } else if op == blooddraw.HOLE || op == blooddraw.CLIP { 4 } else if op == blooddraw.CAMERA { 3 } else { 0 }
 }
 
 /// The whole picture: the paper, and then one shape after the other. Says whether there was enough time.
-priv fn Painter.follow(mut p: Painter, mut w: scrawl.World, fonts: Fonts, words: [u32]) -> bool needs { std.sys.Clock } {
+priv fn Painter.follow(mut p: Painter, mut w: blooddraw.World, fonts: Fonts, words: [u32]) -> bool needs { std.sys.Clock } {
     let tf = svg.tf_identity()
     let clip: Option<Within> = .None
     let i: u64 = 0
     while i < words.len() {
         let op = words[i]
         i += 1
-        if op == scrawl.CAMERA {
+        if op == blooddraw.CAMERA {
             tf = svg.tf_mul(svg.tf_scale(number(words[i]), number(words[i])), svg.tf_translate(-number(words[i + 1]), -number(words[i + 2])))
-        } else if op == scrawl.CLIP {
+        } else if op == blooddraw.CLIP {
             let a = tf.apply(number(words[i]), number(words[i + 1]))
             let b = tf.apply(number(words[i]) + number(words[i + 2]), number(words[i + 1]) + number(words[i + 3]))
             clip = .Some(Within { x0: a.x, y0: a.y, x1: b.x, y1: b.y })
-        } else if op == scrawl.UNCLIP { clip = .None } else if op == scrawl.PLAY {
+        } else if op == blooddraw.UNCLIP { clip = .None } else if op == blooddraw.PLAY {
             if std.sys.Clock.now() > p.until { return false }
-            let ink = scrawl.Ink {}
+            let ink = blooddraw.Ink {}
             let s = w.shapes[words[i].to_u64()]
             w.ink_shape(mut ink, s, w.dark)
             let place = svg.tf_mul(svg.tf_mul(tf, svg.tf_translate(number(words[i + 3]), number(words[i + 4]))), svg.tf_rotate_deg(number(words[i + 5]) * 180.0 / std.f64.PI))
@@ -213,8 +213,8 @@ priv fn Painter.shape(mut p: Painter, fonts: Fonts, words: [u32], tf: svg.Transf
     let i: u64 = 0
     while i < words.len() {
         let op = words[i]
-        if op == scrawl.HOLE { hole = .Some(Within { x0: number(words[i + 1]), y0: number(words[i + 2]), x1: number(words[i + 1]) + number(words[i + 3]), y1: number(words[i + 2]) + number(words[i + 4]) }) }
-        if op == scrawl.WRITE {
+        if op == blooddraw.HOLE { hole = .Some(Within { x0: number(words[i + 1]), y0: number(words[i + 2]), x1: number(words[i + 1]) + number(words[i + 3]), y1: number(words[i + 2]) + number(words[i + 4]) }) }
+        if op == blooddraw.WRITE {
             let size = number(words[i + 2])
             let long = words[i + 6].to_u64()
             include(mut seen, tf, number(words[i + 4]) - size, number(words[i + 5]) - size * 1.5)
@@ -223,10 +223,10 @@ priv fn Painter.shape(mut p: Painter, fonts: Fonts, words: [u32], tf: svg.Transf
             continue
         }
         let n = length_of(op)
-        if op == scrawl.MOVE || op == scrawl.LINE_TO || op == scrawl.CURVE {
+        if op == blooddraw.MOVE || op == blooddraw.LINE_TO || op == blooddraw.CURVE {
             for k in 0..n / 2 { include(mut seen, tf, number(words[i + 1 + k * 2]), number(words[i + 2 + k * 2])) }
         }
-        if op == scrawl.PICTURE {
+        if op == blooddraw.PICTURE {
             include(mut seen, tf, number(words[i + 1]), number(words[i + 2]))
             include(mut seen, tf, number(words[i + 1]) + number(words[i + 3]), number(words[i + 2]) + number(words[i + 4]))
         }
@@ -285,20 +285,20 @@ priv fn Painter.fill(mut p: Painter, tf: svg.Transform, c: u32, aside: bool) {
 priv fn Painter.step(mut p: Painter, fonts: Fonts, words: [u32], at: u64, tf: svg.Transform, aside: bool) -> u64 {
     let op = words[at]
     let i = at + 1
-    if op == scrawl.MOVE { p.path.move_to(number(words[i]), number(words[i + 1])) }
-    else if op == scrawl.LINE_TO { p.path.line_to(number(words[i]), number(words[i + 1])) }
-    else if op == scrawl.CURVE { p.path.cubic_to(number(words[i]), number(words[i + 1]), number(words[i + 2]), number(words[i + 3]), number(words[i + 4]), number(words[i + 5])) }
-    else if op == scrawl.CLOSE { p.path.close() }
-    else if op == scrawl.FILL {
+    if op == blooddraw.MOVE { p.path.move_to(number(words[i]), number(words[i + 1])) }
+    else if op == blooddraw.LINE_TO { p.path.line_to(number(words[i]), number(words[i + 1])) }
+    else if op == blooddraw.CURVE { p.path.cubic_to(number(words[i]), number(words[i + 1]), number(words[i + 2]), number(words[i + 3]), number(words[i + 4]), number(words[i + 5])) }
+    else if op == blooddraw.CLOSE { p.path.close() }
+    else if op == blooddraw.FILL {
         p.fill(tf, words[i], aside)
         p.path.clear()
-    } else if op == scrawl.STROKE {
+    } else if op == blooddraw.STROKE {
         p.stroke(tf, words[i], number(words[i + 1]), number(words[i + 2]), number(words[i + 3]), aside)
         p.path.clear()
-    } else if op == scrawl.PICTURE {
+    } else if op == blooddraw.PICTURE {
         for k in 0..p.pictures.len() {
             if p.pictures[k].0 != words[i + 5].to_u64() { continue }
-            p.place(k, tf, scrawl.Area { x0: number(words[i]), y0: number(words[i + 1]), x1: number(words[i]) + number(words[i + 2]), y1: number(words[i + 1]) + number(words[i + 3]) }, words[i + 6], aside)
+            p.place(k, tf, blooddraw.Area { x0: number(words[i]), y0: number(words[i + 1]), x1: number(words[i]) + number(words[i + 2]), y1: number(words[i + 1]) + number(words[i + 3]) }, words[i + 6], aside)
             return i + length_of(op)
         }
         let x = number(words[i])
@@ -306,7 +306,7 @@ priv fn Painter.step(mut p: Painter, fonts: Fonts, words: [u32], at: u64, tf: sv
         svg.build_rect_path(mut p.path, x, y, number(words[i + 2]), number(words[i + 3]), number(words[i + 4]), number(words[i + 4]))
         p.fill(tf, 0x50808080, aside)
         p.path.clear()
-    } else if op == scrawl.WRITE {
+    } else if op == blooddraw.WRITE {
         let long = words[i + 5].to_u64()
         let text: Vec<u8> = []
         for k in 0..long { text.push(((words[i + 6 + k / 4] >> (k % 4 * 8).to_u32()) & 255).to_u8()) }
@@ -317,7 +317,7 @@ priv fn Painter.step(mut p: Painter, fonts: Fonts, words: [u32], at: u64, tf: sv
 }
 
 /// Draws picture `k` into a box. Each point is the average of what it covers.
-priv fn Painter.place(mut p: Painter, k: u64, tf: svg.Transform, box: scrawl.Area, flips: u32, aside: bool) {
+priv fn Painter.place(mut p: Painter, k: u64, tf: svg.Transform, box: blooddraw.Area, flips: u32, aside: bool) {
     let .Some(back) = tf.invert() else { return }
     let seen = svg.bbox_empty()
     for c in [(box.x0, box.y0), (box.x1, box.y0), (box.x0, box.y1), (box.x1, box.y1)] { include(mut seen, tf, c.0, c.1) }
@@ -367,14 +367,14 @@ priv fn Painter.write(mut p: Painter, fonts: Fonts, tf: svg.Transform, font: u8,
     let pen = x
     let last = 0.0
     p.path.clear()
-    for letter in scrawl.in_line(text) {
+    for letter in blooddraw.in_line(text) {
         let long = width_elsewhere(letter) * size
         let wide: Option<f64> = .None
         if fonts.with(font, letter) is .Some(k) {
             wide = fonts.files[k].1.width_of(letter)
             long = (wide ?? 0.0) * size
             // A mark stands over the letter before it and takes no room.
-            let mark = scrawl.is_mark(letter)
+            let mark = blooddraw.is_mark(letter)
             if mark { long = 0.0 } else { last = long }
             fonts.files[k].1.trace(mut p.path, letter, if mark { pen - last * 0.5 - fonts.files[k].1.middle_of(letter) * size } else { pen }, y, size)
         } else if p.more.with(ANY, letter) is .Some(k) {
@@ -433,36 +433,36 @@ priv fn Painter.stroke(mut p: Painter, tf: svg.Transform, c: u32, wide: f64, das
 
 /// The dashes of a path. Curves become short straight lines first.
 priv fn break_up(path: svg.PathBuf, dash: f64, gap: f64, mut out: svg.PathBuf) {
-    let from = scrawl.Point {}
-    let begin = scrawl.Point {}
+    let from = blooddraw.Point {}
+    let begin = blooddraw.Point {}
     let left = dash
     let on = true
     for k in 0..path.cmds.len() {
-        let points: Vec<scrawl.Point> = []
+        let points: Vec<blooddraw.Point> = []
         match path.cmds[k] {
             .Move { x, y } => {
-                from = scrawl.pt(x, y)
+                from = blooddraw.pt(x, y)
                 begin = from
                 left = dash
                 on = true
                 out.move_to(x, y)
             }
-            .Line { x, y } => points.push(scrawl.pt(x, y))
-            .Quad { cx: _, cy: _, x, y } => points.push(scrawl.pt(x, y))
+            .Line { x, y } => points.push(blooddraw.pt(x, y))
+            .Quad { cx: _, cy: _, x, y } => points.push(blooddraw.pt(x, y))
             .Cubic { c1x, c1y, c2x, c2y, x, y } => {
-                let bend = scrawl.Bend { a: from, b: scrawl.pt(c1x, c1y), c: scrawl.pt(c2x, c2y), d: scrawl.pt(x, y), straight: false }
+                let bend = blooddraw.Bend { a: from, b: blooddraw.pt(c1x, c1y), c: blooddraw.pt(c2x, c2y), d: blooddraw.pt(x, y), straight: false }
                 for n in 1..=16 { points.push(bend.at(n.to_f64() / 16.0)) }
             }
             .Close => points.push(begin)
         }
         for to in points {
-            let long = scrawl.distance(from, to)
+            let long = blooddraw.distance(from, to)
             let gone = 0.0
             // A line far longer than its dashes would never end.
             if long / (dash + gap) > 4000.0 { gone = long }
             while long - gone > left {
                 gone += left
-                let q = scrawl.mix(from, to, gone / long)
+                let q = blooddraw.mix(from, to, gone / long)
                 if on { out.line_to(q.x, q.y) } else { out.move_to(q.x, q.y) }
                 on = !on
                 left = if on { dash } else { gap }

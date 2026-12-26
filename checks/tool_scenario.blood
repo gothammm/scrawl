@@ -7,8 +7,8 @@ priv bundle Desk = { Web, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Proces
 priv struct Set { dir: str, port: u64 }
 
 priv fn Set.command(s: Set, args: Vec<str>) -> std.sys.Command needs { std.sys.Env } {
-    let env: Vec<str> = ["SCRAWL_HOME=${s.dir}/home", "SCRAWL_SITE=site", "SCRAWL_SERVER=http://127.0.0.1:${s.port}", "PATH=${std.sys.Env.var("PATH") ?? ""}"]
-    std.sys.Command { program: "checks/out/scrawl", args: args.clone(), cwd: "", env: .Some(env), stdout: .Capture, stderr: .Capture, timeout_ns: 20_000_000_000 }
+    let env: Vec<str> = ["BLOODDRAW_HOME=${s.dir}/home", "BLOODDRAW_SITE=site", "BLOODDRAW_SERVER=http://127.0.0.1:${s.port}", "PATH=${std.sys.Env.var("PATH") ?? ""}"]
+    std.sys.Command { program: "checks/out/blooddraw", args: args.clone(), cwd: "", env: .Some(env), stdout: .Capture, stderr: .Capture, timeout_ns: 20_000_000_000 }
 }
 
 /// Runs the tool, and gives all it says.
@@ -45,7 +45,7 @@ pub fn tool(mut p: Page) needs { Desk } fails { Broken } {
     let s = Set { dir: data.path().clone(), port: free_port()? }
     let server = start_server(s.port, "${s.dir}/boards")?
     defer server.abort()
-    let plan = "${s.dir}/plan.scrawl"
+    let plan = "${s.dir}/plan.blooddraw"
 
     // Files.
     let _ = s.run(["draw", plan.clone(), "Browser -> Server: asks", "Server --> (Mail)", "--theme", "simple"])?
@@ -54,8 +54,11 @@ pub fn tool(mut p: Page) needs { Desk } fails { Broken } {
     let _ = s.run(["export", plan.clone(), "-o", "${s.dir}/plan.png", "--editable", "--dark", "--size", "500"])?
     let again = s.run(["read", "${s.dir}/plan.png"])?
     p.ok("a picture keeps the drawing: $again", again.contains("Browser"))
-    let wrong = s.run(["read", "${s.dir}/none.scrawl"])?
-    p.ok("what is missing is said: $wrong", wrong.contains("scrawl: There is no file"))
+    let old = "${s.dir}/old.scrawl"
+    let _ = s.run(["draw", old.clone(), "Kettle -> Cup"])?
+    p.ok("files with the old name still work", s.run(["read", old.clone()])?.contains("Kettle"))
+    let wrong = s.run(["read", "${s.dir}/none.blooddraw"])?
+    p.ok("what is missing is said: $wrong", wrong.contains("blooddraw: There is no file"))
 
     // A file in the browser.
     let command = s.command(["open", plan.clone(), "--no-browser", "--port", "${free_port()?}"])

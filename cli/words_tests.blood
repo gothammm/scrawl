@@ -1,21 +1,21 @@
 namespace tool
 
 test "options stand anywhere, and wrong ones are named" {
-    let a = read_args(["plan.scrawl", "-o", "x.png", "--size=300", "--dark", "--", "--not-an-option"])?
+    let a = read_args(["plan.blooddraw", "-o", "x.png", "--size=300", "--dark", "--", "--not-an-option"])?
     assert a.words.len() == 2 && a.option("to") == "x.png" && a.number("size", 1, 16, 1000)? == 300 && a.has("dark")
     assert (try read_args(["--colour"])) is .Err(_)
     assert (try read_args(["x", "-o"])) is .Err(_)
     assert (try a.number("size", 1, 500, 1000)) is .Err(_)
     assert read_args(["b", "--> x"])?.words.len() == 2
-    assert (read_part("1,2,30,40")? ?? scrawl.Area {}).x1 == 31.0
+    assert (read_part("1,2,30,40")? ?? blooddraw.Area {}).x1 == 31.0
     assert (try read_part("1,2,3")) is .Err(_)
 }
 
 test "links are told apart from files" {
     assert link_in("https://a.example/b/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") == .Some(("https://a.example", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
-    assert link_in("plans/b/plan.scrawl").is_none() && link_in("https://a.example/other").is_none()
+    assert link_in("plans/b/plan.blooddraw").is_none() && link_in("https://a.example/other").is_none()
 }
 
 test "every command has help" {
-    for c in COMMANDS { assert help().contains(c.0) && (help_for(c.0) ?? "").contains("Usage: scrawl ${c.0}") }
+    for c in COMMANDS { assert help().contains(c.0) && (help_for(c.0) ?? "").contains("Usage: blooddraw ${c.0}") }
 }

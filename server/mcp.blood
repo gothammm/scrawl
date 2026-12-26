@@ -9,11 +9,11 @@ const VERSIONS: [str; 4] = ["2025-06-18", "2025-11-25", "2025-03-26", "2024-11-0
 /// How large a picture is for an agent, in its longer direction.
 pub const LOOK_SIZE: f64 = 1200.0
 
-const GUIDE: str = "Scrawl is a whiteboard for hand-drawn diagrams that people and agents share live. Describe a diagram with `draw`: shapes with text, and arrows that name what they connect with \"from\" and \"to\". Leave out x, y, width and height, and Scrawl sizes and lays out new shapes by their arrows. Give x and y only when places matter; y goes down. Then use `look` to see how it turned out, and fix what overlaps. To begin, use `create_board` with the shapes, and give the edit link to the person you work for. To work on a board that is there, you need its link from a person: there is no list of boards."
+const GUIDE: str = "Blooddraw is a whiteboard for hand-drawn diagrams that people and agents share live. Describe a diagram with `draw`: shapes with text, and arrows that name what they connect with \"from\" and \"to\". Leave out x, y, width and height, and Blooddraw sizes and lays out new shapes by their arrows. Give x and y only when places matter; y goes down. Then use `look` to see how it turned out, and fix what overlaps. To begin, use `create_board` with the shapes, and give the edit link to the person you work for. To work on a board that is there, you need its link from a person: there is no list of boards."
 
 const BOARD_ABOUT: str = "The board's link, as you got it from a person or from create_board, or only the secret at its end."
 const BY: str = r#""by":{"type":"string","description":"Your own name, such as Claude or Codex. People who have the board open see who draws."}"#
-const FILE_ABOUT: str = "A drawing on this computer, such as plans/login.scrawl, which draw makes if it is not there yet. Or the link of a shared board."
+const FILE_ABOUT: str = "A drawing on this computer, such as plans/login.blooddraw, which draw makes if it is not there yet. Or the link of a shared board."
 
 /// A board with nothing on it.
 const EMPTY: str = r##"{"all":true,"seq":0,"next":2,"name":"","paper":"#ffffff","edit":true,"put":[]}"##
@@ -91,7 +91,7 @@ pub fn word_in(n: std.json.DocNode, key: str) -> str { if n.get(key) is .Some(v)
 pub fn greet(params: std.json.DocNode) -> str {
     let version = VERSIONS[0].clone()
     for v in VERSIONS { if v == word_in(params, "protocolVersion") { version = v.clone() } }
-    "{\"protocolVersion\":\"$version\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"scrawl\",\"title\":\"Scrawl\",\"version\":\"1.0.0\"},\"instructions\":${std.json.encode(GUIDE)}}"
+    "{\"protocolVersion\":\"$version\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"blooddraw\",\"title\":\"Blooddraw\",\"version\":\"1.0.0\"},\"instructions\":${std.json.encode(GUIDE)}}"
 }
 
 // ── The tools ──
@@ -111,13 +111,13 @@ priv fn tools(any: bool) -> str {
 
 /// The same tools for someone's own computer, where a board can also be a file.
 pub fn tools_for_files() -> str {
-    let to = r#""to":{"type":"string","description":"The file to write. Its end says what it is: .png for a picture, .svg, or .scrawl for a drawing that can be edited."},"size":{"type":"integer","description":"For a PNG: how many points it is wide or high at most. 2400 is usual."}"#
+    let to = r#""to":{"type":"string","description":"The file to write. Its end says what it is: .png for a picture, .svg, or .blooddraw for a drawing that can be edited."},"size":{"type":"integer","description":"For a PNG: how many points it is wide or high at most. 2400 is usual."}"#
     list_tools(true, tool("export", "Export to a file", "Writes a board into a file on this computer.", false, true, "$to,$DARK", "\"to\"")).replace(std.json.encode(BOARD_ABOUT), std.json.encode(FILE_ABOUT))
 }
 
 const THEME: str = r#""theme":{"description":"How all new shapes look, unless they say otherwise: a name, or an object with any of name, color, background, fill, dash, strokeWidth, roughness and font. Without it, they look like most of the board.","anyOf":[{"type":"string","enum":["sketch","simple","neat","blueprint","pastel","marker","chalk"]},{"type":"object"}]}"#
 const DARK: str = r#""dark":{"type":"boolean","description":"As it looks in the dark theme, which each person can choose for themselves. The paper of the board is set with draw."}"#
-const EXPORT: str = r#""format":{"type":"string","enum":["png","svg","scrawl"],"description":"A picture, or with scrawl a drawing that can be edited in Scrawl and Excalidraw."},"size":{"type":"integer","description":"For a PNG: how many points it is wide or high at most, up to 2400."}"#
+const EXPORT: str = r#""format":{"type":"string","enum":["png","svg","blooddraw"],"description":"A picture, or with blooddraw a drawing that can be edited in Blooddraw and Excalidraw."},"size":{"type":"integer","description":"For a PNG: how many points it is wide or high at most, up to 2400."}"#
 
 priv fn list_tools(any: bool, more: str) -> str {
     let way = r#""direction":{"type":"string","enum":["right","down"],"description":"Which way arrows lead when shapes are laid out. right is usual."}"#
@@ -139,7 +139,7 @@ pub fn secret_in(link: str) -> str {
         if parts.len() < 2 { continue }
         // What follows can be a full stop or a bracket, but one more letter makes it another secret.
         let rest = parts[1].clone()
-        return if rest.len() > 32 && rest.is_char_boundary(32) && rest.is_char_boundary(33) && !scrawl.is_image_name("${rest[0..32]}${rest[32..33]}") { rest[0..32].clone() } else { rest }
+        return if rest.len() > 32 && rest.is_char_boundary(32) && rest.is_char_boundary(33) && !blooddraw.is_image_name("${rest[0..32]}${rest[32..33]}") { rest[0..32].clone() } else { rest }
     }
     link.trim().clone()
 }
@@ -157,7 +157,7 @@ priv fn why(e: bl.Fail) -> Sorry {
 }
 
 /// Tells an agent what it got wrong, so that it can do better.
-pub fn must_be_right(move done: scrawl.Drawn) -> scrawl.Drawn fails { Sorry } {
+pub fn must_be_right(move done: blooddraw.Drawn) -> blooddraw.Drawn fails { Sorry } {
     if done.wrong.is_empty() { return done }
     let all = "Nothing was changed:"
     for k in 0..std.num.min(done.wrong.len(), 20) { all = "$all\n- ${done.wrong[k]}" }
@@ -166,7 +166,7 @@ pub fn must_be_right(move done: scrawl.Drawn) -> scrawl.Drawn fails { Sorry } {
 
 /// What an agent is called: as it says itself, or as its program does.
 priv fn agent_name(req: bl.Req, args: std.json.DocNode) -> str {
-    let own = scrawl.good_name(word_in(args, "by"))
+    let own = blooddraw.good_name(word_in(args, "by"))
     if own != "" { return own }
     let program = (req.header("user-agent") ?? "").lower()
     for one in [("claude", "Claude"), ("codex", "Codex"), ("cursor", "Cursor"), ("gemini", "Gemini"), ("vscode", "VS Code"), ("visual studio code", "VS Code"), ("chatgpt", "ChatGPT"), ("openai", "ChatGPT")] {
@@ -178,7 +178,7 @@ priv fn agent_name(req: bl.Req, args: std.json.DocNode) -> str {
 /// Shows everyone who has the board open that an agent is there, and where it drew. Nothing depends on it.
 priv fn announce(req: bl.Req, pass: Pass, args: std.json.DocNode, changes: [str]) needs { Boards } {
     // Whoever may only look is not taken for one that draws.
-    let _ = Boards.here(pass, scrawl.agent_here(agent_name(req, args), pass.board, changes)) ?? 0
+    let _ = Boards.here(pass, blooddraw.agent_here(agent_name(req, args), pass.board, changes)) ?? 0
 }
 
 /// Carries out a tool, and gives the content of the answer.
@@ -189,7 +189,7 @@ priv fn call(req: bl.Req, who: str, secret: str, params: std.json.DocNode) -> st
     let args = if given is .Some(v) { v } else { none.root() }
     if name == "create_board" && secret == "" {
         // What is wrong with the shapes comes out before there is a board. They get the first block of ids.
-        let first: Option<scrawl.Drawn> = .None
+        let first: Option<blooddraw.Drawn> = .None
         if args.get("shapes").is_some() { first = .Some(must_be_right(Easel.draw(EMPTY, 1, args.encode(), false))?) }
         if !Gate.may_create(who) { fail why(.TooManyRequests) }
         let links = Boards.create(word_in(args, "name"), 1) catch { e => fail why(e) }
@@ -222,7 +222,9 @@ priv fn call(req: bl.Req, who: str, secret: str, params: std.json.DocNode) -> st
     }
     if name == "export" {
         let format = word_in(args, "format")
-        if !(format == "png" || format == "svg" || format == "scrawl") { fail Sorry { why: "\"format\" has to be png, svg or scrawl." } }
+        // Its name from before.
+        if format == "scrawl" { format = "blooddraw" }
+        if !(format == "png" || format == "svg" || format == "blooddraw") { fail Sorry { why: "\"format\" has to be png, svg or blooddraw." } }
         let view = if pass.edit { view_of(key) } else { key.clone() }
         let size = if format == "png" && number_in(args, "size") >= 1.0 { "?size=${number_in(args, "size").to_u64()}" } else { "" }
         if yes_in(args, "dark") { size = if size == "" { "?dark=1" } else { "$size&dark=1" } }
@@ -234,10 +236,10 @@ priv fn call(req: bl.Req, who: str, secret: str, params: std.json.DocNode) -> st
         let title = std.json.Doc.parse(whole) ?? fail why(.Internal)
         return text_part("{\"name\":${std.json.encode(word_in(title.root(), "name"))},\"can_edit\":${pass.edit},\"board\":${Easel.tell(whole)}}")
     }
-    let part: Option<scrawl.Area> = .None
+    let part: Option<blooddraw.Area> = .None
     let wide = number_in(args, "width")
     let high = number_in(args, "height")
-    if wide > 0.0 && high > 0.0 { part = .Some(scrawl.Area { x0: number_in(args, "x"), y0: number_in(args, "y"), x1: number_in(args, "x") + wide, y1: number_in(args, "y") + high }) }
+    if wide > 0.0 && high > 0.0 { part = .Some(blooddraw.Area { x0: number_in(args, "x"), y0: number_in(args, "y"), x1: number_in(args, "x") + wide, y1: number_in(args, "y") + high }) }
     let png = Easel.look(whole, part, LOOK_SIZE, yes_in(args, "dark")) catch {
         bl.Fail.PayloadTooLarge => fail Sorry { why: "There is too much on the board for one picture. Give x, y, width and height to look at a part." }
         e => fail why(e)

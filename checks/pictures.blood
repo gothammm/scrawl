@@ -1,13 +1,13 @@
-/// Takes the pictures in README.md from docs/example.scrawl: ./check.sh pictures
+/// Takes the pictures in README.md from docs/example.blooddraw: ./check.sh pictures
 namespace checks
 
 @derive(std.Json)
 priv struct Part { x: f64, y: f64, width: f64, height: f64, scale: f64 }
 
 priv fn Page.example(mut p: Page) needs { Web, std.sys.Fs } fails { Broken } {
-    let text = std.sys.Fs.read_text("docs/example.scrawl") ?? fail Broken { why: "cannot read docs/example.scrawl" }
+    let text = std.sys.Fs.read_text("docs/example.blooddraw") ?? fail Broken { why: "cannot read docs/example.blooddraw" }
     let _ = p.cmd("Emulation.setScrollbarsHidden", "{\"hidden\":true}")?
-    p.drop_file(quote(text), "Allotment.scrawl", "")?
+    p.drop_file(quote(text), "Allotment.blooddraw", "")?
     p.calm()?
     p.key("Escape")?
     p.act("zoom-fit")?

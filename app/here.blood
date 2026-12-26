@@ -2,7 +2,7 @@
 ///
 /// None of it is kept anywhere. Each page tells the others about itself, and forgets those it has not heard of for a while.
 /// What somebody is drawing is only shown, and is no part of the drawing until it comes as a change. See `share.blood`.
-namespace scrawl
+namespace blooddraw
 
 const MOST_PEOPLE: u64 = 64
 const MOST_DRAFTS: u64 = 200

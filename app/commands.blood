@@ -1,5 +1,5 @@
 /// Everything that can be done by a button, a menu or a key.
-namespace scrawl
+namespace blooddraw
 
 // ── What the page has to do, because only the browser can ──
 pub const ASK_WRITE: u32 = 1

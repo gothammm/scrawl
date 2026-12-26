@@ -1,5 +1,5 @@
 /// What the hand does: a mouse, a pen, or one or two fingers.
-namespace scrawl
+namespace blooddraw
 
 // ── Tools. Those that draw a shape come in the order of the kinds of shapes ──
 pub const SELECT: u32 = 0

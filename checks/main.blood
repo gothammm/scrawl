@@ -81,7 +81,7 @@ pub fn Page.begin(mut p: Page, view: View) needs { Web, std.sys.Env } fails { Br
 
 priv fn group(name: str, view: View) -> bool needs { Machine } fails { std.sys.IoError } {
     let site = Site.read("site")?
-    let dir = std.test.TempDir.with_prefix("scrawl-check-")?
+    let dir = std.test.TempDir.with_prefix("blooddraw-check-")?
     let r = try trial(name, view, site, dir.path())
     // Chrome may still be writing its profile for a moment.
     wait(200)

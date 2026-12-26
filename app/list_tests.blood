@@ -1,4 +1,4 @@
-namespace scrawl
+namespace blooddraw
 
 /// The 25th of December 2026, at noon.
 const NOON: f64 = 1_798_200_000_000.0

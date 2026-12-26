@@ -36,10 +36,10 @@ priv fn save(pass: server.Pass, path: str) needs { server.Boards, server.Easel, 
     if now != "" && sum != "" && sum != sum_of(now) {
         let aside = "${path[0..path.len() - ending(path).len() - 1]} (changed elsewhere).${ending(path)}"
         std.sys.Fs.write_atomic(aside, now) ?? ()
-        std.sys.Stdio.eprintln("scrawl: $path was changed by something else. That version is kept as $aside")
+        std.sys.Stdio.eprintln("blooddraw: $path was changed by something else. That version is kept as $aside")
     }
     if last != "" { std.sys.Fs.write_atomic(last, sum_of(text)) ?? () }
-    if text != "" { std.sys.Fs.write_atomic(path, text) ?? std.sys.Stdio.eprintln("scrawl: cannot save $path") }
+    if text != "" { std.sys.Fs.write_atomic(path, text) ?? std.sys.Stdio.eprintln("blooddraw: cannot save $path") }
 }
 
 priv fn sum_of(text: str) -> str { std.text.to_hex(std.slice.to_vec(std.crypto.sha256(text))) }
@@ -72,7 +72,7 @@ pub fn browse(address: str) needs { std.sys.Process } {
     let _ = try std.sys.run_argvs(argv, 1)
 }
 
-pub fn open(args: Args, site: str, mut w: scrawl.World) needs { std.sys.Host, http.Client } fails { Oops } {
+pub fn open(args: Args, site: str, mut w: blooddraw.World) needs { std.sys.Host, http.Client } fails { Oops } {
     let target = if args.words.len() > 0 { args.words[0].clone() } else { "" }
     let quiet = args.has("no-browser")
     let there = link_in(target)
@@ -105,7 +105,7 @@ pub fn open(args: Args, site: str, mut w: scrawl.World) needs { std.sys.Host, ht
     try {
         provide { bl.Log.Off, http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 3 }), server.Welcome, bl.server.Sender, server.Easel.One("$site/fonts"), server.Boards.Disk(folder, 0), server.Gate.Open } {
             if target == "" {
-                std.sys.Stdio.eprintln("Scrawl is at $home\nStop it with Ctrl+C.")
+                std.sys.Stdio.eprintln("Blooddraw is at $home\nStop it with Ctrl+C.")
                 if !quiet { browse(home) }
                 provide { server.App(site) } { serve(port)? }
             } else {
@@ -127,12 +127,12 @@ pub fn open(args: Args, site: str, mut w: scrawl.World) needs { std.sys.Host, ht
                 let ended: Option<()> = try { provide { Saving(pass.board.clone(), path) } { provide { server.App(site) } { serve(port)? } } }
                 std.sys.Fs.remove(note) ?? ()
                 server.Boards.remove(pass) ?? ()
-                if ended.is_none() { fail oops("Scrawl cannot run at port $port.") }
+                if ended.is_none() { fail oops("Blooddraw cannot run at port $port.") }
             }
         }
     } catch {
         Oops { why } => fail oops(why),
-        _ => fail oops("Scrawl cannot run here. Its folder is $own, and its port $port.")
+        _ => fail oops("Blooddraw cannot run here. Its folder is $own, and its port $port.")
     }
 }
 

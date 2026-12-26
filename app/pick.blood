@@ -1,5 +1,5 @@
 /// Finding what is under the hand, and what is selected.
-namespace scrawl
+namespace blooddraw
 
 /// How far `p` is from the line of a shape, and whether it is within it.
 priv fn World.probe(w: World, s: Shape, x: f64, y: f64) -> (f64, bool) {

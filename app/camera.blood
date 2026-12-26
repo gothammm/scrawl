@@ -1,5 +1,5 @@
 /// Moving about the drawing.
-namespace scrawl
+namespace blooddraw
 
 pub fn World.to_drawing(w: World, sx: f64, sy: f64) -> Point {
     pt(w.camera.x + sx / w.camera.zoom, w.camera.y + sy / w.camera.zoom)

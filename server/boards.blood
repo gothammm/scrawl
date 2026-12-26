@@ -183,6 +183,8 @@ priv fn new_secret() -> str needs { std.sys.Random } fails { bl.Fail } {
     std.enc.base64_str(std.sys.Random.bytes(24) ?? fail .Internal, .UrlNoPad)
 }
 
+// Both words below are from when this was called Scrawl. With others, no link would open its board any more.
+
 /// The view link follows from the edit link, and not the other way round. So whoever can change a board can always give out both.
 pub fn view_of(edit: str) -> str { std.enc.base64_str(std.crypto.hmac_sha256(edit, "scrawl-view")[0..24], .UrlNoPad) }
 
@@ -191,7 +193,7 @@ priv fn hash_of(secret: str) -> str { std.text.to_hex(std.slice.to_vec(std.crypt
 
 /// Exactly what `new_secret` and `view_of` give.
 pub fn is_secret(text: str) -> bool {
-    text.len() == 32 && scrawl.is_image_name(text)
+    text.len() == 32 && blooddraw.is_image_name(text)
 }
 
 priv fn enter(dir: str, secret: str) -> Pass needs { std.sys.Fs } fails { bl.Fail } {
@@ -343,13 +345,13 @@ priv fn Board.replay(mut b: Board, line: str) {
     if root.get("put") is .Some(list) {
         let each = list.elems()
         while each.next(list) is .Some(n) {
-            let id = scrawl.id_in(n)
-            if id != 0 { b.set(id, n.encode(), scrawl.points_in(n), scrawl.letters_in(n)) }
+            let id = blooddraw.id_in(n)
+            if id != 0 { b.set(id, n.encode(), blooddraw.points_in(n), blooddraw.letters_in(n)) }
         }
     }
     if root.get("gone") is .Some(list) {
         let each = list.elems()
-        while each.next(list) is .Some(n) { b.unset(scrawl.id_named(n.as_str() ?? "")) }
+        while each.next(list) is .Some(n) { b.unset(blooddraw.id_named(n.as_str() ?? "")) }
     }
 }
 
@@ -477,7 +479,7 @@ priv fn Shelf.block(mut s: Shelf, dir: str, pass: Pass) -> u32 needs { Machine }
     let b = s.take(dir, pass.board)?
     let n = b.next
     // There are as many blocks as fit in the numbers of shapes.
-    if n >= 0xffffffff / scrawl.BLOCK { fail .Conflict }
+    if n >= 0xffffffff / blooddraw.BLOCK { fail .Conflict }
     b.next += 1
     s.write_line(dir, mut b, "{\"next\":${b.next}}")?
     s.keep(move b)
@@ -487,7 +489,7 @@ priv fn Shelf.block(mut s: Shelf, dir: str, pass: Pass) -> u32 needs { Machine }
 // ── Pictures ──
 
 priv fn read_image(dir: str, pass: Pass, name: str) -> str needs { std.sys.Fs } fails { bl.Fail } {
-    if !scrawl.is_image_name(name) { fail .NotFound }
+    if !blooddraw.is_image_name(name) { fail .NotFound }
     std.sys.Fs.read_text("$dir/boards/${pass.board}/images/$name") ?? fail .NotFound
 }
 
@@ -509,7 +511,7 @@ pub fn is_picture(data: str) -> bool {
 priv fn Shelf.add_image(mut s: Shelf, dir: str, pass: Pass, name: str, data: str) needs { Machine } fails { bl.Fail } {
     if !pass.edit { fail .Forbidden }
     if data.len() > MOST_IMAGE { fail .PayloadTooLarge }
-    if !scrawl.is_image_name(name) || !is_picture(data) { fail .BadRequest }
+    if !blooddraw.is_image_name(name) || !is_picture(data) { fail .BadRequest }
     let home = "$dir/boards/${pass.board}/images"
     let path = "$home/$name"
     // A name stands for one picture for ever, because everybody keeps it.

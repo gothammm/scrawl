@@ -10,4 +10,4 @@ if ! command -v "$tool" > /dev/null; then
   exit 2
 fi
 ulimit -s 65520
-"$tool" app --test scrawl --fail-under 92 "$@"
+"$tool" app --test blooddraw --fail-under 92 "$@"

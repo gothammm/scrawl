@@ -1,6 +1,6 @@
 /// Drawing for those who have no hand: agents say in JSON what they want, and read what is there. Words belong to
 /// their shape here, and arrows name what they connect, so that nobody has to work out where a line ends.
-namespace scrawl
+namespace blooddraw
 
 /// How many shapes one request may hold.
 const MOST_ASKED: u64 = 500

@@ -1,5 +1,5 @@
 /// Points, areas and lines.
-namespace scrawl
+namespace blooddraw
 
 /// A box that is not turned.
 @repr(C)

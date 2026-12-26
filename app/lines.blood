@@ -8,7 +8,7 @@
 ///   "Red, green -> blue"           within quotes and brackets, commas and arrows are only words
 ///
 /// Words that are in a shape already mean that shape. `\n` begins a new line, and lines with `#` are left out.
-namespace scrawl
+namespace blooddraw
 
 /// What a line says about one shape.
 priv struct Said { text: str, kind: str, back: str }

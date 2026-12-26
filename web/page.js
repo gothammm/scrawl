@@ -18,7 +18,7 @@ function broken(error) {
   if (app.broken) return;
   app.broken = true;
   const reload = el("button", { class: "main", onclick: () => location.reload() }, "Reload");
-  $("problem").replaceChildren(el("p", {}, app.current.id ? "Something went wrong. Your drawing was kept as it was a moment ago." : `Scrawl could not start: ${error.message}`), reload);
+  $("problem").replaceChildren(el("p", {}, app.current.id ? "Something went wrong. Your drawing was kept as it was a moment ago." : `Blooddraw could not start: ${error.message}`), reload);
   $("problem").hidden = false;
   throw error;
 }
@@ -335,7 +335,7 @@ async function start(tool) {
   $("find-text").addEventListener("keydown", (e) => { if (e.key === "Escape") $("find").hidden = true; });
 
   // ── Keeping the drawing on this device ──
-  const line = "BroadcastChannel" in window ? new BroadcastChannel("scrawl") : null;
+  const line = "BroadcastChannel" in window ? new BroadcastChannel("blooddraw") : null;
   let keepTimer = 0, unkept = false, keeping = Promise.resolve(true), pictureTime = 0, pictureOld = false;
   function keepSoon(wait = 400) { if (!keepTimer) keepTimer = setTimeout(keep, wait); }
   /// Says whether the drawing is kept now. With `fully`, its little picture for the list is made as well.
@@ -446,7 +446,7 @@ async function start(tool) {
   });
   function showName() {
     const { name } = app.current;
-    $("name").textContent = name; document.title = name === NEW_NAME ? "Scrawl" : `${name} – Scrawl`;
+    $("name").textContent = name; document.title = name === NEW_NAME ? "Blooddraw" : `${name} – Blooddraw`;
   }
   /// The board has a new name, or the first one that is known here.
   app.named = (c, name) => { if (c !== app.current || c.name === name) return; c.name = name; app.renamed = true; showName(); keepSoon(); };
@@ -616,7 +616,7 @@ async function start(tool) {
   if (!NARROW.matches && store.choices.read("side", false)) openSide(true, true);
   const last = history.state?.id ?? store.choices.read("last", null);
   let first = null;
-  try { first = last && await store.get("drawings", last); } catch { app.ui.note("This browser does not let Scrawl keep drawings"); }
+  try { first = last && await store.get("drawings", last); } catch { app.ui.note("This browser does not let Blooddraw keep drawings"); }
   const secret = secretIn(location), status = secret ? await app.live.openLink(secret) : 0;
   if (!app.current.id) await show(first || empty());
   travelling = false;

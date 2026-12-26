@@ -1,7 +1,7 @@
 /// Orders that say what to draw. The page follows them on its canvas, and `svg.blood` writes them down as a file.
 ///
 /// Each is one word that names it, and then its numbers.
-namespace scrawl
+namespace blooddraw
 
 pub const MOVE: u32 = 1
 pub const LINE_TO: u32 = 2

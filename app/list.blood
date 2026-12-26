@@ -1,5 +1,5 @@
 /// The list of drawings at the side: what is in it, in which order, and when an archived drawing is over.
-namespace scrawl
+namespace blooddraw
 
 /// How long archived drawings are kept.
 pub const DAYS_ARCHIVED: u64 = 30

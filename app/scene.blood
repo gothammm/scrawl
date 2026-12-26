@@ -1,5 +1,5 @@
 /// Putting the drawing on the page.
-namespace scrawl
+namespace blooddraw
 
 /// The colour of handles and everything else that is not part of the drawing.
 priv fn accent(dark: bool) -> u32 { if dark { 0xff5fd6c8 } else { 0xff0b8a7d } }

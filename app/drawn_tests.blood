@@ -1,5 +1,5 @@
 /// What is drawn: lines, fills, pen strokes, arrowheads, the scene, and the SVG file.
-namespace scrawl
+namespace blooddraw
 
 /// One filled or stroked path, read back from drawing orders.
 struct Mark { filled: bool, colour: u32, wide: f64 = 0.0, dash: f64 = 0.0, gap: f64 = 0.0, points: Vec<Point>, closed: bool }
@@ -496,7 +496,7 @@ test "an image is in the SVG by its number, mirrored as it is on the page" {
     w.insert_image("cat", 300.0, 200.0, 800.0, 400.0)
     assert w.count == 2 && w.images_len == 1 && w.shapes[1].on
     let plain = svg_of(mut w, true, false)
-    assert plain.contains("<image href=\"scrawl-image:") && plain.contains("width=\"300\" height=\"200\"") && !plain.contains("scale(")
+    assert plain.contains("<image href=\"blooddraw-image:") && plain.contains("width=\"300\" height=\"200\"") && !plain.contains("scale(")
     w.act("flip-across")
     assert svg_of(mut w, true, false).contains("scale(-1 1)")
     w.act("flip-down")

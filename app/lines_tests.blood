@@ -1,4 +1,4 @@
-namespace scrawl
+namespace blooddraw
 
 test "lines become shapes and arrows, and words that are there already mean the same shape" {
     let w = World {}

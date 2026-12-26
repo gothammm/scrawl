@@ -10,20 +10,20 @@ pub fn oops(why: str) -> Oops { Oops { why: why.clone() } }
 
 /// Every command: its name, what follows it, and what it does.
 const COMMANDS: [(str, str, str); 9] = [
-    ("draw", "BOARD [TEXT]", "Draw on a board. TEXT is lines like \"Browser -> Server: asks\", or JSON.\nWithout TEXT, it is read from the input. A file that is not there yet is made.\n    --down        lay shapes out from top to bottom\n    --remove IDS  take shapes away, such as s3,s8\n    --theme NAME  how the new shapes look, this time only. See: scrawl theme\n    --paper COLOUR  the colour of the whole board, such as blue or #fffbe6
+    ("draw", "BOARD [TEXT]", "Draw on a board. TEXT is lines like \"Browser -> Server: asks\", or JSON.\nWithout TEXT, it is read from the input. A file that is not there yet is made.\n    --down        lay shapes out from top to bottom\n    --remove IDS  take shapes away, such as s3,s8\n    --theme NAME  how the new shapes look, this time only. See: blooddraw theme\n    --paper COLOUR  the colour of the whole board, such as blue or #fffbe6
     --json        give the report as JSON, with the ids of new shapes"),
     ("read", "BOARD", "List what is on a board, with ids.\n    --json        everything about each shape"),
     ("arrange", "BOARD [ID...]", "Lay out shapes again so that arrows lead one way.\n    --down        from top to bottom"),
-    ("export", "BOARD -o FILE", "Save as .png, .svg or .scrawl.\n    --size N      a PNG that is N points wide or high (2400)\n    --part X,Y,W,H  only this part, in a PNG\n    --dark        as it looks in the dark theme
-    --editable    keep the drawing inside the PNG or SVG, so that Scrawl can open it again"),
+    ("export", "BOARD -o FILE", "Save as .png, .svg or .blooddraw.\n    --size N      a PNG that is N points wide or high (2400)\n    --part X,Y,W,H  only this part, in a PNG\n    --dark        as it looks in the dark theme
+    --editable    keep the drawing inside the PNG or SVG, so that Blooddraw can open it again"),
     ("open", "[BOARD]", "Open a file, a link or an empty board in the browser. It runs on this computer.\nA file is saved as you draw, and commands that draw on it show up live.\n    --port N      the port to use (4747)\n    --no-browser  only tell the address"),
     ("share", "[FILE]", "Put a file, or an empty board, online for others, and print its links.\n    --name NAME   what the board is called"),
-    ("theme", "[NAME]", "Choose how shapes look in all drawings from now on. Without a name, list the themes.\nFields after it change it: color, background, fill, dash, font, strokeWidth, roughness. For example: scrawl theme neat color=teal\nscrawl theme none forgets it."),
-    ("mcp", "", "Serve agents on this computer by the Model Context Protocol, over the input and output.\nClaude Code: claude mcp add --scope user scrawl -- scrawl mcp"),
+    ("theme", "[NAME]", "Choose how shapes look in all drawings from now on. Without a name, list the themes.\nFields after it change it: color, background, fill, dash, font, strokeWidth, roughness. For example: blooddraw theme neat color=teal\nblooddraw theme none forgets it."),
+    ("mcp", "", "Serve agents on this computer by the Model Context Protocol, over the input and output.\nClaude Code: claude mcp add --scope user blooddraw -- blooddraw mcp"),
     ("version", "", "Print the version."),
 ]
 
-const ABOUT: str = "Hand-drawn diagrams from the command line, for people and agents.\n\nBOARD is a file, such as plan.scrawl, or the link of a shared board. Files need no internet."
+const ABOUT: str = "Hand-drawn diagrams from the command line, for people and agents.\n\nBOARD is a file, such as plan.blooddraw, or the link of a shared board. Files need no internet."
 
 const NAMES: str = "black, red, green, blue, orange, yellow, purple, violet, pink, teal, gray, white"
 
@@ -31,24 +31,24 @@ const LINES: str = "Lines that draw:\n  Browser -> Server: asks       an arrow w
 
 const JSON: str = "The same as JSON, which can say more:\n  {\"shapes\":[{\"id\":\"a\",\"type\":\"rectangle\",\"text\":\"Browser\",\"background\":\"blue\"},\n             {\"id\":\"b\",\"type\":\"ellipse\",\"text\":\"Server\"},\n             {\"type\":\"arrow\",\"from\":\"a\",\"to\":\"b\",\"text\":\"asks\",\"dash\":\"dashed\"}]}\n  Types: rectangle, ellipse, diamond, text, arrow, line, frame. The id of a shape on the board changes that shape.\n  Also: x, y, width, height, angle, color, background, fill, dash, strokeWidth, roughness, opacity, font, fontSize,\n  align, textColor, startHead, endHead, route, points, frame, link. Without x and y, shapes are laid out by their arrows."
 
-const EXAMPLES: str = "Examples:\n  scrawl draw plan.scrawl 'Browser -> Server: asks'\n  scrawl export plan.scrawl -o plan.png\n  scrawl open plan.scrawl\n  scrawl share plan.scrawl"
+const EXAMPLES: str = "Examples:\n  blooddraw draw plan.blooddraw 'Browser -> Server: asks'\n  blooddraw export plan.blooddraw -o plan.png\n  blooddraw open plan.blooddraw\n  blooddraw share plan.blooddraw"
 
 pub fn help() -> str {
-    let out = "$ABOUT\n\nUsage: scrawl COMMAND ...\n"
+    let out = "$ABOUT\n\nUsage: blooddraw COMMAND ...\n"
     for c in COMMANDS {
         let first = c.2.lines()[0]
         let head = "${c.0} ${c.1}"
         while head.len() < 22 { head = "$head " }
         out = "$out\n  $head $first"
     }
-    "$out\n\n$LINES\n\n$EXAMPLES\n\nMore about one of them: scrawl help COMMAND"
+    "$out\n\n$LINES\n\n$EXAMPLES\n\nMore about one of them: blooddraw help COMMAND"
 }
 
 pub fn help_for(name: str) -> Option<str> {
     for c in COMMANDS {
         if c.0 != name { continue }
         let more = if name == "draw" { "\n\n$LINES\n\n$JSON" } else { "" }
-        return .Some("Usage: scrawl ${c.0} ${c.1}\n\n${c.2}$more")
+        return .Some("Usage: blooddraw ${c.0} ${c.1}\n\n${c.2}$more")
     }
     .None
 }
@@ -108,7 +108,7 @@ pub fn Args.at_most(a: Args, n: u64) fails { Oops } {
 
 /// The board that a command is for.
 pub fn Args.board(a: Args) -> str fails { Oops } {
-    if a.words.len() == 0 { fail oops("Which board? Give a file, such as plan.scrawl, or a link.") }
+    if a.words.len() == 0 { fail oops("Which board? Give a file, such as plan.blooddraw, or a link.") }
     a.words[0].clone()
 }
 
@@ -121,12 +121,12 @@ pub fn Args.number(a: Args, name: str, other: u64, least: u64, most: u64) -> u64
 }
 
 /// X,Y,W,H as a part of the drawing.
-pub fn read_part(text: str) -> Option<scrawl.Area> fails { Oops } {
+pub fn read_part(text: str) -> Option<blooddraw.Area> fails { Oops } {
     if text == "" { return .None }
     let all: Vec<f64> = []
     for p in text.split(",") { all.push(std.num.parse_f64(p.trim()) ?? fail oops("--part needs four numbers: X,Y,WIDTH,HEIGHT.")) }
     if all.len() != 4 || all[2] <= 0.0 || all[3] <= 0.0 { fail oops("--part needs four numbers: X,Y,WIDTH,HEIGHT.") }
-    .Some(scrawl.Area { x0: all[0], y0: all[1], x1: all[0] + all[2], y1: all[1] + all[3] })
+    .Some(blooddraw.Area { x0: all[0], y0: all[1], x1: all[0] + all[2], y1: all[1] + all[3] })
 }
 
 /// What `World.tell` says, in lines for people.

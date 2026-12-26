@@ -1,6 +1,6 @@
 /// How shapes look, as a whole: colours, fill, line, hand and letters. A theme is chosen once, and what is drawn from then
 /// on looks like it, by people and by agents. Each has a look for the light and for the dark, which `shade` works out.
-namespace scrawl
+namespace blooddraw
 
 @derive(Copy)
 pub struct Theme {

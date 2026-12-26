@@ -9,8 +9,11 @@ test "a board can be loaded as a file, and only with its link" {
             assert png.status == 200 && png.data[1..4] == b"PNG" && (png.header("content-type") ?? "") == "image/png"
             let svg = bl.Web.respond(bl.Req.get("/b/${links.view}/drawing.svg"))
             assert svg.body.starts_with("<svg") && svg.body.contains("Hello &lt;b&gt;") && (svg.header("content-security-policy") ?? "").contains("sandbox")
-            let file = bl.Web.respond(bl.Req.get("/b/${links.view}/drawing.scrawl"))
+            let file = bl.Web.respond(bl.Req.get("/b/${links.view}/drawing.blooddraw"))
             assert std.json.Doc.parse(file.body)?.root().get("elements").is_some()
+            // Addresses and words from when it was called Scrawl.
+            assert bl.Web.respond(bl.Req.get("/b/${links.view}/drawing.scrawl")).body.contains("Hello <b>")
+            assert use_tool("/mcp", "export", "{\"board\":\"${links.edit}\",\"format\":\"scrawl\"}")?.contains("/drawing.blooddraw")
             assert bl.Web.respond(bl.Req.get("/b/wrong/drawing.png")).status == 404
             assert bl.Web.respond(bl.Req.get("/b/${links.view}/other")).status == 404
             let told = use_tool("/mcp", "export", "{\"board\":\"${links.edit}\",\"format\":\"png\",\"size\":2000}")?

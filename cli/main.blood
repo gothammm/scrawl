@@ -1,4 +1,4 @@
-/// `scrawl`: draw, read, export, open and share boards from the command line. `words.blood` says what each command takes.
+/// `blooddraw`: draw, read, export, open and share boards from the command line. `words.blood` says what each command takes.
 namespace tool
 
 pub const USUAL_SIZE: f64 = 2400.0
@@ -12,23 +12,23 @@ pub fn main() -> u8 {
             return 0
         }
         if given[0] == "--version" || given[0] == "version" {
-            say("scrawl $VERSION")
+            say("blooddraw $VERSION")
             return 0
         }
         let worked = try {
             let args = read_args(given[1..])?
             if given[0] == "help" || args.has("help") {
                 let name = if given[0] != "help" { given[0].clone() } else if args.words.len() > 0 { args.words[0].clone() } else { "" }
-                if name != "" && help_for(name).is_none() { fail oops("There is no command $name. See: scrawl help") }
+                if name != "" && help_for(name).is_none() { fail oops("There is no command $name. See: blooddraw help") }
                 say(help_for(name) ?? help())
             } else {
-                if help_for(given[0]).is_none() { fail oops("There is no command ${given[0]}. See: scrawl help") }
+                if help_for(given[0]).is_none() { fail oops("There is no command ${given[0]}. See: blooddraw help") }
                 // Boards on this computer are reached without encryption, and only those.
                 provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { run(given[0], args)? }
             }
         }
         if worked is .Err(e) {
-            std.sys.Stdio.eprintln("scrawl: ${e.why}")
+            std.sys.Stdio.eprintln("blooddraw: ${e.why}")
             return 1
         }
         0
@@ -39,17 +39,17 @@ pub fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n
 
 /// The folder with the page and the fonts, which is beside this program.
 priv fn site_folder() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Oops } {
-    if std.sys.Env.var_non_empty("SCRAWL_SITE") is .Some(dir) { return dir }
+    if setting("SITE") is .Some(dir) { return dir }
     let own = std.sys.Process.self_path() ?? ""
     let place = std.path.parent(std.sys.Fs.resolve(own) ?? own) ?? "."
     if std.sys.Fs.exists("$place/site/fonts") ?? false { return "$place/site" }
-    fail oops("The folder \"site\" is missing beside the program. Install Scrawl again.")
+    fail oops("The folder \"site\" is missing beside the program. Install Blooddraw again.")
 }
 
 @cold
-priv fn new_world() -> Vec<scrawl.World> {
-    let one: Vec<scrawl.World> = Vec.with_capacity<scrawl.World>(1)
-    one.push(scrawl.World {})
+priv fn new_world() -> Vec<blooddraw.World> {
+    let one: Vec<blooddraw.World> = Vec.with_capacity<blooddraw.World>(1)
+    one.push(blooddraw.World {})
     one
 }
 
@@ -61,12 +61,12 @@ priv fn run(command: str, args: Args) needs { std.sys.Host, http.Client } fails 
     work(command, args, site, fonts, mut one[0])?
 }
 
-priv fn prepare(mut w: scrawl.World, fonts: server.Fonts) needs { std.sys.Clock } {
+priv fn prepare(mut w: blooddraw.World, fonts: server.Fonts) needs { std.sys.Clock } {
     w.begin((std.sys.Clock.now() & 0xffffff).to_u32() + 1)
     fonts.teach(mut w)
 }
 
-priv fn work(command: str, args: Args, site: str, fonts: server.Fonts, mut w: scrawl.World) needs { std.sys.Host, http.Client } fails { Oops } {
+priv fn work(command: str, args: Args, site: str, fonts: server.Fonts, mut w: blooddraw.World) needs { std.sys.Host, http.Client } fails { Oops } {
     match command {
         "draw" => {
             let request = read_request(args)?
@@ -118,12 +118,12 @@ priv fn work(command: str, args: Args, site: str, fonts: server.Fonts, mut w: sc
         }
         "theme" => choose_theme(args, mut w)?
         "mcp" => serve_agents(site, mut w, fonts)
-        _ => fail oops("There is no command $command. See: scrawl help")
+        _ => fail oops("There is no command $command. See: blooddraw help")
     }
 }
 
 /// What was drawn, or why not.
-pub fn right(move done: scrawl.Drawn) -> str fails { Oops } {
+pub fn right(move done: blooddraw.Drawn) -> str fails { Oops } {
     let good = server.must_be_right(move done) catch { server.Sorry { why } => fail oops(why) }
     good.report
 }
@@ -147,18 +147,18 @@ priv fn read_request(args: Args) -> str needs { std.sys.Stdio } fails { Oops } {
     for word in args.words[1..] { text = if text == "" { word.clone() } else { "$text\n$word" } }
     let remove = args.option("remove")
     if text == "-" || (text == "" && remove == "" && !args.has("paper")) {
-        if text == "" && std.sys.Stdio.is_tty(0) { fail oops("Draw what? Give lines such as \"Browser -> Server: asks\". See: scrawl help draw") }
+        if text == "" && std.sys.Stdio.is_tty(0) { fail oops("Draw what? Give lines such as \"Browser -> Server: asks\". See: blooddraw help draw") }
         let all = std.bytes.Bytes.new()
         while (std.sys.Stdio.read_in(mut all) catch { _ => fail oops("The input cannot be read.") }) > 0 {}
         text = all.to_str() ?? fail oops("The input is not text.")
     }
-    if text.trim() == "" && remove == "" && !args.has("paper") { fail oops("Draw what? There are no words in it. See: scrawl help draw") }
+    if text.trim() == "" && remove == "" && !args.has("paper") { fail oops("Draw what? There are no words in it. See: blooddraw help draw") }
     let begins = text.trim()
     if json_kind(text) == 0 && (begins.starts_with("{\"") || begins.starts_with("[{\"") || begins.starts_with("[{ ")) { fail oops("This looks like JSON, but it is not complete or has a mistake in it.") }
     text
 }
 
-priv fn arrange(args: Args, mut w: scrawl.World) needs { std.sys.Host, http.Client } fails { Oops } {
+priv fn arrange(args: Args, mut w: blooddraw.World) needs { std.sys.Host, http.Client } fails { Oops } {
     let target = args.board()?
     // Nothing is made here, so the file has to be there.
     if link_in(target).is_none() && !target.starts_with("http") && !(std.sys.Fs.exists(target) ?? false) { fail oops("There is no file $target.") }
@@ -174,7 +174,7 @@ priv fn arrange(args: Args, mut w: scrawl.World) needs { std.sys.Host, http.Clie
     tell_report(args, report)
 }
 
-priv fn draw(args: Args, text: str, mut w: scrawl.World) needs { std.sys.Host, http.Client } fails { Oops } {
+priv fn draw(args: Args, text: str, mut w: blooddraw.World) needs { std.sys.Host, http.Client } fails { Oops } {
     let target = args.board()?
     let remove = args.option("remove")
     let p = find(mut w, target, true)?
@@ -219,7 +219,7 @@ priv fn tell_report(args: Args, report: str) needs { std.sys.Stdio } {
 }
 
 /// Puts the drawing on the server as a new board, and gives its two links.
-pub fn share_drawing(mut w: scrawl.World, name: str, pictures: Map<str, str>) -> (str, str) needs { http.Client, std.sys.Env } fails { Oops } {
+pub fn share_drawing(mut w: blooddraw.World, name: str, pictures: Map<str, str>) -> (str, str) needs { http.Client, std.sys.Env } fails { Oops } {
     let made = as_messages(mut w)
     let at = home()
     let doc = std.json.Doc.parse(asked(at, "", .Post, "/api/boards", "{\"name\":${std.json.encode(name)},\"first\":${made.0}}")?) ?? fail oops("$at did not answer as expected.")
@@ -237,22 +237,22 @@ pub fn share_drawing(mut w: scrawl.World, name: str, pictures: Map<str, str>) ->
     ("$at/b/$edit", "$at/b/${server.word_in(doc.root(), "view")}")
 }
 
-pub fn picture(p: Place, mut w: scrawl.World, fonts: server.Fonts, part: Option<scrawl.Area>, size: f64, scale: f64, dark: bool) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs } fails { Oops } {
+pub fn picture(p: Place, mut w: blooddraw.World, fonts: server.Fonts, part: Option<blooddraw.Area>, size: f64, scale: f64, dark: bool) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs } fails { Oops } {
     let wish = server.Wish { part, most: size, scale, ns: 120_000_000_000, dark, pictures: opened(w.image_names(), p.pictures) }
     server.paint(mut w, fonts, move wish) catch { _ => fail oops("This picture is too large. Try a smaller size.") }
 }
 
 /// Writes a board into a file. The end of its name says what kind.
-pub fn export(mut w: scrawl.World, fonts: server.Fonts, folder: str, target: str, to: str, part: Option<scrawl.Area>, size: f64, dark: bool, editable: bool) needs { Here, std.sys.Stdio } fails { Oops } {
+pub fn export(mut w: blooddraw.World, fonts: server.Fonts, folder: str, target: str, to: str, part: Option<blooddraw.Area>, size: f64, dark: bool, editable: bool) needs { Here, std.sys.Stdio } fails { Oops } {
     let kind = ending(to)
-    if !is_one_of(kind, ["png", "svg", "scrawl", "excalidraw"]) { fail oops("$to has to end in .png, .svg or .scrawl.") }
+    if !is_one_of(kind, ["png", "svg", "blooddraw", "scrawl", "excalidraw"]) { fail oops("$to has to end in .png, .svg or .blooddraw.") }
     let p = find(mut w, target, false)?
     p.load_pictures(mut w)?
     let inside = w.save(false, server.files_json(p.pictures))
     if kind == "png" {
         if part is .Some(area) { if !w.everything().meets(area) { fail oops("There is nothing in this part of the board.") } }
         let boxes = fonts.missing(w)
-        if boxes != "" { std.sys.Stdio.eprintln("scrawl: The fonts for PNG do not have these letters, so there are boxes in their place: $boxes\nAn SVG shows them.") }
+        if boxes != "" { std.sys.Stdio.eprintln("blooddraw: The fonts for PNG do not have these letters, so there are boxes in their place: $boxes\nAn SVG shows them.") }
         let png = picture(p, mut w, fonts, part, size, 40.0, dark)?
         write(to, if editable { png_with(png, inside) } else { png })?
     } else if kind == "svg" {

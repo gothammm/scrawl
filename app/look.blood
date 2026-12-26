@@ -1,5 +1,5 @@
 /// What each shape looks like.
-namespace scrawl
+namespace blooddraw
 
 pub fn seen(colour: u32) -> bool { colour >> 24 > 0 }
 

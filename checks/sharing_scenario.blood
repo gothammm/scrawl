@@ -108,7 +108,7 @@ fn Page.share(mut p: Page) -> (str, str) needs { Web, std.sys.Stdio } fails { Br
 }
 
 pub fn make_folder() -> std.test.TempDir needs { std.sys.Env, std.sys.Fs } fails { Broken } {
-    try { std.test.TempDir.with_prefix("scrawl-boards-")? } catch { std.sys.IoError { .. } => fail Broken { why: "no folder" } }
+    try { std.test.TempDir.with_prefix("blooddraw-boards-")? } catch { std.sys.IoError { .. } => fail Broken { why: "no folder" } }
 }
 
 pub fn sharing(mut p: Page) needs { Room } fails { Broken } {

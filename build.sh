@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 rm -rf site
 mkdir -p site
-blood build scrawl --release --target wasm32-unknown-unknown --emit cdylib -o site/scrawl.wasm
+blood build blooddraw --release --target wasm32-unknown-unknown --emit cdylib -o site/blooddraw.wasm
 cp -R web/* site/
 # Names each build in its links, so that a browser never mixes files from two of them.
 id=$(find site -type f | sort | xargs cat | shasum -a 256 | cut -c1-10)

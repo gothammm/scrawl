@@ -18,7 +18,13 @@ pub struct Place {
 
 // ── Servers ──
 
-pub fn home() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("SCRAWL_SERVER") ?? HOME }
+/// What is set for this program, such as BLOODDRAW_NAME. SCRAWL_NAME counts too, from when it was called Scrawl.
+pub fn setting(name: str) -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("BLOODDRAW_$name") is .Some(now) { return .Some(now) }
+    std.sys.Env.var_non_empty("SCRAWL_$name")
+}
+
+pub fn home() -> str needs { std.sys.Env } { setting("SERVER") ?? HOME }
 
 /// The server and the secret in a link. `.None` when it is none.
 pub fn link_in(text: str) -> Option<(str, str)> {
@@ -62,9 +68,9 @@ pub fn Place.send(p: Place, messages: [str]) needs { http.Client } fails { Oops 
 
 /// The folder of this program, for boards that are open on this computer.
 pub fn own_folder() -> str needs { std.sys.Env } fails { Oops } {
-    if std.sys.Env.var_non_empty("SCRAWL_HOME") is .Some(dir) { return dir }
-    let user = std.sys.home_dir() ?? fail oops("There is no home folder. Set SCRAWL_HOME to a folder.")
-    "$user/.scrawl"
+    if setting("HOME") is .Some(dir) { return dir }
+    let user = std.sys.home_dir() ?? fail oops("There is no home folder. Set BLOODDRAW_HOME to a folder.")
+    "$user/.blooddraw"
 }
 
 /// The same, and it is there.
@@ -111,7 +117,7 @@ pub fn lock_of(target: str) -> str needs { Here } fails { Oops } {
 }
 
 /// Opens a board as the drawing. With `draw` it can be changed, and a file that is not there is an empty one.
-pub fn find(mut w: scrawl.World, target: str, draw: bool) -> Place needs { Here } fails { Oops } {
+pub fn find(mut w: blooddraw.World, target: str, draw: bool) -> Place needs { Here } fails { Oops } {
     let link = link_in(target)
     if link.is_none() && target.starts_with("http") { fail oops("$target is not the link of a board.") }
     if link.is_none() { link = open_link(target)? }
@@ -120,15 +126,15 @@ pub fn find(mut w: scrawl.World, target: str, draw: bool) -> Place needs { Here 
     let text = NOTHING.clone()
     if std.sys.Fs.exists(target) ?? false {
         let file = std.sys.Fs.read(target) catch { _ => fail oops("$target cannot be read.") }
-        if draw && file.len() > 4 && (file[1..4] == b"PNG" || file[0] == '<') { fail oops("$target is a picture. Export it to a .scrawl file first, and draw on that.") }
+        if draw && file.len() > 4 && (file[1..4] == b"PNG" || file[0] == '<') { fail oops("$target is a picture. Export it to a .blooddraw file first, and draw on that.") }
         if file.len() > 0 { text = drawing_in(file) ?? fail oops("There is no drawing in $target.") }
-    } else if !draw { fail oops("There is no file $target.") } else if !is_one_of(ending(target), ["scrawl", "excalidraw", "json"]) { fail oops("A new drawing needs a name that ends in .scrawl, such as ${title_of(target)}.scrawl.") }
+    } else if !draw { fail oops("There is no file $target.") } else if !is_one_of(ending(target), ["blooddraw", "scrawl", "excalidraw", "json"]) { fail oops("A new drawing needs a name that ends in .blooddraw, such as ${title_of(target)}.blooddraw.") }
     if !w.open_named(text) { fail oops("$target is not a drawing.") }
     p.pictures = pictures_of(text)
     p
 }
 
-priv fn find_shared(mut w: scrawl.World, home: str, secret: str, draw: bool) -> Place needs { http.Client } fails { Oops } {
+priv fn find_shared(mut w: blooddraw.World, home: str, secret: str, draw: bool) -> Place needs { http.Client } fails { Oops } {
     let block: u32 = 1
     if draw {
         let given = std.json.Doc.parse(asked(home, secret, .Post, "/api/board/block", "{}")?) ?? fail oops("$home did not answer as expected.")
@@ -141,7 +147,7 @@ priv fn find_shared(mut w: scrawl.World, home: str, secret: str, draw: bool) -> 
 }
 
 /// Loads the pictures of a board on a server. They are only needed to export it.
-pub fn Place.load_pictures(mut p: Place, mut w: scrawl.World) needs { http.Client } fails { Oops } {
+pub fn Place.load_pictures(mut p: Place, mut w: blooddraw.World) needs { http.Client } fails { Oops } {
     if p.home == "" { return }
     for name in w.image_names() {
         let r = ask(p.home, p.secret, .Get, "/api/board/images/$name", "")?
@@ -152,12 +158,12 @@ pub fn Place.load_pictures(mut p: Place, mut w: scrawl.World) needs { http.Clien
 /// Shows whoever has the board open who draws on it, and where. Nothing depends on it, and older servers do not know it.
 pub fn Place.announce(p: Place, by: str, changes: [str]) needs { std.sys.Env, http.Client } {
     if p.home == "" { return }
-    let own = std.sys.Env.var_non_empty("SCRAWL_NAME") ?? by.clone()
-    let _ = try ask(p.home, p.secret, .Post, "/api/board/here", scrawl.agent_here(own, p.secret, changes))
+    let own = setting("NAME") ?? by.clone()
+    let _ = try ask(p.home, p.secret, .Post, "/api/board/here", blooddraw.agent_here(own, p.secret, changes))
 }
 
 /// Keeps what was drawn.
-pub fn Place.keep(p: Place, mut w: scrawl.World, messages: [str]) needs { Here } fails { Oops } {
+pub fn Place.keep(p: Place, mut w: blooddraw.World, messages: [str]) needs { Here } fails { Oops } {
     if p.home != "" { p.send(messages)? } else { write(p.path, std.bytes.of_str(w.save(false, server.files_json(p.pictures))))? }
 }
 
@@ -169,7 +175,7 @@ pub fn write(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Oops } {
 }
 
 /// The whole drawing as messages for a new board, and the first block of ids for it.
-pub fn as_messages(mut w: scrawl.World) -> (u32, Vec<str>) {
+pub fn as_messages(mut w: blooddraw.World) -> (u32, Vec<str>) {
     let block = w.free_block()
     w.share(block)
     let out: Vec<str> = []

@@ -51,28 +51,28 @@ jobs:
       # With all it needs inside, so that it runs on any Linux.
       - name: Build
         run: |
-          mkdir -p out/scrawl
-          blood --db .blood/cli build tool.main --release --target ${{ matrix.target }} -o out/scrawl/scrawl
-          cp -R site LICENSE out/scrawl/
-          tar -C out -czf scrawl-${{ matrix.name }}.tar.gz scrawl
+          mkdir -p out/blooddraw
+          blood --db .blood/cli build tool.main --release --target ${{ matrix.target }} -o out/blooddraw/blooddraw
+          cp -R site LICENSE out/blooddraw/
+          tar -C out -czf blooddraw-${{ matrix.name }}.tar.gz blooddraw
 
       - name: Try it on another Linux
         run: |
-          docker run --rm -v "$PWD/out/scrawl:/scrawl:ro" alpine:3 sh -ec '
+          docker run --rm -v "$PWD/out/blooddraw:/blooddraw:ro" alpine:3 sh -ec '
             cd /tmp
-            /scrawl/scrawl version
-            /scrawl/scrawl draw a.scrawl "Browser -> Server: asks" --theme simple
-            /scrawl/scrawl read a.scrawl | grep Browser
-            /scrawl/scrawl export a.scrawl -o a.png
+            /blooddraw/blooddraw version
+            /blooddraw/blooddraw draw a.blooddraw "Browser -> Server: asks" --theme simple
+            /blooddraw/blooddraw read a.blooddraw | grep Browser
+            /blooddraw/blooddraw export a.blooddraw -o a.png
             test "$(wc -c < a.png)" -gt 5000
-            if /scrawl/scrawl read "https://scrawl-board.fly.dev/b/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" 2> said; then exit 1; fi
+            if /blooddraw/blooddraw read "https://scrawl-board.fly.dev/b/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" 2> said; then exit 1; fi
             cat said
             grep "opens no board" said'
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: scrawl-${{ matrix.name }}
-          path: scrawl-${{ matrix.name }}.tar.gz
+          name: blooddraw-${{ matrix.name }}
+          path: blooddraw-${{ matrix.name }}.tar.gz
 
   draft:
     if: startsWith(github.ref, 'refs/tags/')
@@ -84,6 +84,6 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "Scrawl ${GITHUB_REF_NAME#v}" --generate-notes scrawl-*.tar.gz
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "Blooddraw ${GITHUB_REF_NAME#v}" --generate-notes blooddraw-*.tar.gz
         env:
           GH_TOKEN: ${{ github.token }}

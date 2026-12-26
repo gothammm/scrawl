@@ -1,5 +1,5 @@
 /// Changing what is selected: copies, groups, order, places and looks.
-namespace scrawl
+namespace blooddraw
 
 pub fn World.move_by(mut w: World, marked: Vec<bool>, dx: f64, dy: f64) {
     if dx == 0.0 && dy == 0.0 { return }

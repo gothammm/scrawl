@@ -1,9 +1,9 @@
-/// Serves Scrawl over HTTP, on Bloodline. Fly.io runs it: see Dockerfile and fly.toml.
+/// Serves Blooddraw over HTTP, on Bloodline. Fly.io runs it: see Dockerfile and fly.toml.
 Package {
     name: "server"
     entry: "server.main"
     deps: [
-        Dep { name: "scrawl", source: .Path { path: "../app" } }
+        Dep { name: "blooddraw", source: .Path { path: "../app" } }
         Dep {
             name: "bl"
             source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", tag: "v0.3.0", path: "packages/core" }

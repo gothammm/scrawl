@@ -1,6 +1,6 @@
 /// Arabic letters. They join, and look different at the beginning, in the middle and at the end of a word. Each of these
 /// looks has a number of its own, so that it can be measured and drawn by itself.
-namespace scrawl
+namespace blooddraw
 
 /// A letter, the number of how it looks alone, and how many looks it has: alone, at the end, at the beginning and in the
 /// middle. Those with two do not join the letter after them. Some are for Persian and Urdu.

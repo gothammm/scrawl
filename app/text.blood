@@ -1,5 +1,5 @@
 /// Words: how wide they are, and where their lines break.
-namespace scrawl
+namespace blooddraw
 
 pub const FONTS: u8 = 3
 pub const SCRIPT: u8 = 0

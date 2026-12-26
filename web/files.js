@@ -5,7 +5,7 @@ import * as store from "./store.js";
 import { el, icon } from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
-const FILE_TYPE = "application/json", FILE_END = ".scrawl";
+const FILE_TYPE = "application/json", FILE_END = ".blooddraw";
 
 export function buildFiles(app) {
   const { tool, ui } = app;
@@ -144,7 +144,7 @@ export function buildFiles(app) {
       if (Array.isArray(data.libraryItems) || Array.isArray(data.library)) { await loadLibrary(data); return; }
       if (!Array.isArray(data.elements)) throw new Error("not a drawing");
       learn(data.files);
-      if (await app.openNew(text, file.name.replace(/\.(excalidraw|scrawl|json|png|svg)+$/i, ""))) handle = null;
+      if (await app.openNew(text, file.name.replace(/\.(excalidraw|blooddraw|scrawl|json|png|svg)+$/i, ""))) handle = null;
     } catch { ui.note("This file could not be read"); }
   }
 
@@ -169,7 +169,7 @@ export function buildFiles(app) {
     const used = (await fonts).filter(([name]) => text.includes(`font-family="${name}`)).map((f) => f[1]).join("");
     const inside = within ? `<metadata id="drawing">${base64(new TextEncoder().encode(await fileText(chosen)))}</metadata>` : "";
     text = text.replace("<!-- fonts -->", () => (used ? `<style>${used}</style>` : "") + inside);
-    for (const [all, number] of [...text.matchAll(/scrawl-image:(\d+)/g)]) {
+    for (const [all, number] of [...text.matchAll(/blooddraw-image:(\d+)/g)]) {
       const name = tool.imageName(Number(number)), file = images.get(name) ?? await store.get("images", name).catch(() => null);
       text = text.replace(`${all}"`, () => `${file?.dataURL ?? ""}"`);
     }
@@ -194,6 +194,7 @@ export function buildFiles(app) {
   // A PNG is a list of parts, each with its length, name, content and check sum. Ours holds the drawing.
   const table = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n; });
   const checkSum = (bytes) => { let c = -1; for (const b of bytes) c = table[(c ^ b) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; };
+  // It keeps the name from when this was called Scrawl, so that old and new pictures open everywhere.
   async function withDrawing(blob, text) {
     const bytes = new Uint8Array(await blob.arrayBuffer()), body = new TextEncoder().encode(`tEXtscrawl\0${base64(new TextEncoder().encode(text))}`);
     const part = new Uint8Array(body.length + 8), view = new DataView(part.buffer);
@@ -298,7 +299,7 @@ export function buildFiles(app) {
   $("library-save").addEventListener("click", () => {
     const drawings = items.map((i) => JSON.parse(i.text)), files = Object.assign({}, ...drawings.map((d) => d.files));
     const libraryItems = items.map((i, k) => ({ id: i.id, status: "unpublished", created: i.time, elements: drawings[k].elements }));
-    download(new Blob([JSON.stringify({ type: "excalidrawlib", version: 2, source: "scrawl", libraryItems, files })], { type: "application/vnd.excalidrawlib+json" }), "library.excalidrawlib");
+    download(new Blob([JSON.stringify({ type: "excalidrawlib", version: 2, source: "blooddraw", libraryItems, files })], { type: "application/vnd.excalidrawlib+json" }), "library.excalidrawlib");
   });
   async function loadLibrary(data) {
     const lists = data.libraryItems?.map((i) => i.elements) ?? data.library;

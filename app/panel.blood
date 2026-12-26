@@ -1,5 +1,5 @@
 /// What the panels, menus and buttons show.
-namespace scrawl
+namespace blooddraw
 
 /// Whether any of these kinds is selected, or is what the tool draws.
 priv fn World.kinds(w: World) -> [bool; 9] {

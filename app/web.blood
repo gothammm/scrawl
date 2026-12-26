@@ -2,7 +2,7 @@
 ///
 /// Whatever is longer than a number goes through memory of the page: it hands over a place to write to, and gets the
 /// length that was needed. Nothing is written when the place is too small, and the page calls again with a larger one.
-namespace scrawl
+namespace blooddraw
 
 priv fn give(mut out: [u8], bytes: [u8]) -> u32 {
     if bytes.len() <= out.len() { std.slice.copy_from(mut out, bytes) }

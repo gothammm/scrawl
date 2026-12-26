@@ -1,5 +1,5 @@
 /// What the hand does to lines, boxes and colours, and the pointer it gets.
-namespace scrawl
+namespace blooddraw
 
 priv fn pointer(mut w: World, x: f64, y: f64) -> u32 { w.drag(1, x, y, 0.5, 0) }
 

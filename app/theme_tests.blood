@@ -1,4 +1,4 @@
-namespace scrawl
+namespace blooddraw
 
 test "a theme is for what is selected and for all that comes" {
     let w = World {}

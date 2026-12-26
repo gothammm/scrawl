@@ -1,6 +1,6 @@
 {
-  "name": "Scrawl",
-  "short_name": "Scrawl",
+  "name": "Blooddraw",
+  "short_name": "Blooddraw",
   "description": "A whiteboard for quick, hand-drawn sketches and diagrams.",
   "start_url": "./",
   "display": "standalone",
@@ -10,5 +10,5 @@
     { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
   ],
-  "file_handlers": [{ "action": "./", "accept": { "application/json": [".excalidraw", ".scrawl"] } }]
+  "file_handlers": [{ "action": "./", "accept": { "application/json": [".excalidraw", ".blooddraw", ".scrawl"] } }]
 }

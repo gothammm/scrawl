@@ -9,7 +9,7 @@ priv fn theme_in(words: [str]) -> str fails { Oops } {
         let parts = words[k].split("=")
         if parts.len() == 1 && k == 0 { out.field_str("name", words[k]) } else if parts.len() != 2 { fail oops("${words[k]} is not like color=teal.") } else if parts[0] == "strokeWidth" || parts[0] == "roughness" {
             out.field_f64(parts[0], std.num.parse_f64(parts[1]) ?? fail oops("${parts[0]} has to be a number."))
-        } else if is_one_of(parts[0], ["color", "background", "fill", "dash", "font"]) { out.field_str(parts[0], parts[1]) } else { fail oops("A theme has no ${parts[0]}. See: scrawl help theme") }
+        } else if is_one_of(parts[0], ["color", "background", "fill", "dash", "font"]) { out.field_str(parts[0], parts[1]) } else { fail oops("A theme has no ${parts[0]}. See: blooddraw help theme") }
     }
     out.end_object()
     out.finish()
@@ -23,9 +23,9 @@ pub fn themed(request: str, name: str) -> str needs { std.sys.Fs, std.sys.Env } 
     with_field(request, "\"theme\":$theme")
 }
 
-pub fn choose_theme(args: Args, mut w: scrawl.World) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Oops } {
+pub fn choose_theme(args: Args, mut w: blooddraw.World) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Oops } {
     if args.words.len() == 0 {
-        for t in scrawl.THEMES {
+        for t in blooddraw.THEMES {
             let name = t.0.clone()
             while name.len() < 11 { name = "$name " }
             say("$name${t.2}")

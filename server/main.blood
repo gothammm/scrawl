@@ -122,7 +122,7 @@ test "the site is served, and nothing else" {
         std.sys.Fs.make_dir_all(SITE)?
         std.sys.write_text("site/index.html", "home")?
         std.sys.write_text("secret", "no")?
-        std.sys.Fs.write("site/scrawl.wasm", std.slice.to_vec(b"\0asm\xff"))?
+        std.sys.Fs.write("site/blooddraw.wasm", std.slice.to_vec(b"\0asm\xff"))?
         let home = bl.Web.respond(bl.Req.get("/"))
         assert home.body == "home"
         assert bl.Web.respond(bl.Req.get("/api/build")).body == ""
@@ -130,7 +130,7 @@ test "the site is served, and nothing else" {
         assert bl.Web.respond(bl.Req.get("/api/build")).body == "12ab"
         std.sys.write_text("site/index.html", "home")?
         assert (home.header("content-security-policy") ?? "") == POLICY
-        assert bl.Web.respond(bl.Req.get("/scrawl.wasm")).data == b"\0asm\xff"
+        assert bl.Web.respond(bl.Req.get("/blooddraw.wasm")).data == b"\0asm\xff"
         assert bl.Web.respond(bl.Req.get("/health")).body == "ok"
         let board = bl.Web.respond(bl.Req.get("/b/anything"))
         assert board.body == "home" && (board.header("x-robots-tag") ?? "") == "noindex"

@@ -102,7 +102,7 @@ export function buildLive(app) {
   $("join-dialog").addEventListener("close", () => { name ??= ""; });
   $("share-name").addEventListener("change", () => call($("share-name").value));
 
-  // ── A newer Scrawl ──
+  // ── A newer Blooddraw ──
   const build = new URL(import.meta.url).searchParams.get("v");
   let old = false, asked = Date.now();
   /// Whoever has a board open for days would not see what others see with a newer version.
@@ -113,7 +113,7 @@ export function buildLive(app) {
     if (!/^[0-9a-f]{10}$/.test(there) || there === build) return;
     old = true;
     if (document.hidden) return reload();
-    ui.note("There is a new version of Scrawl.", 600000, { label: "Reload", run: reload });
+    ui.note("There is a new version of Blooddraw.", 600000, { label: "Reload", run: reload });
   }
   async function reload() { await flush(); if (unsent()) return; await app.keepNow(); location.reload(); }
 
@@ -478,14 +478,14 @@ export function buildLive(app) {
   $("share-copy").addEventListener("click", guard("Copying…", async () => { $("share-dialog").close(); await app.copyBoard(); }));
 
   // ── Agents ──
-  /// How to add Scrawl to an agent: its name, what to do, and what to copy for that.
+  /// How to add Blooddraw to an agent: its name, what to do, and what to copy for that.
   const server = `${location.origin}/mcp`;
   const AGENTS = [
-    ["Claude Code", "Run this in a terminal.", `claude mcp add --transport http --scope user scrawl ${server}`],
+    ["Claude Code", "Run this in a terminal.", `claude mcp add --transport http --scope user blooddraw ${server}`],
     ["Claude app or claude.ai", "In Settings, under Connectors, add a custom connector with this address. It needs no sign-in.", server],
-    ["Codex", "Run this in a terminal.", `codex mcp add scrawl --url ${server}`],
-    ["Cursor", "Put this into the file ~/.cursor/mcp.json.", `{"mcpServers":{"scrawl":{"url":"${server}"}}}`],
-    ["VS Code", "Run this in a terminal.", `code --add-mcp '{"name":"scrawl","type":"http","url":"${server}"}'`],
+    ["Codex", "Run this in a terminal.", `codex mcp add blooddraw --url ${server}`],
+    ["Cursor", "Put this into the file ~/.cursor/mcp.json.", `{"mcpServers":{"blooddraw":{"url":"${server}"}}}`],
+    ["VS Code", "Run this in a terminal.", `code --add-mcp '{"name":"blooddraw","type":"http","url":"${server}"}'`],
     ["Another agent", "Add a remote MCP server with this address (HTTP, no sign-in).", server],
   ];
   $("agent-app").append(...AGENTS.map(([name], k) => new Option(name, k)));
@@ -498,10 +498,10 @@ export function buildLive(app) {
     const link = linkTo(links?.edit ?? links?.view);
     $("agent-before").hidden = !!links; $("agent-after").hidden = !links;
     if (!links) return;
-    $("agent-news").textContent = links.edit ? "Paste this into your agent and add what you want. It works at once if the agent can run commands, and otherwise once Scrawl is added to it as below." : "You can only view this board, so an agent can look at it for you, but not draw.";
+    $("agent-news").textContent = links.edit ? "Paste this into your agent and add what you want. It works at once if the agent can run commands, and otherwise once Blooddraw is added to it as below." : "You can only view this board, so an agent can look at it for you, but not draw.";
     $("agent-message").value = links.edit
-      ? `Let's draw together on this Scrawl whiteboard: ${link}\n\nRead ${location.origin}/agents.md first. It says how to read the board, draw on it and look at it, with MCP or with plain HTTP requests.\n\nWhat I want: `
-      : `Look at this Scrawl whiteboard: ${link}\n\nRead ${location.origin}/agents.md first. It says how to read the board and look at it, with MCP or with plain HTTP requests. This link is only for viewing.\n\nWhat I want to know: `;
+      ? `Let's draw together on this Blooddraw whiteboard: ${link}\n\nRead ${location.origin}/agents.md first. It says how to read the board, draw on it and look at it, with MCP or with plain HTTP requests.\n\nWhat I want: `
+      : `Look at this Blooddraw whiteboard: ${link}\n\nRead ${location.origin}/agents.md first. It says how to read the board and look at it, with MCP or with plain HTTP requests. This link is only for viewing.\n\nWhat I want to know: `;
   }
   async function openAgent() {
     const b = now;

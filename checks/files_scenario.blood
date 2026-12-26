@@ -46,14 +46,14 @@ pub fn files(mut p: Page) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broke
     let saved = read<Saved>(text)?
     p.ok("save file", saved.elements.len() == 7 && saved.kind == "excalidraw")
     let name = p.get<str>("D.name")?
-    p.ok("file name", name == "New drawing.scrawl")
-    save("checks/out/saved.scrawl", std.bytes.of_str(text))?
+    p.ok("file name", name == "New drawing.blooddraw")
+    save("checks/out/saved.blooddraw", std.bytes.of_str(text))?
     // Where the browser asks for a place.
     p.run("window.showSaveFilePicker=async o=>{window.O=o;throw new DOMException('','AbortError')}")?
     p.chord("s", CTRL)?
     p.calm()?
     let place = p.get<str>("O.suggestedName+' '+JSON.stringify(O.types[0].accept)")?
-    p.ok("asks for a place", place == r#"New drawing.scrawl {"application/json":[".scrawl"]}"#)
+    p.ok("asks for a place", place == r#"New drawing.blooddraw {"application/json":[".blooddraw"]}"#)
     p.run("window.showSaveFilePicker=undefined")?
 
     p.chord("E", CTRL | SHIFT)?

@@ -1,5 +1,5 @@
 /// Files, in the format of Excalidraw, so that drawings can go back and forth.
-namespace scrawl
+namespace blooddraw
 
 const KINDS: [str; 9] = ["rectangle", "diamond", "ellipse", "arrow", "line", "freedraw", "text", "image", "frame"]
 const FILLS: [str; 4] = ["hachure", "cross-hatch", "solid", "zigzag"]
@@ -32,7 +32,7 @@ pub fn World.save(mut w: World, only: bool, files: str) -> str {
     out.field_str("type", if only { "excalidraw/clipboard" } else { "excalidraw" })
     if !only {
         out.field_u64("version", 2)
-        out.field_str("source", "scrawl")
+        out.field_str("source", "blooddraw")
     }
     out.key("elements")
     out.begin_array()

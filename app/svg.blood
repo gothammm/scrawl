@@ -1,5 +1,5 @@
 /// The drawing as an SVG file, from the same orders that the page follows.
-namespace scrawl
+namespace blooddraw
 
 priv fn put(mut out: std.bytes.Bytes, x: f64) {
     // Two digits behind the point are plenty.
@@ -112,7 +112,7 @@ priv fn World.put_ink(mut w: World, mut out: std.bytes.Bytes, words: [u32], mut 
             let x = num(words, at)
             let y = num(words, at + 1)
             // The page puts the picture itself in place of its number.
-            out.push_str("<image href=\"scrawl-image:${words[at + 5]}\" x=\"")
+            out.push_str("<image href=\"blooddraw-image:${words[at + 5]}\" x=\"")
             put(mut out, x)
             out.push_str("\" y=\"")
             put(mut out, y)

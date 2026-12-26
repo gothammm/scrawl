@@ -3,7 +3,7 @@
 /// While only the window moves, most of the picture is there already. It is shifted, and only the strips that came into
 /// sight are drawn. While someone zooms, a copy of the last sharp picture is shown larger or smaller. A moment after the
 /// last move everything is drawn anew, so that what stays on the page is always exact.
-namespace scrawl
+namespace blooddraw
 
 /// Drawings with fewer shapes in sight are always drawn whole: that is quick enough, and sharp all the time.
 const FEW: u64 = 40

@@ -1,5 +1,5 @@
 /// Writing words in the drawing.
-namespace scrawl
+namespace blooddraw
 
 /// Begins a new text here, or in the shape that is here.
 pub fn World.write_at(mut w: World, x: f64, y: f64) {

@@ -3,15 +3,15 @@ namespace server
 
 pub service Easel {
     /// Takes a message apart. `.None` when it is none.
-    fn sort_out(text: str) -> Option<scrawl.Message> from {}
+    fn sort_out(text: str) -> Option<blooddraw.Message> from {}
     /// Reads what somebody with a board open says about themselves, and leaves out what does not belong there.
     fn sort_here(text: str, edit: bool) -> Option<str> from {}
     /// What is on a board, in words for an agent.
     fn tell(whole: str) -> str from {}
     /// Draws on a board what an agent asks for, or lays out what is there. `block` is a block of ids of its own.
-    fn draw(whole: str, block: u32, request: str, arrange: bool) -> scrawl.Drawn from {}
+    fn draw(whole: str, block: u32, request: str, arrange: bool) -> blooddraw.Drawn from {}
     /// The board as a PNG, or the part of it that is asked for.
-    fn look(whole: str, part: Option<scrawl.Area>, most: f64, dark: bool) -> Vec<u8> from {} fails { bl.Fail }
+    fn look(whole: str, part: Option<blooddraw.Area>, most: f64, dark: bool) -> Vec<u8> from {} fails { bl.Fail }
     /// The board as an SVG file, with its fonts, or as a drawing that can be edited. `pictures` has those on it, by name.
     fn write(whole: str, svg: bool, pictures: Map<str, str>, dark: bool) -> str from {}
 }
@@ -20,9 +20,9 @@ pub service Easel {
 /// `fonts` is the folder with the letters.
 pub layer Easel.One(fonts: str): Easel needs { std.sys.Fs, std.sys.Clock } {
     let letters: Fonts = read_fonts(fonts)
-    let world: std.sync.Mutex<Vec<scrawl.World>> = new_world(letters)
+    let world: std.sync.Mutex<Vec<blooddraw.World>> = new_world(letters)
 
-    fn sort_out(text: str) -> Option<scrawl.Message> { world.with() { mut w => w[0].sort_out(text) } }
+    fn sort_out(text: str) -> Option<blooddraw.Message> { world.with() { mut w => w[0].sort_out(text) } }
     fn sort_here(text: str, edit: bool) -> Option<str> {
         let out: Option<str> = .None
         world.with() { mut w => out = w[0].sort_here(text, edit) }
@@ -33,8 +33,8 @@ pub layer Easel.One(fonts: str): Easel needs { std.sys.Fs, std.sys.Clock } {
         world.with() { mut w => out = tell_board(mut w[0], whole) }
         out
     }
-    fn draw(whole: str, block: u32, request: str, arrange: bool) -> scrawl.Drawn { world.with() { mut w => draw_board(mut w[0], whole, block, request, arrange) } }
-    fn look(whole: str, part: Option<scrawl.Area>, most: f64, dark: bool) -> Vec<u8> fails { bl.Fail } {
+    fn draw(whole: str, block: u32, request: str, arrange: bool) -> blooddraw.Drawn { world.with() { mut w => draw_board(mut w[0], whole, block, request, arrange) } }
+    fn look(whole: str, part: Option<blooddraw.Area>, most: f64, dark: bool) -> Vec<u8> fails { bl.Fail } {
         let r: Result<Vec<u8>, bl.Fail> = world.with() { mut w => try look_at(mut w[0], letters, whole, part, most, dark) }
         r?
     }
@@ -45,32 +45,32 @@ pub layer Easel.One(fonts: str): Easel needs { std.sys.Fs, std.sys.Clock } {
     }
 }
 
-priv fn tell_board(mut w: scrawl.World, whole: str) -> str from {} { if w.open_board(whole, 1) { w.tell() } else { "{}" } }
+priv fn tell_board(mut w: blooddraw.World, whole: str) -> str from {} { if w.open_board(whole, 1) { w.tell() } else { "{}" } }
 
-priv fn draw_board(mut w: scrawl.World, whole: str, block: u32, request: str, arrange: bool) -> scrawl.Drawn {
-    if !w.open_board(whole, block) { return scrawl.Drawn { messages: [], report: "", wrong: ["the board could not be read"] } }
+priv fn draw_board(mut w: blooddraw.World, whole: str, block: u32, request: str, arrange: bool) -> blooddraw.Drawn {
+    if !w.open_board(whole, block) { return blooddraw.Drawn { messages: [], report: "", wrong: ["the board could not be read"] } }
     if arrange { w.arrange_asked(request) } else { w.draw_asked(request) }
 }
 
-priv fn look_at(mut w: scrawl.World, fonts: Fonts, whole: str, part: Option<scrawl.Area>, most: f64, dark: bool) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
+priv fn look_at(mut w: blooddraw.World, fonts: Fonts, whole: str, part: Option<blooddraw.Area>, most: f64, dark: bool) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
     if !w.open_board(whole, 1) { fail .Internal }
     paint(mut w, fonts, Wish { part, most, dark })?
 }
 
-priv fn write_board(mut w: scrawl.World, fonts: str, whole: str, svg: bool, pictures: Map<str, str>, dark: bool) -> str needs { std.sys.Fs } {
+priv fn write_board(mut w: blooddraw.World, fonts: str, whole: str, svg: bool, pictures: Map<str, str>, dark: bool) -> str needs { std.sys.Fs } {
     if !w.open_board(whole, 1) { return "" }
     if svg { svg_file(mut w, fonts, pictures, dark) } else { w.save(false, files_json(pictures)) }
 }
 
 @cold
-priv fn new_world(fonts: Fonts) -> std.sync.Mutex<Vec<scrawl.World>> {
-    let one: Vec<scrawl.World> = Vec.with_capacity<scrawl.World>(1)
-    one.push(scrawl.World {})
+priv fn new_world(fonts: Fonts) -> std.sync.Mutex<Vec<blooddraw.World>> {
+    let one: Vec<blooddraw.World> = Vec.with_capacity<blooddraw.World>(1)
+    one.push(blooddraw.World {})
     prepare(mut one[0], fonts)
     std.sync.Mutex.new(move one)
 }
 
-priv fn prepare(mut w: scrawl.World, fonts: Fonts) {
+priv fn prepare(mut w: blooddraw.World, fonts: Fonts) {
     w.begin(1)
     fonts.teach(mut w)
 }

@@ -1,4 +1,4 @@
-namespace scrawl
+namespace blooddraw
 
 /// Lets one see what the other has to say. Gives the message.
 priv fn meet(mut a: World, mut b: World, now: f64) -> str {

@@ -1,6 +1,6 @@
 /// Ways for arrows around the shapes that are between their ends. Only layouts use them: whoever draws an arrow by hand
 /// has seen what it crosses.
-namespace scrawl
+namespace blooddraw
 
 /// How far a way keeps from shapes, and the least that it may.
 const CLEAR: f64 = 28.0

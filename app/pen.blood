@@ -1,5 +1,5 @@
 /// Lines of a pen that gets thinner when it is quick or pressed lightly.
-namespace scrawl
+namespace blooddraw
 
 /// The next point of a stroke: a little behind the hand, so that it does not shake, and with the pressure
 /// that its speed tells when the device cannot feel it.

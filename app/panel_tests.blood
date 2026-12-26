@@ -1,5 +1,5 @@
 /// What the page is told, and the calls that it makes.
-namespace scrawl
+namespace blooddraw
 
 @derive(std.Json)
 struct Shown { show: Vec<str>, on: Vec<str>, off: Vec<str>, values: Map<str, str>, count: u64, chosen: u64, full: bool, box: Option<Vec<f64>>, back: str, found: u64, finds: u64 }

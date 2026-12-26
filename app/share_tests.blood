@@ -1,4 +1,4 @@
-namespace scrawl
+namespace blooddraw
 
 // ── A server that only puts messages in order, and people who draw at once ──
 
