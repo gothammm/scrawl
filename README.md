@@ -37,7 +37,7 @@ One request makes a board with a drawing on it. Agents say what connects to what
 `scrawl` draws, exports, opens and shares boards from a terminal, on Macs with Apple silicon and on Linux:
 
 ```sh
-curl -fsSL https://github.com/gothammm/scrawl/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/anything-that-has-blood/blooddraw/releases/latest/download/install.sh | sh
 ```
 
 ```sh

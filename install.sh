@@ -1,14 +1,14 @@
 #!/bin/sh
 # Installs the command-line tool of Scrawl, or a newer version of it:
 #
-#   curl -fsSL https://github.com/gothammm/scrawl/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/anything-that-has-blood/blooddraw/releases/latest/download/install.sh | sh
 #
 # It goes into ~/.scrawl/app, with a link to it in ~/.local/bin. To take it away, delete both.
 set -eu
 
 # All of it is read before any of it runs.
 main() {
-  from=${SCRAWL_FROM:-https://github.com/gothammm/scrawl/releases/latest/download}
+  from=${SCRAWL_FROM:-https://github.com/anything-that-has-blood/blooddraw/releases/latest/download}
   case "$(uname -s) $(uname -m)" in
     "Darwin arm64") name=scrawl-mac-arm64 ;;
     "Linux x86_64") name=scrawl-linux-x64 ;;

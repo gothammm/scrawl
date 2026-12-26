@@ -51,7 +51,7 @@ jobs:
 
   # Only main can open the environment that holds the token, and the token is only good for this one app.
   deploy:
-    if: github.repository == 'gothammm/scrawl' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.repository == 'anything-that-has-blood/blooddraw' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 20

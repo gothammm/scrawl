@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")"
 version=${1:?Which version?}
-repo=gothammm/scrawl
+repo=anything-that-has-blood/blooddraw
 grep -q "VERSION: str = \"$version\"" cli/words.blood || { echo "cli/words.blood has another version" >&2; exit 1; }
 test -z "$(git status --porcelain)" || { echo "There are changes that are not committed" >&2; exit 1; }
 git fetch -q origin main
