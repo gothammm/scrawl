@@ -54,6 +54,7 @@ jobs:
           mkdir -p out/blooddraw
           blood --db .blood/cli build tool.main --release --target ${{ matrix.target }} -o out/blooddraw/blooddraw
           cp -R site LICENSE out/blooddraw/
+          find out/blooddraw/site -name '*.gz' -delete
           tar -C out -czf blooddraw-${{ matrix.name }}.tar.gz blooddraw
 
       - name: Try it on another Linux
