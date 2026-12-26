@@ -1,0 +1,26 @@
+/// What someone gets who has to wait: the reason in plain words, and when it goes on.
+namespace server
+
+@derive(std.Json)
+priv struct Reason { error: str, message: str }
+
+/// For the page and for programs. `status` is 429 when it is about this visitor, and 503 when it is about everybody.
+pub fn refusal(status: u16, wait: Wait) -> bl.Resp {
+    bl.Resp.json(status, Reason { error: if status == 429 { "too_many_requests" } else { "service_unavailable" }, message: wait.text.clone() })
+        .with_header("retry-after", "${wait.seconds}")
+        .with_header("cache-control", "no-store")
+}
+
+/// The same for whoever opens the site: a small page, because the real one cannot be loaded. The texts are all our own.
+pub fn refusal_to(req: bl.Req, status: u16, wait: Wait) -> bl.Resp {
+    if !(req.header("accept") ?? "").contains("text/html") { return refusal(status, wait) }
+    bl.Resp.html(status, PAGE.replace("REASON", wait.text))
+        .with_header("retry-after", "${wait.seconds}")
+        .with_header("cache-control", "no-store")
+        .with_header("content-security-policy", POLICY)
+}
+
+const PAGE: str = r##"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Blooddraw is resting</title>
+<style>:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;font:17px/1.5 system-ui,sans-serif;background:#fff;color:#1a1918}main{max-width:26em;padding:24px;text-align:center}svg{width:72px}h1{font-size:24px;margin:16px 0 8px}p{margin:0 0 20px}a{color:#b8122c}@media(prefers-color-scheme:dark){body{background:#201f1e;color:#f1f0ef}a{color:#ff98a4}}</style>
+<main><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#b8122c"/><path d="M10 45C15 27 23 14 28 17c5 3-9 27-3 29 6 1 12-24 18-21 5 2-7 20-2 21 4 1 9-5 13-12" fill="none" stroke="#fff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<h1>Blooddraw is resting</h1><p>REASON</p><p>Shared boards are safe, and so are the drawings in your browser.</p><p><a href="">Try again</a></p></main></html>"##

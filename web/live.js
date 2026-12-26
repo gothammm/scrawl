@@ -19,8 +19,13 @@ const PATIENCE = 60000;
 export const secretIn = (address) => OLD_LINK.exec(address.hash)?.[1] ?? LINK.exec(address.pathname)?.[1];
 export const pathOf = (secret) => (secret ? `/b/${secret}` : "/");
 
-/// The server's answer when it is a no.
-class Refused extends Error { constructor(status) { super(`refused: ${status}`); this.status = status; } }
+/// The server's answer when it is a no. `why` is the reason in words when somebody has to wait, and `wait` how long.
+class Refused extends Error { constructor(status, why, wait) { super(`refused: ${status}`); Object.assign(this, { status, why, wait }); } }
+async function refusal(answer) {
+  const { message } = await answer.json().catch(() => ({}));
+  return new Refused(answer.status, message, Math.min(60, Number(answer.headers.get("retry-after")) || 5) * 1000);
+}
+const mustWait = (e) => e.status === 429 || e.status === 503;
 
 export function buildLive(app) {
   const { tool, ui } = app;
@@ -30,7 +35,7 @@ export function buildLive(app) {
   async function ask(secret, method, path, { body, type, signal } = {}) {
     const headers = { authorization: `Bearer ${secret}`, ...(type && { "content-type": type }) };
     const answer = await fetch(`/api/board${path}`, { method, headers, body, signal, cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" });
-    if (!answer.ok) throw new Refused(answer.status);
+    if (!answer.ok) throw await refusal(answer);
     return answer;
   }
   // ── Who is here ──
@@ -142,11 +147,13 @@ export function buildLive(app) {
     while (b === now) {
       b.line = new AbortController();
       Object.assign(b, { ready: false, seq: -1, inbox: [], again: false });
+      let rest = 0;
       try { await connect(b); } catch (e) {
         if (b !== now) return;
         // A board that this link does not open, or not any more.
         if (e.status === 404) return over(b);
         if (e.status === 409 && !b.full) { b.full = true; ui.note("This board is full: 30 people have it open. It opens for you when somebody leaves.", 15000); }
+        if (mustWait(e)) { tell(b, e); rest = e.wait; }
       }
       b.line.abort(); clearTimeout(b.later);
       // Its links are being changed from here.
@@ -157,8 +164,15 @@ export function buildLive(app) {
       app.state();
       if (b.again && !b.tries) { b.tries = 1; continue; }
       b.tries = lasted ? 1 : b.tries + 1;
-      await pause(b, Math.min(30000, 500 * 2 ** b.tries) * (0.7 + Math.random() * 0.6));
+      await pause(b, Math.max(rest, Math.min(30000, 500 * 2 ** b.tries)) * (0.7 + Math.random() * 0.6));
     }
+  }
+  /// Says why nothing goes on, once for each reason, and not at every try.
+  function tell(b, e, more = "") {
+    const reason = e.why?.replace(/\d+/g, "");
+    if (!reason || (b.told === reason && Date.now() - b.toldAt < 600000)) return;
+    Object.assign(b, { told: reason, toldAt: Date.now() });
+    ui.note(e.why + more, 15000);
   }
   /// Listens first and then asks for the whole board, so that nothing is missed in between.
   async function connect(b) {
@@ -254,7 +268,17 @@ export function buildLive(app) {
         for (let text; b === now && b.ready && line === b.line && (text = tool.shareOut());) {
           watch = patience();
           await sendImages(b, nameOf(text), line.signal);
-          await ask(secret, "POST", "/changes", { body: text, type: JSON_TYPE, signal: line.signal });
+          for (;;) {
+            try { await ask(secret, "POST", "/changes", { body: text, type: JSON_TYPE, signal: line.signal }); break; } catch (e) {
+              // The server took nothing of it, so the same goes again when it can.
+              if (!mustWait(e) || b !== now || line !== b.line) throw e;
+              clearTimeout(watch);
+              tell(b, e, " Your changes are kept, and sent then.");
+              await pause(b, e.wait);
+              if (b !== now || line !== b.line || !b.ready) throw e;
+              watch = patience();
+            }
+          }
           clearTimeout(watch);
           b.tries = 0;
           await pause(b, 120);
@@ -338,30 +362,30 @@ export function buildLive(app) {
   }
 
   // ── Opening a link ──
-  /// Opens the board that a link is for. Gives 0 when it did, and otherwise what the server said, or 1 without a connection.
+  /// Opens the board that a link is for. Gives nothing when it did, and otherwise what went wrong.
   async function openLink(secret) {
     const kept = (await store.list("drawings").catch(() => [])).find((d) => d.secret === secret);
-    if (kept) { if (kept.id !== app.current.id) await app.open(kept); return 0; }
+    if (kept) { if (kept.id !== app.current.id) await app.open(kept); return null; }
     try { await ask(secret, "GET", "/links"); } catch (e) {
       // Whoever may only look is not told the links.
-      if (e.status !== 403) return e.status || 1;
+      if (e.status !== 403) return e;
     }
     await app.openBoard(secret);
-    return 0;
+    return null;
   }
   /// Tells why a link did not open, and tries again if that can help.
-  async function explain(secret, status) {
-    while (status) {
-      if (status === 404) { await ui.ask({ title: "This link does not open a board", text: "Sharing was stopped, or the board has new links. Ask whoever sent it to you for the current one.", yes: "OK", only: true }); return; }
-      const text = status === 1 ? "The board could not be loaded. Check your connection and try again." : "The server is busy at the moment. Try again in a while.";
-      if (!await ui.ask({ title: status === 1 ? "No connection" : "The board did not open", text, yes: "Try again" })) return;
-      status = await openLink(secret);
+  async function explain(secret, wrong) {
+    while (wrong) {
+      if (wrong.status === 404) { await ui.ask({ title: "This link does not open a board", text: "Sharing was stopped, or the board has new links. Ask whoever sent it to you for the current one.", yes: "OK", only: true }); return; }
+      const text = !wrong.status ? "The board could not be loaded. Check your connection and try again." : wrong.why ?? "The server is busy at the moment. Try again in a while.";
+      if (!await ui.ask({ title: !wrong.status ? "No connection" : "The board did not open", text, yes: "Try again" })) return;
+      wrong = await openLink(secret);
     }
   }
 
   // ── The dialog ──
   const linkTo = (secret) => location.origin + pathOf(secret);
-  const failed = (e) => ui.note(e.status === 429 ? "That is too much at once. Try again in a while." : e.status ? "The server cannot do that right now" : "No connection");
+  const failed = (e) => e.why ? ui.note(e.why, 15000) : ui.note(e.status === 429 ? "That is too much at once. Try again in a while." : e.status ? "The server cannot do that right now" : "No connection");
   /// Does something that takes a moment, and says so on the button.
   const guard = (busy, work) => async (e) => {
     const button = e.currentTarget, was = button.textContent;
@@ -397,7 +421,7 @@ export function buildLive(app) {
   async function begin() {
     const c = app.current, first = tool.freeBlock();
     const answer = await fetch("/api/boards", { method: "POST", headers: { "content-type": JSON_TYPE }, body: JSON.stringify({ name: c.name, first }), credentials: "omit" });
-    if (!answer.ok) throw new Refused(answer.status);
+    if (!answer.ok) throw await refusal(answer);
     const links = await answer.json();
     if (c !== app.current) return null;
     c.secret = links.edit;

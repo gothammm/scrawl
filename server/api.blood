@@ -46,6 +46,8 @@ priv struct LinksText { edit: str, view: str }
 @derive(std.Json)
 priv struct Number { n: u64 }
 
+priv fn busy_board() -> Wait { Wait { text: "This board changes too fast at the moment. It goes on in a few seconds.", seconds: 3 } }
+
 priv fn secret_of(req: bl.Req) -> str {
     let line = req.header("authorization") ?? ""
     if line.starts_with("Bearer ") { line[7..].clone() } else { "" }
@@ -66,7 +68,7 @@ priv fn answer_api(req: bl.Req, who: str) -> bl.Resp needs { Boards, Gate, bl.Li
         if req.method != "POST" { fail .MethodNotAllowed("POST") }
         need_json(req)?
         let want = req.json<NewBoard>()?
-        if !Gate.may_create(who) { fail .TooManyRequests }
+        if !Gate.may_create(who) { return refusal(429, Gate.why_no_board(who)) }
         let links = Boards.create(want.name, want.first)?
         return bl.Resp.json(201, LinksText { edit: links.edit, view: links.view })
     }
@@ -93,18 +95,24 @@ priv fn answer_api(req: bl.Req, who: str) -> bl.Resp needs { Boards, Gate, bl.Li
         ("GET", "/api/board/events") => {
             let own = "visitor $who"
             if bl.Live.listeners(pass.topic) >= MOST_LISTENERS { fail .Conflict }
-            if bl.Live.listeners(own) >= MOST_OWN { fail .TooManyRequests }
-            if bl.Live.listeners(EVERYBODY) >= MOST_OPEN { fail .ServiceUnavailable }
+            if bl.Live.listeners(own) >= MOST_OWN { return refusal(429, Wait { text: "$MOST_OWN shared boards are open from your internet connection, which is the most for one. This one opens when another is closed.", seconds: 30 }) }
+            if bl.Live.listeners(EVERYBODY) >= MOST_OPEN { return refusal(503, Wait { text: "All $MOST_OPEN places on shared boards are taken at the moment. This board opens when somebody leaves.", seconds: 30 }) }
             bl.Resp.live(pass.topic).counted_in(own).counted_in(EVERYBODY)
         }
-        ("POST", "/api/board/changes") => if !Gate.may_stir("draw", pass.board) { fail .TooManyRequests } else { bl.Resp.json(200, Number { n: Boards.change(pass, req.body)? }) }
+        ("POST", "/api/board/changes") => {
+            if !Gate.may_show(who) { return refusal(429, Gate.why(who)) }
+            if !Gate.may_stir("draw", pass.board) { return refusal(429, busy_board()) }
+            let n = Boards.change(pass, req.body)?
+            // It goes to everybody, and that is traffic too.
+            Gate.passed_on(who, (req.body.len() + 60) * bl.Live.listeners(pass.topic))
+            bl.Resp.json(200, Number { n })
+        }
         ("POST", "/api/board/here") => {
             if req.body.len() > MOST_HERE { fail .PayloadTooLarge }
             need_json(req)?
-            if !Gate.may_stir("point", pass.board) { fail .TooManyRequests }
+            if !Gate.may_stir("point", pass.board) { return refusal(429, busy_board()) }
             let long = Boards.here(pass, req.body)?
-            // It goes to everybody, and that is traffic too.
-            Gate.sent(who, (long + 60) * bl.Live.listeners(pass.topic), 0)
+            Gate.passed_on(who, (long + 60) * bl.Live.listeners(pass.topic))
             bl.Resp.empty(204)
         }
         ("POST", "/api/board/block") => bl.Resp.json(200, Number { n: Boards.block(pass)?.to_u64() })

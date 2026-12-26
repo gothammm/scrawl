@@ -434,15 +434,15 @@ async function start(tool) {
   addEventListener("popstate", async () => {
     const secret = secretIn(location), id = history.state?.id;
     travelling = true;
-    let status = 0;
+    let wrong = null;
     try {
-      if (secret) status = await app.live.openLink(secret);
+      if (secret) wrong = await app.live.openLink(secret);
       else if (id && id !== app.current.id) { const drawing = await store.get("drawings", id); if (drawing) await app.open(drawing); }
     } finally {
       // Whatever came of it, the address tells what is open.
       app.address(); travelling = false;
     }
-    app.live.explain(secret, status);
+    app.live.explain(secret, wrong);
   });
   function showName() {
     const { name } = app.current;
@@ -617,10 +617,10 @@ async function start(tool) {
   const last = history.state?.id ?? store.choices.read("last", null);
   let first = null;
   try { first = last && await store.get("drawings", last); } catch { app.ui.note("This browser does not let Blooddraw keep drawings"); }
-  const secret = secretIn(location), status = secret ? await app.live.openLink(secret) : 0;
+  const secret = secretIn(location), wrong = secret ? await app.live.openLink(secret) : null;
   if (!app.current.id) await show(first || empty());
   travelling = false;
-  app.live.explain(secret, status);
+  app.live.explain(secret, wrong);
   window.launchQueue?.setConsumer?.(async (e) => { if (e.files[0]) app.files.openFile(await e.files[0].getFile()); });
   navigator.storage?.persist?.().catch(() => {});
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("/sw.js").catch(() => {});

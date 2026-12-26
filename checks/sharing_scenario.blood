@@ -24,7 +24,7 @@ pub fn start_server(port: u64, data: str) -> std.sys.IoChild needs { Room } fail
 }
 
 /// A browser window that shares nothing with the others, such as what is kept on the device.
-priv fn Page.someone_else(p: Page, url: str) -> Page needs { Web, std.sys.Env } fails { Broken } {
+pub fn Page.someone_else(p: Page, url: str) -> Page needs { Web, std.sys.Env } fails { Broken } {
     let until = p.line.until
     let made = p.chrome.tell("Target.createBrowserContext", "{}", until)?
     let c = std.json.Doc.parse(made) ?? fail Broken { why: "no other profile" }
@@ -40,7 +40,7 @@ priv fn Page.someone_else(p: Page, url: str) -> Page needs { Web, std.sys.Env } 
     other
 }
 
-priv fn Page.leave(move p: Page) needs { Web } {
+pub fn Page.leave(move p: Page) needs { Web } {
     let Page { line, .. } = move p
     line.close()
 }
@@ -57,12 +57,12 @@ pub fn Page.until(mut p: Page, name: str, code: str) needs { Web, std.sys.Stdio 
     p.ok(name, good)
 }
 
-priv fn Page.state_is(mut p: Page, who: str, state: str) needs { Web, std.sys.Stdio } fails { Broken } {
+pub fn Page.state_is(mut p: Page, who: str, state: str) needs { Web, std.sys.Stdio } fails { Broken } {
     p.until("$who: $state", "document.getElementById('state').textContent===${quote(state)}")?
 }
 
 /// Waits until this many shapes are kept here.
-priv fn Page.has(mut p: Page, name: str, n: u64) needs { Web, std.sys.Stdio } fails { Broken } {
+pub fn Page.has(mut p: Page, name: str, n: u64) needs { Web, std.sys.Stdio } fails { Broken } {
     let got: u64 = 0
     let end = std.sys.Clock.now() + PATIENCE * 1_000_000
     loop {

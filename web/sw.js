@@ -19,7 +19,13 @@ addEventListener("fetch", (e) => {
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/mcp") || ["/agents.md", "/llms.txt"].includes(url.pathname)) return;
   if (e.request.mode === "navigate") {
     // The newest page when there is a connection, and the kept one when there is none.
-    e.respondWith(fetch(e.request).catch(() => caches.match("./", { ignoreSearch: true })));
+    // The same when the server has to rest: drawing goes on without it.
+    e.respondWith((async () => {
+      const kept = () => caches.match("./", { ignoreSearch: true });
+      let answer;
+      try { answer = await fetch(e.request); } catch { return (await kept()) ?? Response.error(); }
+      return [429, 503].includes(answer.status) ? (await kept()) ?? answer : answer;
+    })());
     return;
   }
   e.respondWith((async () => {

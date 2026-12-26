@@ -17,8 +17,9 @@ pub layer App(site: str): bl.Web needs { std.sys.Fs, bl.Log, std.sys.Random, std
         let who = visitor_of(req)
         // Whoever asks too much is turned away before any work is done, and without a line in the log.
         if req.path != "/health" && !(if req.path == HERE { Gate.may_show(who) } else { Gate.may_ask(who) }) {
-            Gate.sent(who, 200, 0)
-            return bl.Resp.text(429, "Too much at once. Try again in a moment.").with_header("retry-after", "5")
+            let no = refusal_to(req, 429, Gate.why(who))
+            Gate.sent(who, no.body.len() + 300, 0)
+            return no
         }
         let begin = std.sys.Clock.now()
         let resp = if req.path == HERE { bl.secure_headers(req) { req => bl.recover(try answer(req, who, site)) } } else { bl.trace(req) { req =>
@@ -45,7 +46,7 @@ priv fn loggable(path: str) -> str {
 
 priv fn answer(req: bl.Req, who: str, site: str) -> bl.Resp needs { std.sys.Fs, Boards, Gate, Easel, bl.Live } fails { bl.Fail } {
     if req.path == "/health" { return bl.Resp.text(200, "ok") }
-    if !Gate.is_open() { fail .ServiceUnavailable }
+    if !Gate.is_open() { return refusal_to(req, 503, Gate.why(who)) }
     if req.path == "/api/build" { return bl.Resp.text(200, build_of(site)).with_header("cache-control", "no-store") }
     if req.path.starts_with("/api/") { return api(req, who)? }
     if wants_guide(req) { return guide(req) }
@@ -54,13 +55,25 @@ priv fn answer(req: bl.Req, who: str, site: str) -> bl.Resp needs { std.sys.Fs, 
     if req.path.starts_with("/b/") && req.path[3..].contains("/") { return download(req)? }
     // The link of a board opens the page, which then asks for the board.
     let board = req.path.starts_with("/b/")
-    let resp = bl.serve_file(site, if board { "index.html" } else { req.path[1..] }, req)?
+    let resp = serve(site, if board || req.path == "/" { "index.html" } else { req.path[1..] }, req)?
     if board { resp = resp.with_header("x-robots-tag", "noindex") }
     resp
         // The browser asks each time, and gets a 304 for what it has.
         .with_header("cache-control", "no-cache")
         .with_header("content-security-policy", POLICY)
         .with_header("strict-transport-security", "max-age=31536000")
+}
+
+/// Sends the packed copy of a file that ./build.sh made, when there is one. Fly.io would pack it too, but then the gate
+/// would count the full size.
+priv fn serve(site: str, name: str, req: bl.Req) -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
+    let packed = (req.header("accept-encoding") ?? "").contains("gzip") && req.header("range").is_none()
+    if packed {
+        if (try bl.serve_file(site, "$name.gz", req)) is .Ok(resp) {
+            return resp.with_header("content-type", bl.content_type(name)).with_header("content-encoding", "gzip").with_header("vary", "accept-encoding")
+        }
+    }
+    bl.serve_file(site, name, req)?.with_header("vary", "accept-encoding")
 }
 
 /// Which build of the page is served. A page that was opened before asks for this, to know when it is out of date.
@@ -147,9 +160,38 @@ test "who asks too much is turned away, and others are not" {
         let one = bl.Req.get("/").with_header("fly-client-ip", "1.2.3.4")
         for _ in 0..900 { assert bl.Web.respond(one.clone()).status == 200 }
         let no = bl.Web.respond(one)
-        assert no.status == 429 && (no.header("retry-after") ?? "") == "5"
+        assert no.status == 429 && (no.header("retry-after") ?? "") == "5" && no.body.contains("\"message\":\"That was too much at once")
+        // Whoever opens the site gets a page to read, and programs get JSON.
+        let page = bl.Web.respond(bl.Req.get("/").with_header("fly-client-ip", "1.2.3.4").with_header("accept", "text/html,*/*"))
+        assert page.status == 429 && page.body.contains("<h1>Blooddraw is resting</h1><p>That was too much at once")
         assert bl.Web.respond(bl.Req.get("/health").with_header("fly-client-ip", "1.2.3.4")).status == 200
         assert bl.Web.respond(bl.Req.get("/").with_header("fly-client-ip", "1.2.3.5")).status == 200
+    }
+}
+
+test "everybody is told when the day is used up" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Disk("data"), App(SITE) } {
+        Gate.sent("somebody", DAY_BYTES, 0)
+        let no = bl.Web.respond(bl.Req.get("/api/board"))
+        assert no.status == 503 && no.body.contains("midnight UTC") && no.header("retry-after").is_some()
+        assert bl.Web.respond(bl.Req.get("/").with_header("accept", "text/html")).body.contains("<h1>Blooddraw is resting</h1>")
+        assert bl.Web.respond(bl.Req.get("/health")).status == 200
+    }
+}
+
+test "a packed file is sent to whoever can unpack it" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+        std.sys.Fs.make_dir_all(SITE)?
+        std.sys.write_text("site/page.js", "long")?
+        std.sys.write_text("site/page.js.gz", "short")?
+        std.sys.write_text("site/other.js", "other")?
+        let can = bl.Req.get("/page.js").with_header("accept-encoding", "gzip, br")
+        let small = bl.Web.respond(can.clone())
+        assert small.body == "short" && (small.header("content-encoding") ?? "") == "gzip" && (small.header("content-type") ?? "").starts_with("text/javascript")
+        assert bl.Web.respond(can.clone().with_header("if-none-match", small.header("etag") ?? "")).status == 304
+        assert bl.Web.respond(can.with_header("range", "bytes=0-1")).header("content-encoding").is_none()
+        assert bl.Web.respond(bl.Req.get("/page.js")).body == "long"
+        assert bl.Web.respond(bl.Req.get("/other.js").with_header("accept-encoding", "gzip")).body == "other"
     }
 }
 

@@ -11,3 +11,5 @@ id=$(find site -type f | sort | xargs cat | shasum -a 256 | cut -c1-10)
 for file in site/*.js site/index.html; do
   sed -E "s/([a-z-]+\.(wasm|js|css|svg))\"/\1?v=$id\"/g; s/BUILD_ID/$id/g" "$file" > site/new && mv site/new "$file"
 done
+# Packed copies for the server to send. Any other web server can leave them alone.
+find site -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.css' -o -name '*.svg' -o -name '*.html' -o -name '*.webmanifest' \) -exec gzip -9nk {} +

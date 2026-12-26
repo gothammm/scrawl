@@ -15,6 +15,7 @@ mkdir -p "$out/blooddraw"
 ./build.sh
 blood --db .blood/cli build tool.main --release -o "$out/blooddraw/blooddraw"
 cp -R site LICENSE "$out/blooddraw/"
+find "$out/blooddraw/site" -name '*.gz' -delete
 COPYFILE_DISABLE=1 tar -C "$out" -czf "$out/blooddraw-mac-arm64.tar.gz" blooddraw
 
 git tag "v$version"

@@ -11,6 +11,14 @@ const DAY_BOARDS: u64 = 1000
 const NOTE_BYTES: u64 = 20_000_000
 /// How many requests a second of work counts as. With this, one visitor gets an eighth of the server's time.
 const SECOND_ASKS: f64 = 480.0
+/// What one visitor may load in a day: this much at once, and as much again bit by bit. Without it, one address could use
+/// up the day for everybody.
+const OWN_BYTES: f64 = 150_000_000.0
+/// The same for what a visitor draws and points, which goes to everybody on the board.
+const OWN_PASSED: f64 = 500_000_000.0
+/// Both again in 86,400 seconds, which is a day.
+const OWN_FILL: f64 = 1736.0
+const PASSED_FILL: f64 = 5787.0
 /// How many visitors are remembered.
 const MOST_KNOWN: u64 = 20_000
 
@@ -19,6 +27,12 @@ const MOST_KNOWN: u64 = 20_000
 priv struct Pail { left: f64, most: f64, per_second: f64 }
 
 priv fn Pail.fill(mut p: Pail, seconds: f64) { p.left = std.f64.min(p.most, p.left + p.per_second * seconds) }
+
+/// How long until there is enough again, in seconds.
+priv fn Pail.wait(p: Pail, need: f64) -> u64 { if p.left >= need { 0 } else { std.f64.ceil((need - p.left) / p.per_second).to_u64() } }
+
+/// Why something does not go now, in words for whoever asked, and after how many seconds it is worth another try.
+pub struct Wait { pub text: str, pub seconds: u64 }
 
 priv struct Visitor {
     seen: u64
@@ -30,6 +44,8 @@ priv struct Visitor {
     stirs: Pail = Pail { left: 400.0, most: 400.0, per_second: 120.0 }
     boards: Pail = Pail { left: 30.0, most: 30.0, per_second: 0.01 }
     bytes: Pail = Pail { left: 80_000_000.0, most: 80_000_000.0, per_second: 500_000.0 }
+    own: Pail = Pail { left: OWN_BYTES, most: OWN_BYTES, per_second: OWN_FILL }
+    passed: Pail = Pail { left: OWN_PASSED, most: OWN_PASSED, per_second: PASSED_FILL }
 }
 
 priv struct Book {
@@ -48,16 +64,22 @@ pub service Gate {
     /// Whether this visitor may ask for something now.
     fn may_ask(who: str) -> bool
     fn may_create(who: str) -> bool
-    /// Whether this visitor may tell others where they point now.
+    /// Whether this visitor may tell others something now: what they draw, or where they point.
     fn may_show(who: str) -> bool
     /// Notes what was sent to a visitor, and how long the server worked on it. That counts as more requests, because
     /// the server does one thing at a time.
     fn sent(who: str, bytes: u64, ns: u64)
+    /// Notes what went to others on a board because of this visitor.
+    fn passed_on(who: str, bytes: u64)
     /// Whether this board may change or be told of pointers now, whoever asks. `what` tells the two apart, so that those
     /// who only point cannot keep others from drawing.
     fn may_stir(what: str, board: str) -> bool
     /// Whether anything is left for this month and this day.
     fn is_open() -> bool
+    /// Why this visitor was told no.
+    fn why(who: str) -> Wait
+    /// Why this visitor may not begin a board.
+    fn why_no_board(who: str) -> Wait
 }
 
 pub layer Gate.Disk(move dir: str): Gate needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
@@ -68,6 +90,9 @@ pub layer Gate.Disk(move dir: str): Gate needs { std.sys.Fs, std.sys.Clock, std.
     fn may_stir(what: str, board: str) -> bool { book.with() { mut b => b.stir("$what $board") } }
     fn may_show(who: str) -> bool { book.with() { mut b => b.show(who) } }
     fn sent(who: str, bytes: u64, ns: u64) { book.with() { mut b => b.count(dir, who, bytes, ns) } }
+    fn passed_on(who: str, bytes: u64) { book.with() { mut b => b.pass_on(dir, who, bytes) } }
+    fn why(who: str) -> Wait { book.with() { mut b => b.why(who) } }
+    fn why_no_board(who: str) -> Wait { book.with() { mut b => b.why_no_board(who) } }
     fn is_open() -> bool { book.with() { mut b => b.is_open() } }
 }
 
@@ -78,6 +103,9 @@ pub layer Gate.Open: Gate {
     fn may_show(_who: str) -> bool { true }
     fn may_stir(_what: str, _board: str) -> bool { true }
     fn sent(_who: str, _bytes: u64, _ns: u64) {}
+    fn passed_on(_who: str, _bytes: u64) {}
+    fn why(_who: str) -> Wait { Wait { text: "", seconds: 5 } }
+    fn why_no_board(_who: str) -> Wait { Wait { text: "", seconds: 5 } }
     fn is_open() -> bool { true }
 }
 
@@ -107,6 +135,8 @@ priv fn Book.visitor(mut b: Book, who: str) -> Visitor needs { std.sys.Clock } {
     v.shows.fill(seconds)
     v.stirs.fill(seconds)
     v.bytes.fill(seconds)
+    v.own.fill(seconds)
+    v.passed.fill(seconds)
     v.seen = now
     v
 }
@@ -120,7 +150,7 @@ priv fn Book.put(mut b: Book, who: str, move v: Visitor) {
 /// Takes this many requests and new boards from what the visitor has left, if there is enough.
 priv fn Book.take(mut b: Book, who: str, asks: f64, boards: f64) -> bool needs { std.sys.Clock } {
     let v = b.visitor(who)
-    let good = v.asks.left >= std.num.max(asks, 1.0) && v.bytes.left > 0.0 && v.boards.left >= boards
+    let good = v.asks.left >= std.num.max(asks, 1.0) && v.bytes.left > 0.0 && v.own.left > 0.0 && v.boards.left >= boards
     if good {
         v.asks.left -= asks
         v.boards.left -= boards
@@ -131,7 +161,7 @@ priv fn Book.take(mut b: Book, who: str, asks: f64, boards: f64) -> bool needs {
 
 priv fn Book.show(mut b: Book, who: str) -> bool needs { std.sys.Clock } {
     let v = b.visitor(who)
-    let good = v.shows.left >= 1.0 && v.bytes.left > 0.0
+    let good = v.shows.left >= 1.0 && v.bytes.left > 0.0 && v.passed.left > 0.0
     if good { v.shows.left -= 1.0 }
     b.put(who, move v)
     good
@@ -155,8 +185,22 @@ priv fn Book.begin(mut b: Book, who: str) -> bool needs { std.sys.Clock } {
 priv fn Book.count(mut b: Book, dir: str, who: str, bytes: u64, ns: u64) needs { std.sys.Fs, std.sys.Clock } {
     let v = b.visitor(who)
     v.bytes.left -= bytes.to_f64()
+    v.own.left -= bytes.to_f64()
     v.asks.left -= ns.to_f64() / 1_000_000_000.0 * SECOND_ASKS
     b.put(who, move v)
+    b.note(dir, bytes)
+}
+
+priv fn Book.pass_on(mut b: Book, dir: str, who: str, bytes: u64) needs { std.sys.Fs, std.sys.Clock } {
+    let v = b.visitor(who)
+    v.bytes.left -= bytes.to_f64()
+    v.passed.left -= bytes.to_f64()
+    b.put(who, move v)
+    b.note(dir, bytes)
+}
+
+/// Adds to what everybody together has loaded.
+priv fn Book.note(mut b: Book, dir: str, bytes: u64) needs { std.sys.Fs, std.sys.Clock } {
     let _ = b.is_open()
     b.bytes += bytes
     b.day_bytes += bytes
@@ -180,6 +224,54 @@ priv fn Book.is_open(mut b: Book) -> bool needs { std.sys.Clock } {
         b.day_boards = 0
     }
     b.bytes < MONTH_BYTES && b.day_bytes < DAY_BYTES
+}
+
+/// How long the whole server rests, when it does.
+priv fn Book.rest(mut b: Book) -> Option<Wait> needs { std.sys.Clock } {
+    if b.is_open() { return .None }
+    let begin = "Blooddraw is free and runs on one small server."
+    if b.bytes < MONTH_BYTES {
+        let seconds = until_midnight()
+        return .Some(Wait { text: "$begin So many people came that today's traffic is used up. It opens again at midnight UTC, ${in_about(seconds)}.", seconds })
+    }
+    let d = std.time.utc(std.sys.Clock.wall()).date
+    // Never too late: whoever comes a few days early is told again.
+    let days = std.num.max(28 - std.num.min(d.day.to_i64(), 28), 0).to_u64()
+    .Some(Wait { text: "$begin So many people came that this month's traffic is used up. It opens again on the first of next month.", seconds: days * 86_400 + until_midnight() })
+}
+
+priv fn Book.why(mut b: Book, who: str) -> Wait needs { std.sys.Clock } {
+    if b.rest() is .Some(w) { return w }
+    let v = b.visitor(who)
+    let own = v.own.wait(1.0)
+    let passed = v.passed.wait(1.0)
+    let quick = std.num.max(std.num.max(v.asks.wait(1.0), v.bytes.wait(1.0)), std.num.max(v.shows.wait(1.0), 5))
+    b.put(who, move v)
+    if own > 0 { return Wait { text: "Your internet connection has loaded as much as one visitor may in a day, so that enough is left for the others. You can go on ${in_about(own)}.", seconds: std.num.max(own, 5) } }
+    if passed > 0 { return Wait { text: "Your internet connection has sent as much to shared boards as one visitor may in a day, so that enough is left for the others. It goes on ${in_about(passed)}.", seconds: std.num.max(passed, 5) } }
+    Wait { text: "That was too much at once for this small server. It goes on ${in_about(quick)}.", seconds: quick }
+}
+
+priv fn Book.why_no_board(mut b: Book, who: str) -> Wait needs { std.sys.Clock } {
+    if b.rest() is .Some(w) { return w }
+    if b.day_boards >= DAY_BOARDS {
+        let seconds = until_midnight()
+        return Wait { text: "All $DAY_BOARDS new shared boards for today are taken. There are new ones at midnight UTC, ${in_about(seconds)}. Boards that are shared already go on.", seconds }
+    }
+    let v = b.visitor(who)
+    let wait = v.boards.wait(1.0)
+    b.put(who, move v)
+    if wait == 0 { return b.why(who) }
+    Wait { text: "Many shared boards were begun from your internet connection in a short time. You can begin the next one ${in_about(wait)}.", seconds: wait }
+}
+
+priv fn until_midnight() -> u64 needs { std.sys.Clock } { ((DAY_NS - std.sys.Clock.wall().ns % DAY_NS) / 1_000_000_000).to_u64() + 1 }
+
+priv fn in_about(seconds: u64) -> str {
+    if seconds <= 20 { "in a few seconds" }
+    else if seconds < 90 { "in about a minute" }
+    else if seconds < 5400 { "in about ${(seconds + 30) / 60} minutes" }
+    else { "in about ${(seconds + 1800) / 3600} hours" }
 }
 
 /// Whose limits count for a request. Fly.io says where it comes from, and does not let visitors say so themselves.
@@ -253,6 +345,41 @@ test "one board does not take the whole server, and pointing does not stop drawi
             assert !Gate.may_stir("point", "b") && Gate.may_stir("draw", "b") && Gate.may_stir("point", "c")
         }
     }
+}
+
+test "one address cannot use up the day for everybody" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+        provide { Gate.Disk("data") } {
+            Gate.sent("a", OWN_BYTES.to_u64(), 0)
+            assert !Gate.may_ask("a") && Gate.may_ask("b") && Gate.is_open()
+            assert Gate.why("a").text.contains("as one visitor may in a day")
+            // What goes to others on a board has a limit of its own.
+            Gate.passed_on("b", OWN_PASSED.to_u64())
+            assert !Gate.may_show("b") && Gate.may_show("c") && Gate.is_open()
+            assert Gate.why("b").text.contains("sent as much to shared boards")
+        }
+    }
+}
+
+test "everybody is told why, and until when" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+        provide { Gate.Disk("data") } {
+            for _ in 0..900 { let _ = Gate.may_ask("a") }
+            let quick = Gate.why("a")
+            assert quick.text.contains("too much at once") && quick.seconds == 5
+            for _ in 0..30 { let _ = Gate.may_create("b") }
+            let boards = Gate.why_no_board("b")
+            assert boards.text.contains("in about 2 minutes") && boards.seconds == 100
+            for k in 0..DAY_BOARDS { let _ = Gate.may_create("v$k") }
+            assert Gate.why_no_board("c").text.contains("All 1000 new shared boards for today are taken")
+            Gate.sent("c", DAY_BYTES, 0)
+            let day = Gate.why("d")
+            assert day.text.contains("today's traffic is used up") && day.seconds > 0 && day.seconds <= 86_401
+            Gate.sent("c", MONTH_BYTES, 0)
+            assert Gate.why("d").text.contains("first of next month") && Gate.why_no_board("d").text.contains("first of next month")
+        }
+    }
+    assert in_about(3) == "in a few seconds" && in_about(60) == "in about a minute" && in_about(600) == "in about 10 minutes" && in_about(7200) == "in about 2 hours"
 }
 
 test "an address counts as one visitor" {

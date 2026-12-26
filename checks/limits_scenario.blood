@@ -1,0 +1,53 @@
+/// Whoever has to wait is told why, and loses nothing.
+namespace checks
+
+const REASON: str = "That was too much at once for this small server."
+
+pub fn limits(mut p: Page) needs { Room } fails { Broken } {
+    let port = free_port()?
+    let data = make_folder()?
+    defer std.test.TempDir.close_quiet(move data)
+    let server = start_server(port, data.path())?
+    p.url = "http://127.0.0.1:$port/"
+    let r = try slowed(mut p)
+    server.abort()
+    if r is .Err(e) { fail e }
+    // The same server on a day when all of the traffic is used up.
+    let day = std.sys.Clock.wall().ns / 86_400_000_000_000
+    std.sys.write_text("${data.path()}/traffic", "1 0 $day 5000000000") catch { std.sys.IoError { .. } => fail Broken { why: "no file for the traffic" } }
+    let resting = start_server(port, data.path())?
+    let r = try rested(mut p)
+    resting.abort()
+    if r is .Err(e) { fail e }
+}
+
+/// One change is refused, and goes out later without a new connection.
+priv fn slowed(mut p: Page) needs { Room } fails { Broken } {
+    p.go()?
+    p.box("r", 500, 300)?
+    let links = p.share()?
+    p.press("#share-dialog [data-close]") ?? ()
+    p.state_is("a", "Shared")?
+    p.run("(f=>{window.slow=true;window.lines=0;window.fetch=(u,o)=>{if(String(u).endsWith('/events'))window.lines++;return window.slow&&String(u).endsWith('/changes')?Promise.resolve(new Response(JSON.stringify({message:${quote(REASON)}}),{status:429,headers:{'retry-after':'1'}})):f(u,o)}})(window.fetch)")?
+    p.box("d", 700, 300)?
+    p.until("the reason is told", "document.getElementById('note').textContent===${quote("$REASON Your changes are kept, and sent then.")}")?
+    p.run("window.slow=false")?
+    let b = p.someone_else(links.0)?
+    let r = try b.has("the change arrives later", 2)
+    p.right += b.right
+    p.wrong += b.wrong
+    b.leave()
+    if r is .Err(e) { fail e }
+    let same = p.get<bool>("window.lines===0")?
+    p.ok("the connection stays", same)
+    p.run("navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready).then(()=>1)")?
+}
+
+/// Whoever was here before still opens the page, and everybody else reads why it does not open.
+priv fn rested(mut p: Page) needs { Room } fails { Broken } {
+    p.run("location.reload()")?
+    p.until("the page opens without the server", "document.documentElement.dataset.ready==='true'")?
+    p.until("the reason is told, and when it is over", "/today's traffic is used up.*midnight UTC, in /.test(document.getElementById('note').textContent)")?
+    p.has("the drawing is there", 2)?
+    p.until("a new visitor gets a page to read", "fetch('/?new',{headers:{accept:'text/html'}}).then(async r=>r.status===503&&(await r.text()).includes('Blooddraw is resting'))")?
+}

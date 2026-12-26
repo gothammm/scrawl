@@ -42,7 +42,7 @@ const SHAPE: str = r##"{"type":"object","properties":{
 /// What an agent is told when something does not work. It is no mistake of the server.
 pub struct Sorry { pub why: str }
 
-pub fn mcp(req: bl.Req, who: str) -> bl.Resp needs { Boards, Gate, Easel } fails { bl.Fail } {
+pub fn mcp(req: bl.Req, who: str) -> bl.Resp needs { Boards, Gate, Easel, bl.Live } fails { bl.Fail } {
     if req.method != "POST" { fail .MethodNotAllowed("POST") }
     // No page of another website can send this, because browsers ask first, and the answer to that is no.
     need_json(req)?
@@ -182,7 +182,7 @@ priv fn announce(req: bl.Req, pass: Pass, args: std.json.DocNode, changes: [str]
 }
 
 /// Carries out a tool, and gives the content of the answer.
-priv fn call(req: bl.Req, who: str, secret: str, params: std.json.DocNode) -> str needs { Boards, Gate, Easel } fails { Sorry } {
+priv fn call(req: bl.Req, who: str, secret: str, params: std.json.DocNode) -> str needs { Boards, Gate, Easel, bl.Live } fails { Sorry } {
     let name = word_in(params, "name")
     let none = std.json.Doc.parse("{}") ?? fail Sorry { why: "" }
     let given = params.get("arguments")
@@ -191,7 +191,7 @@ priv fn call(req: bl.Req, who: str, secret: str, params: std.json.DocNode) -> st
         // What is wrong with the shapes comes out before there is a board. They get the first block of ids.
         let first: Option<blooddraw.Drawn> = .None
         if args.get("shapes").is_some() { first = .Some(must_be_right(Easel.draw(EMPTY, 1, args.encode(), false))?) }
-        if !Gate.may_create(who) { fail why(.TooManyRequests) }
+        if !Gate.may_create(who) { fail Sorry { why: Gate.why_no_board(who).text } }
         let links = Boards.create(word_in(args, "name"), 1) catch { e => fail why(e) }
         let home = home_of(req)
         let made = "\"edit_link\":\"$home/b/${links.edit}\",\"view_link\":\"$home/b/${links.view}\""
@@ -212,12 +212,16 @@ priv fn call(req: bl.Req, who: str, secret: str, params: std.json.DocNode) -> st
     if key == "" { fail Sorry { why: "\"board\" is missing: give the board's link." } }
     let pass = Boards.enter(key) catch { e => fail why(e) }
     if name == "draw" || name == "arrange" {
-        if !Gate.may_stir("draw", pass.board) { fail why(.TooManyRequests) }
+        if !Gate.may_show(who) { fail Sorry { why: Gate.why(who).text } }
+        if !Gate.may_stir("draw", pass.board) { fail Sorry { why: busy_board().text } }
         let block = Boards.block(pass) catch { e => fail why(e) }
         let whole = Boards.whole(pass) catch { e => fail why(e) }
         let done = must_be_right(Easel.draw(whole, block, args.encode(), name == "arrange"))?
         announce(req, pass, args, done.messages)
-        for m in done.messages { let _ = Boards.change(pass, m) catch { e => fail why(e) } }
+        for m in done.messages {
+            let _ = Boards.change(pass, m) catch { e => fail why(e) }
+            Gate.passed_on(who, (m.len() + 60) * bl.Live.listeners(pass.topic))
+        }
         return text_part(done.report)
     }
     if name == "export" {

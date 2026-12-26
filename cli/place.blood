@@ -50,6 +50,14 @@ pub fn ask(home: str, secret: str, method: http.Method, path: str, body: str) ->
 pub fn asked(home: str, secret: str, method: http.Method, path: str, body: str) -> str needs { http.Client } fails { Oops } {
     let r = ask(home, secret, method, path, body)?
     if r.status < 300 { return r.body }
+    // The server says why somebody has to wait, and for how long.
+    if r.status == 429 || r.status == 503 {
+        let said = try std.json.Doc.parse(r.body)
+        if said is .Ok(d) {
+            let reason = server.word_in(d.root(), "message")
+            if reason != "" { fail oops(reason) }
+        }
+    }
     fail oops(match r.status {
         404 => "This link opens no board. It may have been replaced, or the board was deleted."
         403 => "This link is only for viewing. Ask for the edit link."
