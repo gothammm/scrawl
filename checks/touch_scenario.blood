@@ -35,6 +35,8 @@ pub fn touch(mut p: Page, small: bool) needs { Web, std.sys.Fs, std.sys.Stdio } 
     let o: i64 = if small { 0 } else { 350 }
     p.calm()?
     p.shot("${on}_welcome")?
+    // iPhones zoom the page by themselves on a double tap, and where letters are small. Chrome does neither, so what forbids it is looked at.
+    p.ok("only the drawing zooms", p.get<bool>("getComputedStyle(document.body).touchAction=='pan-x pan-y'&&getComputedStyle(document.documentElement).touchAction=='pan-x pan-y'&&document.querySelector('meta[name=viewport]').content.includes('maximum-scale=1')")?)
     p.tap_on("#tools [data-do=rectangle]")?
     p.swipe((60 + o, 200), (200 + o, 300))?
     let e = p.shapes()?
