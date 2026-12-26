@@ -350,6 +350,17 @@ test "the grid is 20 apart, moves along, and thins out when it is small" {
     assert marks(scene(mut w))[1].points.len() < 200
 }
 
+test "the name of a frame gets smaller with the drawing, and never larger on the screen" {
+    let w = World {}
+    let f = Shape { kind: FRAME, x: 100.0, y: 100.0, w: 400.0, h: 300.0 }
+    let whole = w.name_of_frame(f)
+    w.camera.zoom = 0.25
+    let far = w.name_of_frame(f)
+    assert far.w() == whole.w() && far.h() == whole.h()
+    w.camera.zoom = 2.0
+    assert w.name_of_frame(f).h() == whole.h() / 2.0
+}
+
 test "a frame cuts off what is in it" {
     let w = World {}
     begun(mut w)

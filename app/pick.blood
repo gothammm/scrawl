@@ -46,9 +46,13 @@ pub fn World.shape_at(mut w: World, x: f64, y: f64, locked_too: bool) -> u64 {
 /// How far off a hand may be, in the drawing's own measure.
 pub fn World.reach(w: World) -> f64 { (if w.hand.touch { 14.0 } else { 7.0 }) / w.camera.zoom }
 
-/// Where the name of a frame is written: above it, and always as large on the screen.
+/// By what the name of a frame is made smaller. It stays as large on the screen when somebody looks closer, and gets
+/// smaller with the drawing from far away, where it would cover what is next to it.
+pub fn name_zoom(zoom: f64) -> f64 { std.f64.max(zoom, 1.0) }
+
+/// Where the name of a frame is written: above it.
 pub fn World.name_of_frame(w: World, f: Shape) -> Area {
-    let z = w.camera.zoom
+    let z = name_zoom(w.camera.zoom)
     let wide = 0.0
     let name = w.text_of(f.text)
     let at: u64 = 0
